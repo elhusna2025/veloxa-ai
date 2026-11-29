@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { youtubeNarratorDelivery } from '../youtube-production';
 import { paceYouTubeSpeech, youtubeSpeechBounds } from './youtube-speech-pacing';
-import { readIndonesianSpeech, splitAchirdChapter } from './youtube-indonesian-voice';
+import { readIndonesianSpeech, retakeAchirdRate, splitAchirdChapter } from './youtube-indonesian-voice';
 import { sceneSubtitles } from './youtube-production-renderer';
 
 test('narrator direction includes the voiceover brief but excludes other sections', () => {
@@ -52,4 +52,11 @@ test('a chapter take keeps speech and short pauses intact across picture changes
   assert.equal(splitAchirdChapter(take, 2), undefined);
   assert.equal(splitAchirdChapter(phrase, 2), undefined);
   assert.equal(splitAchirdChapter(marker, 1), undefined);
+});
+
+test('Achird retakes adjust a still-short take and a long take from their actual rates and durations', () => {
+  assert.equal(retakeAchirdRate(.82, 42, 60), .65);
+  assert.equal(retakeAchirdRate(1, 42, 60), .7);
+  assert.equal(retakeAchirdRate(1.16, 73, 60), 1.41);
+  assert.equal(retakeAchirdRate(1.3, 85, 60), 1.5);
 });

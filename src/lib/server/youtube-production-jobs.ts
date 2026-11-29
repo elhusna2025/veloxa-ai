@@ -14,6 +14,7 @@ import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, yout
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
+import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
 import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
@@ -31,7 +32,7 @@ type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: 
   portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
-  lastFailure?: { phase: string; code: string; status: number | null; at: number; unit?: number; layoutVersion?: number } };
+  lastFailure?: { phase: string; code: string; status: number | null; at: number; unit?: number; layoutVersion?: number; nextSpeakingRate?: number } };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (scope: Scope, uid: string, id: string) => `${digest([scope.workspaceId, scope.businessId, uid])}_${id}`;
 const mediaPath = (ref: Ref, name: string) => `private-youtube-productions/${ref.id}/${name}`;
@@ -375,6 +376,7 @@ export async function runYouTubeProductionStep(ref: Ref, deps: Dependencies = {}
 async function processYouTubeStep(ref: Ref, deps: Dependencies) {
   const claimed = await claim(ref); if (!claimed) return;
   const { job, leaseId } = claimed;
+  let nextSpeakingRate: number | undefined;
   try {
     // Older productions did not store a scene manifest. Derive it from their saved
     // scripts once; never infer positions from a fixed number of pictures per minute.
@@ -452,7 +454,10 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       }) }));
       // A retry of deterministic TTS must change the rate if the previous take missed the chapter length.
       const previousRateError = job.attempts > 0 ? job.lastFailure?.code : undefined;
-      const achirdSpeakingRate = previousRateError === 'achird_too_short' ? .82 : previousRateError === 'achird_too_long' ? 1.16 : 1;
+      const suggestedRate = job.lastFailure?.unit === job.audioIndex ? job.lastFailure.nextSpeakingRate : undefined;
+      let achirdSpeakingRate = 1;
+      if (previousRateError === 'achird_too_short') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? .72 : .82);
+      if (previousRateError === 'achird_too_long') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? 1.3 : 1.16);
       const voiceOptions = { language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
       const delivery = youtubeNarratorDelivery(job.settings) + (job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
         ? ' Baca bagian ini dalam sekitar 54 detik. Jaga aliran kata di dalam frasa. Jeda antargambar disiapkan saat penyuntingan.' : '');
@@ -476,6 +481,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       // Retake upstream while the recording is still replaceable. Never save a timeline
       // that requires rushing the narration or that the renderer cannot normalize.
       if (paced.sceneDurations.some((seconds, i) => seconds * 25 / frames[i] > (hasCharacterDialogue ? 1.35 : 1.2) || seconds * 25 / frames[i] < .72)) {
+        if (usesAchird) nextSpeakingRate = retakeAchirdRate(achirdSpeakingRate, paced.pcm.length / 48000, targetSeconds);
         const reason = usesAchird ? (paced.pcm.length / 48000 < targetSeconds ? 'achird_too_short' : 'achird_too_long') : 'youtube_narration_pacing';
         throw new ApiError(503, 'Narasi perlu direkam kembali agar nyaman diikuti.', reason);
       }
@@ -528,6 +534,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       : typeof raw.code === 'string' && /^[a-z0-9_.-]{1,80}$/i.test(raw.code) ? raw.code
       : typeof raw.name === 'string' && /^[a-z0-9_]{1,80}$/i.test(raw.name) ? raw.name : 'production_step_error';
     const lastFailure = { phase, code, status: typeof raw.status === 'number' ? raw.status : null, at: Date.now(),
+      ...(nextSpeakingRate === undefined ? {} : { unit: job.audioIndex, nextSpeakingRate }),
       ...(phase === 'images' ? { unit: job.imageIndex } : {}), ...(code === 'photo_layout' ? { layoutVersion: YOUTUBE_LAYOUT_VERSION } : {}) };
     console.error('youtube_production_step_retry', { productionId: job.id, ...lastFailure });
     await ref.firestore.runTransaction(async tx => {

@@ -33,6 +33,11 @@ async function synthesize(input: { text: string } | { ssml: string }, signal?: A
   return readIndonesianSpeech(Buffer.from(response.data.audioContent, 'base64'));
 }
 
+/** Use the duration actually spoken to pick the next take's rate. */
+export function retakeAchirdRate(rate: number, seconds: number, targetSeconds: number) {
+  return Math.min(1.5, Math.max(.65, Math.round(100 * rate * seconds / targetSeconds) / 100));
+}
+
 export function synthesizeAchird(text: string, signal?: AbortSignal, speakingRate = 1, language: 'id-ID' | 'en-US' = 'id-ID') {
   return synthesize({ text }, signal, speakingRate, language);
 }
