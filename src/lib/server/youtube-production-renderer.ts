@@ -15,8 +15,10 @@ import type { BrandProfile } from '../veloxa-types';
 const exec = promisify(execFile);
 const fps = 25;
 export const YOUTUBE_LAYOUT_VERSION = 3;
-export function sceneFrameCounts(durations: number[], targetSeconds: number) {
+export function sceneFrameCounts(durations: number[], targetSeconds?: number) {
   if (!durations.length || durations.some(value => !Number.isFinite(value) || value <= 0)) throw new Error('Durasi adegan tidak valid.');
+  // For long-form narration, extend each picture to the frame following the last spoken sample.
+  if (targetSeconds === undefined) return durations.map(seconds => Math.ceil(Math.round(seconds * 24000) / (24000 / fps)));
   const total = durations.reduce((sum, value) => sum + value, 0);
   let previous = 0, accumulated = 0;
   return durations.map((value, index) => {
@@ -172,13 +174,17 @@ export async function masterYouTubeNarration(pcm: Buffer) {
 
 /** Flush the complete utterance before encoding video; -frames:v must never truncate speech. */
 export async function normalizeYouTubeSceneAudio(pcm: Buffer, frames: number) {
-  if (!pcm.length || pcm.length % 2 || pcm.length > 48000 * 90 || !Number.isSafeInteger(frames) || frames < 1 || frames > 25 * 70) throw new Error('Audio adegan tidak valid.');
+  if (!pcm.length || pcm.length % 2 || pcm.length > 48000 * 90 || !Number.isSafeInteger(frames) || frames < 1 || frames > 25 * 90) throw new Error('Audio adegan tidak valid.');
+  const samples = frames * (24000 / fps);
+  const padding = samples * 2 - pcm.length;
+  if (padding >= 0 && padding < 2 * 24000 / fps) {
+    return padding ? Buffer.concat([pcm, Buffer.alloc(padding)]) : pcm;
+  }
   const sourceSeconds = pcm.length / 48000, tempo = sourceSeconds / (frames / fps);
   if (tempo < .72 || tempo > 1.35) throw new Error('Pembawaan suara perlu disesuaikan dengan durasi naskah.');
   const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-audio-'));
   try {
     await writeFile(path.join(dir, 'source.pcm'), pcm);
-    const samples = frames * (24000 / fps);
     await exec(ffmpeg.path, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', path.join(dir, 'source.pcm'),
       '-af', `${tempo === 1 ? '' : `atempo=${tempo},`}apad=whole_len=${samples},atrim=end_sample=${samples}`, '-f', 's16le', '-ar', '24000', '-ac', '1', path.join(dir, 'timed.pcm')], { timeout: 20_000, maxBuffer: 128 * 1024 });
     const audio = await readFile(path.join(dir, 'timed.pcm'));
@@ -225,7 +231,7 @@ export async function renderYouTubeScene(input: {
   photo: Buffer; overlay: Buffer; pcm: Buffer; frames: number; startFrame: number;
   index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string;
 }) {
-  if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 70 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
+  if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 90 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
   const audio = await normalizeYouTubeSceneAudio(input.pcm, input.frames);
   const width = input.kind === 'short' ? 720 : 1280, height = input.kind === 'short' ? 1280 : 720;
   const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-scene-'));
@@ -264,7 +270,7 @@ export async function renderYouTubeScene(input: {
 
 /** Remux a continuous, timestamped TS stream into MP4 without loading a long video into memory. */
 export async function remuxYouTubeVideo(source: Readable, audio: Readable, destination: Writable, frames: number, timeoutMs = 180_000) {
-  if (!Number.isSafeInteger(frames) || frames < 1 || frames > 120 * 60 * fps) throw new Error('Durasi video tidak valid.');
+  if (!Number.isSafeInteger(frames) || frames < 1 || frames > 120 * 91 * fps) throw new Error('Durasi video tidak valid.');
   const process = spawn(ffmpeg.path, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-fflags', '+genpts', '-f', 'mpegts', '-i', 'pipe:0', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', 'pipe:3',
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-b:a', '128k', '-t', String(frames / fps),
     '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4', 'pipe:1'], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });

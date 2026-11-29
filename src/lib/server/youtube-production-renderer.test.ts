@@ -147,3 +147,14 @@ test('new landscape and portrait story layouts render narration captions over th
   assert.match(subs, /Dialogue: 0,0:00:00.00,/);
   assert.match(subs, /,0:00:06.00,Speech/);
 });
+
+test('long videos keep every narration sample at recorded speed and align the next shot to a frame', async () => {
+  const samples = 48017;
+  const pcm = Buffer.alloc(samples * 2, 0x25);
+  const [frames] = sceneFrameCounts([samples / 24000]);
+  assert.equal(frames, 51);
+  const normalized = await normalizeYouTubeSceneAudio(pcm, frames);
+  assert.deepEqual(normalized.subarray(0, pcm.length), pcm);
+  assert.equal(normalized.length, 51 * 960 * 2);
+  assert.ok(normalized.subarray(pcm.length).every(byte => byte === 0));
+});

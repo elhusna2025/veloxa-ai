@@ -453,13 +453,14 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         return { text: line.text, voice: character?.voice ?? job.settings.voice, delivery: character ? `${character.name}. ${character.delivery}` : youtubeNarratorDelivery(job.settings) };
       }) }));
       // A retry of deterministic TTS must change the rate if the previous take missed the chapter length.
-      const previousRateError = job.attempts > 0 ? job.lastFailure?.code : undefined;
+      const timedShort = job.settings.kind === 'short';
+      const previousRateError = timedShort && job.attempts > 0 ? job.lastFailure?.code : undefined;
       const suggestedRate = job.lastFailure?.unit === job.audioIndex ? job.lastFailure.nextSpeakingRate : undefined;
       let achirdSpeakingRate = 1;
       if (previousRateError === 'achird_too_short') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? .72 : .82);
       if (previousRateError === 'achird_too_long') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? 1.3 : 1.16);
       const voiceOptions = { language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
-      const delivery = youtubeNarratorDelivery(job.settings) + (job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
+      const delivery = youtubeNarratorDelivery(job.settings) + (timedShort && job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
         ? ' Baca bagian ini dalam sekitar 54 detik. Jaga aliran kata di dalam frasa. Jeda antargambar disiapkan saat penyuntingan.' : '');
       const hasCharacterDialogue = block.scenes.some(scene => scene.lines.some(line => line.speakerId !== 'narrator'));
       // Older narrator-only jobs already have a usable reference in their opening scene.
@@ -472,17 +473,16 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         });
       const usesAchird = scenes.some(scene => scene.lines.some(line => line.voice === 'achird'));
       const rawSeconds = voice.pcm.length / 48000;
-      if (!voice.sceneDurations || voice.sceneDurations.length !== block.scenes.length || (!usesAchird && (rawSeconds < 44 || rawSeconds > 79))) throw new Error('Suara belum sesuai durasi naskah.');
+      if (!voice.sceneDurations || voice.sceneDurations.length !== block.scenes.length || (timedShort && !usesAchird && (rawSeconds < 44 || rawSeconds > 79))) throw new Error('Suara belum sesuai durasi naskah.');
       const paced = 'continuousNarration' in voice && voice.continuousNarration
         ? { pcm: voice.pcm, sceneDurations: voice.sceneDurations }
         : paceYouTubeSpeech(voice.pcm, voice.sceneDurations, block.scenes.map(scene => scene.narration));
-      const targetSeconds = job.settings.kind === 'short' ? 59.8 : 60;
-      const frames = sceneFrameCounts(paced.sceneDurations, targetSeconds);
+      const frames = sceneFrameCounts(paced.sceneDurations, timedShort ? 59.8 : undefined);
       // Retake upstream while the recording is still replaceable. Never save a timeline
       // that requires rushing the narration or that the renderer cannot normalize.
-      if (paced.sceneDurations.some((seconds, i) => seconds * 25 / frames[i] > (hasCharacterDialogue ? 1.35 : 1.2) || seconds * 25 / frames[i] < .72)) {
-        if (usesAchird) nextSpeakingRate = retakeAchirdRate(achirdSpeakingRate, paced.pcm.length / 48000, targetSeconds);
-        const reason = usesAchird ? (paced.pcm.length / 48000 < targetSeconds ? 'achird_too_short' : 'achird_too_long') : 'youtube_narration_pacing';
+      if (timedShort && paced.sceneDurations.some((seconds, i) => seconds * 25 / frames[i] > (hasCharacterDialogue ? 1.35 : 1.2) || seconds * 25 / frames[i] < .72)) {
+        if (usesAchird) nextSpeakingRate = retakeAchirdRate(achirdSpeakingRate, paced.pcm.length / 48000, 59.8);
+        const reason = usesAchird ? (paced.pcm.length / 48000 < 59.8 ? 'achird_too_short' : 'achird_too_long') : 'youtube_narration_pacing';
         throw new ApiError(503, 'Narasi perlu direkam kembali agar nyaman diikuti.', reason);
       }
       const mastered = await masterYouTubeNarration(paced.pcm);
