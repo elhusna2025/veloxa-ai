@@ -25,7 +25,7 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 1000 });
-    for (const state of ['empty', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled']) {
+    for (const state of ['empty', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready']) {
       await page.goto(`http://127.0.0.1:8793/?state=${state}`, { waitUntil: 'networkidle' });
       await page.getByRole('heading', { name: 'Studio video AI', exact: true }).waitFor();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${state}:${width} overflow`);
@@ -94,6 +94,19 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
         await page.getByRole('button', { name: 'Simpan naskah' }).click();
         await page.getByRole('heading', {name: '1. Pembukaan baru dari AI'}).waitFor();
       }
+      if (state === 'ready') {
+        const field = page.getByRole('textbox', { name: 'Bab video YouTube' });
+        const expected = 'Bab video\n00:00 Bengkel keluarga\n00:39 Kebakaran di pabrik\n01:29 Membangun kembali';
+        assert.equal(await field.inputValue(), expected);
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await field.focus();
+        await page.keyboard.press('Tab');
+        const copy = page.getByRole('button', { name: 'Salin bab video' });
+        assert.equal(await copy.evaluate(button => button === document.activeElement), true);
+        await copy.press('Enter');
+        await page.getByText('Daftar bab disalin.').waitFor();
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+      }
       if (state === 'cancelled') {
         const resume = page.getByRole('button', { name: 'Lanjutkan produksi yang sama', exact: true });
         await resume.focus(); await resume.press('Enter');
@@ -126,6 +139,6 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
     }
   }
   assert.deepEqual(errors, []);
-  fs.writeFileSync(`${artifacts}/results.json`, JSON.stringify({ passed: true, widths: [1440, 390], states: ['empty-five-characters', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled'], keyboard: 'Voice dropdown Down/Enter; five character maximum', externalWrites: false }, null, 2));
-  console.log('Production Studio: desktop, 390px, keyboard and nine states passed.');
+  fs.writeFileSync(`${artifacts}/results.json`, JSON.stringify({ passed: true, widths: [1440, 390], states: ['empty-five-characters', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready'], keyboard: 'Voice dropdown Down/Enter; five character maximum', externalWrites: false }, null, 2));
+  console.log('Production Studio: desktop, 390px, keyboard and final chapter copy passed.');
 })().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(async () => { await browser?.close(); server?.close(); clearTimeout(watchdog); });

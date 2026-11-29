@@ -169,3 +169,5 @@ Layar harus berfungsi pada lebar 390 px dan desktop tanpa overflow halaman. Kart
 Setelah naskah video YouTube panjang disetujui, Studio menampilkan dua usulan thumbnail berdampingan pada desktop dan bertumpuk pada ponsel. Pemilik dapat membandingkan thumbnail bersama judul pada ukuran kecil, meminta revisi lewat catatan, dan memilih gambar untuk publikasi. Revisi AI mempertahankan pilihan tersimpan sampai pemilik memilih kembali.
 
 Di Studio YouTube, pemilik memilih bahasa naskah dan audio dengan dropdown bersama. Pilihan mengikuti channel dan bisnis saat produksi disimpan. Saat meninjau naskah, pemilik dapat mendengarkan cuplikan pembuka dan membaca terjemahan Indonesia per menit. Terjemahan ditandai sebagai bahan tinjauan. Produksi berbahasa Inggris menyediakan subtitle terpisah di pratinjau akhir dan unduhan VTT.
+
+Pada tinjauan video YouTube panjang, tampilkan daftar bab siap salin dengan judul dari naskah dan waktu dari adegan yang telah dirender.
