@@ -2,7 +2,6 @@ import { recordYouTubeUsage } from './youtube-production-usage';
 import { GoogleAuth } from 'google-auth-library';
 
 const auth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
-export const achirdVoice = 'id-ID-Chirp3-HD-Achird';
 
 /** Cloud TTS LINEAR16 includes a RIFF header. Only audio samples belong on the scene timeline. */
 export function readIndonesianSpeech(wav: Buffer) {
@@ -19,23 +18,23 @@ export function readIndonesianSpeech(wav: Buffer) {
     if (name === 'data' && validFormat && length > 0 && length % 2 === 0) return wav.subarray(start, start + length);
     offset = start + length + (length % 2);
   }
-  throw new Error('Rekaman Indonesia 24 kHz mono belum lengkap.');
+  throw new Error('Rekaman 24 kHz mono belum lengkap.');
 }
 
-async function synthesize(input: { text: string } | { ssml: string }, signal?: AbortSignal, speakingRate = 1) {
+async function synthesize(input: { text: string } | { ssml: string }, signal?: AbortSignal, speakingRate = 1, language: 'id-ID' | 'en-US' = 'id-ID') {
   const client = await auth.getClient();
   const response = await client.request<{ audioContent: string }>({
     method: 'POST', url: 'https://texttospeech.googleapis.com/v1/text:synthesize',
     timeout: 30_000, signal, retry: false,
-    data: { input, voice: { languageCode: 'id-ID', name: achirdVoice },
+    data: { input, voice: { languageCode: language, name: language + '-Chirp3-HD-Achird' },
       audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000, speakingRate } },
   });
-  recordYouTubeUsage('voice', achirdVoice, undefined, undefined, Array.from('ssml' in input ? input.ssml : input.text).length);
+  recordYouTubeUsage('voice', language + '-Chirp3-HD-Achird', undefined, undefined, Array.from('ssml' in input ? input.ssml : input.text).length);
   return readIndonesianSpeech(Buffer.from(response.data.audioContent, 'base64'));
 }
 
-export function synthesizeAchird(text: string, signal?: AbortSignal, speakingRate = 1) {
-  return synthesize({ text }, signal, speakingRate);
+export function synthesizeAchird(text: string, signal?: AbortSignal, speakingRate = 1, language: 'id-ID' | 'en-US' = 'id-ID') {
+  return synthesize({ text }, signal, speakingRate, language);
 }
 
 /** Locate the deliberately long SSML breaks, trimming only digital quiet inside each one. */
@@ -64,9 +63,9 @@ export function splitAchirdChapter(pcm: Buffer, count: number) {
   return { pcm: Buffer.concat(takes), sceneDurations: takes.map(take => take.length / (2 * rate)) };
 }
 
-export async function synthesizeAchirdChapter(lines: string[], signal?: AbortSignal, speakingRate = 1) {
+export async function synthesizeAchirdChapter(lines: string[], signal?: AbortSignal, speakingRate = 1, language: 'id-ID' | 'en-US' = 'id-ID') {
   const escape = (line: string) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const ssml = '<speak>' + lines.map(escape).join('<break time="2s"/>') + '</speak>';
   if (Buffer.byteLength(ssml) > 5000) return;
-  return splitAchirdChapter(await synthesize({ ssml }, signal, speakingRate), lines.length);
+  return splitAchirdChapter(await synthesize({ ssml }, signal, speakingRate, language), lines.length);
 }

@@ -64,6 +64,21 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
         await page.getByText('Narator: Pintu toko itu terbuka.').waitFor();
         await page.screenshot({ path: `${artifacts}/import-review-${width}.png`, fullPage: true });
       }
+      if (state === 'empty') {
+        await page.reload({ waitUntil: 'networkidle' });
+        const language = page.getByRole('combobox', { name: 'Bahasa naskah dan audio' });
+        await language.focus(); await language.press('ArrowDown'); await language.press('End'); await language.press('Enter');
+        assert.equal(await language.innerText(), 'Inggris (Amerika Serikat)');
+        await page.getByRole('button', { name: 'Tempel naskah sendiri' }).click();
+        await page.getByRole('textbox', { name: 'Naskah lengkap' }).fill('Minute 1 — At dawn\nNarrator: At dawn the decision had been made.');
+        await page.getByRole('button', { name: 'Simpan untuk ditinjau' }).click();
+        await page.getByRole('button', { name: 'Dengarkan cuplikan pembuka' }).click();
+        await page.getByLabel('Cuplikan pembuka').waitFor();
+        await page.getByText('Menit 1 · At dawn').click();
+        await page.getByRole('button', { name: 'Terjemahkan menit 1 untuk ditinjau' }).click();
+        await page.getByText(/Terjemahan untuk tinjauan · Saat fajar/).waitFor();
+        await page.getByText('Narator: At dawn the decision had been made.').waitFor();
+      }
       if (state === 'script_review') {
         await page.locator('summary').filter({ hasText: /^Menit 1 ·/ }).click();
         await page.getByRole('button', { name: 'Edit menit 1', exact: true }).click();

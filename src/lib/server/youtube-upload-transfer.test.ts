@@ -35,3 +35,15 @@ test('sends a selected JPEG to the existing video thumbnail endpoint', async () 
   });
   await provider.setThumbnail('test', video.id, image, new AbortController().signal);
 });
+
+test('publishes English audio and metadata language only when specified', async () => {
+  for (const language of [undefined, 'en-US'] as const) {
+    const provider = youtubeUploadProvider(async (_, options) => {
+      const {snippet} = JSON.parse(String(options?.body));
+      assert.equal(snippet.defaultLanguage, language);
+      assert.equal(snippet.defaultAudioLanguage, language);
+      return new Response(null, { headers: { Location: session } });
+    });
+    await provider.start('test', { language, title: 'The first chapter', description: '', privacy: 'private', madeForKids: false, containsSyntheticMedia: true }, { mimeType: 'video/mp4', size: 4 }, new AbortController().signal);
+  }
+});

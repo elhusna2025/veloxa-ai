@@ -166,7 +166,7 @@ export function youtubeUploadProvider(fetcher: typeof fetch = fetch) {
         'X-Upload-Content-Length': String(file.size),
       },
       body: JSON.stringify({
-        snippet: { title: metadata.title, description: metadata.description, categoryId: '22' },
+        snippet: { title: metadata.title, description: metadata.description, categoryId: '22', ...(metadata.language ? { defaultAudioLanguage: metadata.language, defaultLanguage: metadata.language } : {}) },
         status: {
           privacyStatus: metadata.privacy,
           selfDeclaredMadeForKids: metadata.madeForKids,

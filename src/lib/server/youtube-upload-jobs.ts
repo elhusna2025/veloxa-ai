@@ -60,6 +60,7 @@ const file = z.object({
   chunkHashes: z.array(hash).min(1).max(32),
 }).strict().refine(item => item.chunkHashes.length === Math.ceil(item.size / YOUTUBE_CHUNK_BYTES), 'Daftar bagian video tidak lengkap.');
 const metadata = z.object({
+  language: z.enum(['en-US', 'id-ID']).optional(),
   title: z.string().refine(value => value.trim().length > 0 && [...value].length <= 100 && !/[<>]/.test(value)),
   description: z.string().refine(value => Buffer.byteLength(value, 'utf8') <= 5000 && !/[<>]/.test(value)),
   privacy: z.enum(['private', 'unlisted', 'public']),
@@ -277,7 +278,7 @@ export function youtubeGeneratedUploadCreate(request: Request, productionId: str
     const { width, height } = (await import('../youtube-production')).productionResources(job.settings);
     return admitYouTubeUpload(request, { workspaceId: context.workspaceId, businessId: context.businessId,
       operationId: job.id, channelId: input.channelId, connectionRevision: input.connectionRevision,
-      kind: job.settings.kind, file: { name: 'veloxa-video.mp4', size: job.videoBytes, mimeType: 'video/mp4', chunkHashes: [] }, metadata: input.metadata, confirmed: true }, {},
+      kind: job.settings.kind, file: { name: 'veloxa-video.mp4', size: job.videoBytes, mimeType: 'video/mp4', chunkHashes: [] }, metadata: { ...input.metadata, ...(job.settings.language ? { language: job.settings.language } : {}) }, confirmed: true }, {},
       { ...(input.thumbnailId ? { thumbnailId: input.thumbnailId } : {}), key: ref.id, generation: job.sourceGeneration, size: job.videoBytes, width, height, durationSeconds: job.durationSeconds }, ref);
   });
 }

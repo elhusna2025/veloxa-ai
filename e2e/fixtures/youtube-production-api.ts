@@ -17,6 +17,8 @@ export async function veloxaApi(path: string, init?: RequestInit) {
   if (path.includes('/media/')) return { ready: true };
   if (init?.method === 'POST') {
     const body = JSON.parse(String(init.body));
+    if (body.action === 'opening_sample') return { name: 'opening-' + 'a'.repeat(64) + '.wav' };
+    if (body.action === 'review_translation') return { scenes: ['Saat fajar menyingsing, keputusan itu sudah dibuat.'] };
     if (body.action === 'thumbnail' || body.action === 'select_thumbnail') {
       if (body.action === 'thumbnail') item.thumbnails.options[body.slot] = crypto.randomUUID();
       else item.thumbnails.selected = body.id;

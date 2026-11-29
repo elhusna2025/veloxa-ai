@@ -21,7 +21,7 @@ export function priceYouTubeUsage(stage: Stage, model: string, usage: unknown, c
   const count = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
   const u = obj(usage), input = count(u.input_tokens), output = count(u.output_tokens);
   const units: Units = { input, output, characters, usd: null };
-  if (model === 'id-ID-Chirp3-HD-Achird' && stage === 'voice') return { ...units, usd: characters * 30 / 1e6 };
+  if (['id-ID-Chirp3-HD-Achird', 'en-US-Chirp3-HD-Achird'].includes(model) && stage === 'voice') return { ...units, usd: characters * 30 / 1e6 };
   if (typeof u.input_tokens !== 'number' || typeof u.output_tokens !== 'number') return units;
   const details = obj(u.input_token_details ?? u.input_tokens_details);
   let micro: number;

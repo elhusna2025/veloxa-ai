@@ -261,3 +261,19 @@ test('long-video thumbnails accept only a saved proposal after approval and free
   f.store.rows.set(ref.path, { ...job, thumbnails, state: 'ready', thumbnailSubmitted: true });
   assert.equal((await select()).status, 409);
 });
+
+test('new video defaults follow the connected channel and stale channel choices cannot be saved', async () => {
+  const f = fixture();
+  const connection = f.workspaceRef.collection('private_youtube_connections').doc('primary');
+  const channelId = 'UC' + 'A'.repeat(22);
+  f.store.rows.set(connection.path, { channelId, handle: '@Dawnwritten' });
+  const list = async () => (await (await youtubeProductionApi(f.request(), undefined, f.deps)).json()).defaults;
+  assert.equal((await list()).language, 'en-US');
+  const settings = { kind: 'short', minutes: 1, topic: 'A decision at dawn', voice: 'achird', language: 'id-ID' };
+  const post = (id: string) => youtubeProductionApi(f.request({ id, settings, channelId, scriptText: 'Minute 1 — Opening\nNarrator: One morning.' }), undefined, f.deps);
+  assert.equal((await post(f.id)).status, 200);
+  assert.deepEqual(await list(), { channelId, language: 'id-ID', voice: 'achird' });
+  f.store.rows.set(connection.path, { channelId: 'UC' + 'B'.repeat(22), handle: '@another' });
+  assert.equal((await post(randomUUID())).status, 409);
+  assert.equal((await list()).voice, null);
+});

@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export const youtubeLanguages = ['id-ID', 'en-US'] as const;
+export type YouTubeLanguage = typeof youtubeLanguages[number];
+export const youtubeLanguageLabels = { 'id-ID': 'Indonesia', 'en-US': 'Inggris (Amerika Serikat)' };
+export const youtubeDeliveryDefaults = {
+  'id-ID': 'Percakapan Indonesia yang hangat dan ekspresif, dengan jeda singkat dan penekanan alami.',
+  'en-US': 'Natural American English. Tell the story to one listener, with warmth and room to breathe at turning points.',
+};
 export const youtubeVoices = ['marin', 'cedar', 'coral', 'ash', 'sage', 'shimmer', 'echo', 'alloy', 'ballad', 'verse', 'achird'] as const;
 export const youtubeVoiceSchema = z.enum(youtubeVoices);
 export const youtubeCharacterSchema = z.object({
@@ -19,6 +26,7 @@ export const youtubeProductionSettings = z.object({
   kind: z.enum(['short', 'video']),
   minutes: z.number().int().min(1).max(120),
   topic: z.string().trim().min(8).max(4000),
+  language: z.enum(youtubeLanguages).optional(),
   genre: z.enum(youtubeStoryGenres).optional(),
   direction: z.string().trim().max(2000).default(''),
   voice: youtubeVoiceSchema,

@@ -13,9 +13,9 @@ import { ApiError, errorResponse, noStoreJson, readJson } from './http';
 import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
-import { createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
+import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
-import { generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
+import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
 import { composeYouTubeFrame, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
@@ -73,6 +73,38 @@ async function access(request: Request, deps: Dependencies = {}) {
   await resolveBusinessContext(actor.ref, actor.workspace, scope.businessId);
   return { ...scope, actor };
 }
+function channelLanguageRef(context: Awaited<ReturnType<typeof access>>, channelId: string | null) {
+  return context.actor.ref.collection('youtube_language_preferences').doc(digest([context.businessId, channelId]));
+}
+async function studioLanguage(context: Awaited<ReturnType<typeof access>>) {
+  const channel = (await context.actor.ref.collection('private_youtube_connections').doc(context.businessId).get()).data();
+  const channelId: string | null = channel?.channelId ?? null;
+  const saved = (await channelLanguageRef(context, channelId).get()).data();
+  const language = saved?.language ?? (channel?.handle?.toLowerCase() === '@dawnwritten' || channelId === 'UCHTF6shon-AlcxPVT6-xUVw' ? 'en-US' : 'id-ID');
+  return { channelId, language, voice: saved?.voice ?? null };
+}
+async function cachedReview<T extends { scenes: string[] } | { name: string }>(ref: Ref, generate: () => Promise<T>) {
+  const token = randomUUID();
+  const previous = await ref.firestore.runTransaction(async tx => {
+    const entry = (await tx.get(ref)).data();
+    if (entry?.result) return entry.result as T;
+    if (entry?.until > Date.now()) throw new ApiError(409, 'Permintaan yang sama sedang dikerjakan. Coba kembali sebentar lagi.');
+    tx.set(ref, { token, until: Date.now() + 180_000 });
+    return null;
+  });
+  if (previous) return previous;
+  let result: T | undefined;
+  try {
+    result = await generate();
+    return result;
+  } finally {
+    await ref.firestore.runTransaction(async tx => {
+      if ((await tx.get(ref)).data()?.token !== token) return;
+      if (result) tx.set(ref, { result });
+      else tx.delete(ref);
+    });
+  }
+}
 async function owned(request: Request, rawId: string, deps: Dependencies = {}) {
   const id = z.uuid().parse(rawId), context = await access(request, deps);
   const ref = context.actor.ref.firestore.collection(collection).doc(key(context, context.actor.user.uid, id));
@@ -106,11 +138,11 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       const prefix = digest([context.workspaceId, context.businessId, context.actor.user.uid]) + ':';
       const docs = await context.actor.ref.firestore.collection(collection).orderBy('listKey').startAt(prefix).endAt(prefix + '\uf8ff').limit(8).get();
       const items = docs.docs.map(doc => ({ ref: doc.ref, job: doc.data() as Job })).sort((a, b) => b.job.createdAt - a.job.createdAt).slice(0, 8);
-      return noStoreJson({ productions: await Promise.all(items.map(({ ref, job }) => dto(ref, job))) });
+      return noStoreJson({ defaults: await studioLanguage(context), productions: await Promise.all(items.map(({ ref, job }) => dto(ref, job))) });
     }
     if (!rawId) {
       const context = await access(request, deps);
-      const input = z.object({ id: z.uuid(), settings: youtubeProductionSettings, scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
+      const input = z.object({ id: z.uuid(), channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).nullable().optional(), settings: youtubeProductionSettings, scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
       if (new Set(input.settings.characters.map(actor => actor.id)).size !== input.settings.characters.length) throw new ApiError(400, 'ID karakter harus unik.');
       let imported: YouTubeScriptBlock[] | undefined;
       if (input.scriptText !== undefined) {
@@ -128,6 +160,11 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         const current = (await tx.get(ref)).data() as Job | undefined;
         if (current) { if (current.fingerprint !== fingerprint) throw new ApiError(409, 'ID produksi sudah digunakan untuk topik berbeda.'); return current; }
         if (!imported) await checkProductionGuard(tx, guard, ref);
+        if (input.channelId !== undefined && input.settings.language) {
+          const connection = (await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId))).data();
+          if ((connection?.channelId ?? null) !== input.channelId) throw new ApiError(409, 'Channel tujuan berubah. Muat ulang Studio sebelum menyimpan.');
+          tx.set(channelLanguageRef(context, input.channelId), { language: input.settings.language, voice: input.settings.voice });
+        }
         const now = Date.now();
         const job: Job = { id: input.id, workspaceId: context.workspaceId, businessId: context.businessId, ownerUid: context.actor.user.uid,
           brand: business.brand, settings: input.settings, models, narrativeComposition: true, aiUsage: { partial: false, stages: {} }, fingerprint, revision: 1, state: 'planning',
@@ -153,6 +190,8 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
     }
     const { ref, context, job } = await owned(request, rawId, deps);
     const input = z.discriminatedUnion('action', [
+      z.object({ action: z.literal('opening_sample'), revision: z.number().int() }).strict(),
+      z.object({ action: z.literal('review_translation'), revision: z.number().int(), index: z.number().int().min(0).max(119) }).strict(),
       z.object({ action: z.literal('thumbnail'), slot: z.union([z.literal(0), z.literal(1)]), expected: z.uuid().nullable(), note: z.string().trim().max(1000) }).strict(),
       z.object({ action: z.literal('select_thumbnail'), id: z.uuid() }).strict(),
       z.object({ action: z.literal('process') }).strict(),
@@ -162,6 +201,34 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('edit'), revision: z.number().int(), index: z.number().int().min(0).max(119), block: youtubeBlockSchemaForEdit() }).strict(),
       z.object({ action: z.literal('revise_character'), revision: z.number().int(), characterId: z.string().regex(/^actor_[1-5]$/), appearance: z.string().trim().min(15).max(1000), voice: youtubeVoiceSchema, delivery: z.string().trim().max(500), confirmed: z.literal(true) }).strict(),
     ]).parse(await readJson(request));
+    if (input.action === 'opening_sample' || input.action === 'review_translation') {
+      if (job.state !== 'script_review' || input.revision !== job.revision) throw new ApiError(409, 'Muat ulang naskah tersimpan sebelum meninjaunya.');
+      const block = (await blockRef(ref, input.action === 'opening_sample' ? 0 : input.index).get()).data() as YouTubeScriptBlock | undefined;
+      if (!block?.scenes.length) throw new ApiError(404, 'Bagian naskah tidak ditemukan.');
+      if (input.action === 'review_translation') {
+        if (job.settings.language !== 'en-US') throw new ApiError(400, 'Naskah ini sudah berbahasa Indonesia.');
+        const cached = ref.collection('review_translations').doc(digest([job.models.scriptModel, block.scenes.map(s => s.narration)]));
+        return noStoreJson(await cachedReview(cached, async () => ({
+          scenes: await withYouTubeUsage(ref, () => translateYouTubeReview(block, job.models.scriptModel)),
+        })));
+      }
+      const lines = block.scenes.flatMap(scene => scene.lines);
+      const first = lines[0];
+      const speaker = job.settings.characters.find(actor => actor.id === first.speakerId);
+      const change = lines.findIndex(line => line.speakerId !== first.speakerId);
+      const words = lines.slice(0, change < 0 ? lines.length : change).map(line => line.text).join(' ').split(/\s+/u);
+      const opening = words.slice(0, 52).join(' ');
+      const boundary = Math.max(opening.lastIndexOf('. '), opening.lastIndexOf('? '), opening.lastIndexOf('! '));
+      const script = words.length > 52 && boundary > opening.length / 2 ? opening.slice(0, boundary + 1) : opening;
+      const voice = speaker?.voice ?? job.settings.voice, delivery = speaker?.delivery ?? youtubeNarratorDelivery(job.settings);
+      const name = 'opening-' + digest([script, voice, delivery, job.settings.language, job.models.voiceModel]) + '.wav';
+      return noStoreJson(await cachedReview(ref.collection('opening_samples').doc(name), async () => {
+        if ((await object(ref, name).exists())[0]) return { name };
+        const sample = await withYouTubeUsage(ref, () => generateYouTubeVoiceSample(script, voice, delivery, job.models.voiceModel, { language: job.settings.language }));
+        await save(ref, name, sample, 'audio/wav');
+        return { name };
+      }));
+    }
     if (input.action === 'thumbnail' || input.action === 'select_thumbnail') {
       const action = input, token = randomUUID();
       const leaseKey = 'thumbnailLease';
@@ -345,7 +412,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       }
       if (!(await object(ref, voiceName).exists())[0]) {
         if ((await ref.get()).data()?.lease?.id !== leaseId) return;
-        const sample = await generateCharacterVoiceSample(actor.name, actor.voice, actor.delivery, job.models.voiceModel);
+        const sample = await generateCharacterVoiceSample(actor.name, actor.voice, actor.delivery, job.models.voiceModel, { language: job.settings.language });
         await save(ref, voiceName, sample, 'audio/wav');
       }
       const complete = job.portraitIndex + 1 === job.settings.characters.length;
@@ -386,7 +453,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       // A retry of deterministic TTS must change the rate if the previous take missed the chapter length.
       const previousRateError = job.attempts > 0 ? job.lastFailure?.code : undefined;
       const achirdSpeakingRate = previousRateError === 'achird_too_short' ? .82 : previousRateError === 'achird_too_long' ? 1.16 : 1;
-      const voiceOptions = { model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
+      const voiceOptions = { language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
       const delivery = youtubeNarratorDelivery(job.settings) + (job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
         ? ' Baca bagian ini dalam sekitar 54 detik. Jaga aliran kata di dalam frasa. Jeda antargambar disiapkan saat penyuntingan.' : '');
       const hasCharacterDialogue = block.scenes.some(scene => scene.lines.some(line => line.speakerId !== 'narrator'));
@@ -426,7 +493,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const index = job.renderIndex;
       const [photo, overlay, pcm, previousFrame, scene] = await Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`), bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
-      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: scene.data()?.caption, startFrame: job.totalFrames, index, kind: job.settings.kind });
+      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' ? undefined : scene.data()?.caption, startFrame: job.totalFrames, index, kind: job.settings.kind });
       await Promise.all([save(ref, `${index}.ts`, result.ts, 'video/mp2t'), save(ref, `${index}-render.pcm`, result.audio, 'application/octet-stream'), save(ref, `${index}-last.jpg`, result.last, 'image/jpeg')]);
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
     }

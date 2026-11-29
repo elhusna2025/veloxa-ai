@@ -46,7 +46,7 @@ export function parseYouTubeScript(text: string, cast: YouTubeProductionSettings
     const line = raw.trim().replace(/^\*\*([^:*]+):\*\*\s*/u, '$1: ');
     if (!line) { flush(); continue; }
     const header = line.replace(/^#{1,6}\s+/u, '').replace(/\*\*/gu, '');
-    const numbered = /^menit\s+(\d{1,3})(?:\s*[:–—-]\s*(.*))?$/iu.exec(header);
+    const numbered = /^(?:menit|minute)\s+(\d{1,3})(?:\s*[:–—-]\s*(.*))?$/iu.exec(header);
     const timed = /^\[?(\d{1,3}):(\d{2})\s*[-–—]\s*(\d{1,3}):(\d{2})\]?(?:\s*[:–—-]?\s+(.*))?$/u.exec(header);
     if (numbered) { start(Number(numbered[1]), numbered[2]?.trim() || ''); continue; }
     if (timed) {
@@ -54,7 +54,7 @@ export function parseYouTubeScript(text: string, cast: YouTubeProductionSettings
         throw new Error('Gunakan satu rentang per menit, misalnya 00:00–01:00. Urutan gambar di dalamnya mengikuti narasi.');
       start(Number(timed[1]) + 1, timed[5]?.trim() || ''); continue;
     }
-    if (/^(?:menit\s+\d|\[?\d+:\d{2})/iu.test(header)) throw new Error('Tulis penanda di baris sendiri, misalnya Menit 1 atau 00:00–01:00.');
+    if (/^(?:(?:menit|minute)\s+\d|\[?\d+:\d{2})/iu.test(header)) throw new Error('Tulis penanda di baris sendiri, misalnya Menit 1 atau 00:00–01:00.');
     if (!block) start(1, '');
     const label = /^([^:]{1,60}):\s*(.*)$/u.exec(line);
     if (label) {

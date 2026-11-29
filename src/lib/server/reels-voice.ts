@@ -53,8 +53,13 @@ interface VoiceDependencies {
   voice?: 'marin' | 'cedar' | 'coral' | 'ash' | 'sage' | 'shimmer' | 'echo' | 'alloy' | 'ballad' | 'verse';
   delivery?: string;
   referencePcm?: Buffer;
+  language?: YouTubeProductionSettings['language'];
   achirdSpeakingRate?: number;
   continuousNarrator?: boolean;
+}
+
+function spokenDirection(language: VoiceDependencies['language']) {
+  return language === 'en-US' ? 'Speak only the supplied words, in conversational American English. Tell the story to one listener with natural emphasis and pauses.' : CONVERSATIONAL_VOICE;
 }
 
 interface Voiceover {
@@ -283,7 +288,7 @@ export async function generateDialogueVoiceover(
   try {
     if (deps.continuousNarrator && lines.every(line => line.voice === 'achird')) {
       const texts = scenes.map(scene => scene.lines.map(line => line.text).join(' '));
-      const take = await synthesizeAchirdChapter(texts, controller.signal, deps.achirdSpeakingRate);
+      const take = await synthesizeAchirdChapter(texts, controller.signal, deps.achirdSpeakingRate, deps.language);
       if (take) {
         applyNarrationGain(take.pcm);
         return { ...take, sampleRate: SAMPLE_RATE, transcript: script, model: deps.model ?? REELS_VOICE_MODEL, continuousNarration: true };
@@ -292,8 +297,8 @@ export async function generateDialogueVoiceover(
     }
     for (let offset = 0; offset < lines.length; offset += 2) {
       const batch = await Promise.all(lines.slice(offset, offset + 2).map(async line => {
-        if (line.voice === 'achird') return { index: line.index, pcm: await synthesizeAchird(line.text, controller.signal, deps.achirdSpeakingRate) };
-        const instructions = `${CONVERSATIONAL_VOICE} Ucapkan hanya dialog ini. Karakter dan pembawaan: ${line.delivery.slice(0, 800)}. Jangan menambah kata atau menyebut nama pemeran sebagai label.`;
+        if (line.voice === 'achird') return { index: line.index, pcm: await synthesizeAchird(line.text, controller.signal, deps.achirdSpeakingRate, deps.language) };
+        const instructions = `${spokenDirection(deps.language)} Ucapkan hanya dialog ini. Karakter dan pembawaan: ${line.delivery.slice(0, 800)}. Jangan menambah kata atau menyebut nama pemeran sebagai label.`;
         const options = { ...deps, voice: line.voice };
         let spoken = await requestVoice(line.text, instructions, options, controller.signal);
         if (!matchesSpokenScript(spokenWords(line.text), spoken.transcript)) spoken = await requestVoice(line.text, instructions + ' Pertahankan setiap kata persis dan berurutan.', options, controller.signal);
@@ -315,7 +320,7 @@ export async function generateDialogueVoiceover(
 export async function generateYouTubeNarration(lines: string[], deps: VoiceDependencies) {
   if (!isValidScript(lines.join(' ')) || lines.some(line => !line.trim()) || !deps.voice) throw INVALID_SCRIPT_ERROR;
   const instructions = [
-    'Berceritalah dalam bahasa Indonesia kepada satu pendengar yang duduk di sampingmu. Ikuti makna: rasa ingin tahu sungguhan saat bertanya, beri waktu bagi jawabannya, dan lembutkan akhir pikiran. Sambungkan frasa pendek dalam satu napas. Variasikan tempo dan tekanan seperlunya. Hindari nada membaca daftar atau membuka ulang presentasi di setiap gambar.',
+    deps.language === 'en-US' ? spokenDirection(deps.language) : 'Berceritalah dalam bahasa Indonesia kepada satu pendengar yang duduk di sampingmu. Ikuti makna: rasa ingin tahu sungguhan saat bertanya, beri waktu bagi jawabannya, dan lembutkan akhir pikiran. Sambungkan frasa pendek dalam satu napas. Variasikan tempo dan tekanan seperlunya. Hindari nada membaca daftar atau membuka ulang presentasi di setiap gambar.',
     'Seluruh bagian ini dibawakan oleh narator yang sama, termasuk saat mengutip. Acuan audio bila ada berasal dari narator sintetis yang sama. Ikuti warna suara itu. Ucapkan persis pesan teks terakhir pengguna, tanpa kata tambahan.',
     `Pembawaan yang dipilih: ${deps.delivery ?? ''}.`,
     `Konteks alur untuk memahami maksud dan sambungan kalimat (jangan dibacakan sekaligus): ${JSON.stringify(lines)}`,
@@ -326,10 +331,14 @@ export async function generateYouTubeNarration(lines: string[], deps: VoiceDepen
 }
 
 /** Short, owner-requested cast audition using the same voice/model as the final dialogue. */
-export async function generateCharacterVoiceSample(name: string, voice: YouTubeProductionSettings['voice'], delivery: string, model?: string, deps: Pick<VoiceDependencies, 'createConnection'> = {}): Promise<Buffer> {
-  const script = `Halo, saya ${name.slice(0, 60)}. Saya akan menemani percakapan ini. Mari kita mulai dengan satu contoh yang mudah dipahami.`;
-  if (voice === 'achird') return pcmWav(await synthesizeAchird(script));
-  const spoken = await requestVoice(script, `${CONVERSATIONAL_VOICE} Pembawaan karakter: ${delivery.slice(0, 500)}. Jangan menambah kata.`, { ...deps, voice, model, timeoutMs: 40_000 });
+export async function generateCharacterVoiceSample(name: string, voice: YouTubeProductionSettings['voice'], delivery: string, model?: string, deps: Pick<VoiceDependencies, 'createConnection' | 'language'> = {}): Promise<Buffer> {
+  const script = deps.language === 'en-US' ? `Hi, I'm ${name.slice(0, 60)}. Let me tell you how it all began.` : `Halo, saya ${name.slice(0, 60)}. Saya akan menemani percakapan ini. Mari kita mulai dengan satu contoh yang mudah dipahami.`;
+  return generateYouTubeVoiceSample(script, voice, delivery, model, deps);
+}
+
+export async function generateYouTubeVoiceSample(script: string, voice: YouTubeProductionSettings['voice'], delivery: string, model: string | undefined, deps: Pick<VoiceDependencies, 'createConnection' | 'language'>) {
+  if (voice === 'achird') return pcmWav(await synthesizeAchird(script, undefined, 1, deps.language));
+  const spoken = await requestVoice(script, `${spokenDirection(deps.language)} Pembawaan karakter: ${delivery.slice(0, 500)}. Jangan menambah kata.`, { ...deps, voice, model, timeoutMs: 40_000 });
   if (!matchesSpokenScript(spokenWords(script), spoken.transcript)) throw SAFE_VOICE_ERROR;
   return pcmWav(spoken.pcm);
 }
