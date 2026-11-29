@@ -23,6 +23,12 @@ export function youtubeNotConfigured() {
   return new ApiError(503, 'Koneksi YouTube belum dikonfigurasi.', 'youtube_not_configured');
 }
 
+function workspaceList(raw: string | undefined) {
+  const ids = raw?.split(',').map(id => id.trim());
+  if (!ids || ids.some(id => /[\s\x00-\x1f\x7f*?\\]/.test(id) || !workspaceIdSchema.safeParse(id).success)) return null;
+  return [...new Set(ids)].sort();
+}
+
 export function youtubeConfig(env: YouTubeEnv = process.env) {
   const redirect = youtubeRedirect(env);
   const clientId = env.YOUTUBE_CLIENT_ID || '';
@@ -30,9 +36,8 @@ export function youtubeConfig(env: YouTubeEnv = process.env) {
   const encodedKey = env.YOUTUBE_TOKEN_ENCRYPTION_KEY || '';
   const credential = /^[\x21-\x7e]{1,512}$/;
   if (env.YOUTUBE_OAUTH_ENABLED !== 'true' || !redirect || !credential.test(clientId) || !credential.test(clientSecret) || encodedKey.length !== 44) return null;
-  const workspaceIds = env.YOUTUBE_OAUTH_ALLOWED_WORKSPACE_IDS?.split(',').map(id => id.trim());
-  if (!workspaceIds || workspaceIds.some(id => /[\s\x00-\x1f\x7f*?\\]/.test(id) || !workspaceIdSchema.safeParse(id).success)) return null;
-  const allowedWorkspaceIds = [...new Set(workspaceIds)].sort();
+  const allowedWorkspaceIds = workspaceList(env.YOUTUBE_OAUTH_ALLOWED_WORKSPACE_IDS);
+  if (!allowedWorkspaceIds) return null;
   const encryptionKey = Buffer.from(encodedKey, 'base64');
   if (encryptionKey.length !== 32 || encryptionKey.toString('base64') !== encodedKey) return null;
   const configBinding = createHash('sha256')
@@ -45,7 +50,11 @@ export type YouTubeConfig = NonNullable<ReturnType<typeof youtubeConfig>>;
 
 export function youtubeConfigForWorkspace(workspaceId: string, env: YouTubeEnv = process.env) {
   const config = youtubeConfig(env);
-  return config?.allowedWorkspaceIds.includes(workspaceId) ? config : null;
+  if (!config || config.allowedWorkspaceIds.includes(workspaceId)) return config;
+  const additional = workspaceList(env.YOUTUBE_OAUTH_ADDITIONAL_WORKSPACE_IDS);
+  if (!additional?.includes(workspaceId)) return null;
+  // New workspaces have individual grant bindings. Existing grants keep their original binding.
+  return youtubeConfig({ ...env, YOUTUBE_OAUTH_ALLOWED_WORKSPACE_IDS: workspaceId });
 }
 
 export function isYouTubeConfigured(env: YouTubeEnv = process.env) {

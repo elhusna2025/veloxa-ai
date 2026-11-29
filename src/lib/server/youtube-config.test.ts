@@ -41,3 +41,15 @@ test('Callback terdaftar harus HTTPS dengan path persis tanpa normalisasi, query
     assert.equal(isYouTubeConfigured({ ...env, YOUTUBE_REDIRECT_URI: invalid }), false, invalid);
   }
 });
+
+test('onboarding additional workspaces preserves existing grants and isolates new grants', () => {
+  const extra = { ...env, YOUTUBE_OAUTH_ADDITIONAL_WORKSPACE_IDS: 'ws_dawn,ws_next' };
+  assert.deepEqual(youtubeConfigForWorkspace('ws_primary', extra), youtubeConfigForWorkspace('ws_primary', env));
+  const dawn = youtubeConfigForWorkspace('ws_dawn', extra);
+  assert.deepEqual(dawn?.allowedWorkspaceIds, ['ws_dawn']);
+  assert.notEqual(dawn?.configBinding, youtubeConfigForWorkspace('ws_next', extra)?.configBinding);
+  assert.equal(dawn?.configBinding, youtubeConfigForWorkspace('ws_dawn', { ...extra, YOUTUBE_OAUTH_ADDITIONAL_WORKSPACE_IDS: 'ws_dawn' })?.configBinding);
+  assert.equal(youtubeConfigForWorkspace('ws_dawn', env), null);
+  assert.equal(youtubeConfigForWorkspace('ws_dawn', { ...extra, YOUTUBE_OAUTH_ENABLED: 'false' }), null);
+  assert.equal(youtubeConfigForWorkspace('ws_dawn', { ...extra, YOUTUBE_OAUTH_ADDITIONAL_WORKSPACE_IDS: '*,ws_dawn' }), null);
+});

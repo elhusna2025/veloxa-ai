@@ -15,6 +15,7 @@ Koneksi YouTube memiliki dua tahap terpisah. Tahap pertama memberi izin baca met
 | --- | --- |
 | `YOUTUBE_OAUTH_ENABLED` | Harus bernilai `true` untuk mengizinkan consent baru. |
 | `YOUTUBE_OAUTH_ALLOWED_WORKSPACE_IDS` | ID workspace Veloxa yang diizinkan, dipisahkan koma. Daftar kosong, entri tidak valid, atau wildcard menonaktifkan consent. |
+| `YOUTUBE_OAUTH_ADDITIONAL_WORKSPACE_IDS` | Daftar opsional untuk menambahkan workspace dengan pengikat izin per workspace. Gunakan ID persis, dipisahkan koma. Konfigurasi utama harus aktif. |
 | `YOUTUBE_CLIENT_ID` | Client ID aplikasi web dari Google Auth Platform. |
 | `YOUTUBE_CLIENT_SECRET` | Secret OAuth aplikasi web. |
 | `YOUTUBE_REDIRECT_URI` | URL callback HTTPS terdaftar dengan path persis sebagaimana dijelaskan di atas. |
