@@ -6,9 +6,9 @@ import { createWriteStream } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import ffprobe from 'ffprobe-static';
-import { sceneSubtitles, composeYouTubeFrame, normalizeYouTubeSceneAudio, remuxYouTubeVideo, renderYouTubeScene, sceneFrameCounts } from './youtube-production-renderer';
+import { sceneSubtitles, composeYouTubeFrame, masterYouTubeNarration, normalizeYouTubeSceneAudio, remuxYouTubeVideo, renderYouTubeScene, sceneFrameCounts } from './youtube-production-renderer';
 import { blankBusinessProfile } from '../business-context';
 import { youtubeProductionSettings, type YouTubeScene } from '../youtube-production';
 import { productionRange } from './youtube-production-preview';
@@ -72,9 +72,10 @@ test('real segmented rendering produces a continuous H264/AAC MP4 with both scen
     const overlay = await sharp({ create: { width: 1280, height: 720, channels: 4, background: '#00000000' } }).png().toBuffer();
     const photos = await Promise.all(['#ff3333', '#3333ff'].map(background => sharp({ create: { width: 1280, height: 720, channels: 3, background } }).jpeg().toBuffer()));
     const pcm = Buffer.alloc(48000 * 2);
-    for (let sample = 0; sample < pcm.length / 2; sample++) pcm.writeInt16LE(Math.round(6000 * Math.sin(2 * Math.PI * 330 * sample / 24000)), sample * 2);
-    const first = await renderYouTubeScene({ photo: photos[0], overlay, pcm, frames: 50, startFrame: 0, index: 0, kind: 'video' });
-    const second = await renderYouTubeScene({ photo: photos[1], overlay, pcm, frames: 50, startFrame: 50, index: 1, kind: 'video', previousFrame: first.last });
+    for (let sample = 0; sample < pcm.length / 2; sample++) pcm.writeInt16LE(Math.round(600 * Math.sin(2 * Math.PI * 330 * sample / 24000)), sample * 2);
+    const mastered = await masterYouTubeNarration(Buffer.concat([pcm, pcm]));
+    const first = await renderYouTubeScene({ photo: photos[0], overlay, pcm: mastered.subarray(0, pcm.length), frames: 50, startFrame: 0, index: 0, kind: 'video' });
+    const second = await renderYouTubeScene({ photo: photos[1], overlay, pcm: mastered.subarray(pcm.length), frames: 50, startFrame: 50, index: 1, kind: 'video', previousFrame: first.last });
     const filename = path.join(directory, 'result.mp4');
     await remuxYouTubeVideo(Readable.from([first.ts, second.ts]), Readable.from([first.audio, second.audio]), createWriteStream(filename), 100);
     assert.ok((await readFile(filename)).length > 1000);
@@ -84,6 +85,11 @@ test('real segmented rendering produces a continuous H264/AAC MP4 with both scen
     assert.ok(Math.abs(Number(result.format.duration) - 4) < .2, `Duration ${result.format.duration}`);
     assert.equal(Number(result.streams.find((stream: { codec_type: string }) => stream.codec_type === 'video').nb_read_frames), 100);
     const binary = (await import('@ffmpeg-installer/ffmpeg')).default.path;
+    const meter = spawnSync(binary, ['-hide_banner', '-nostats', '-i', filename, '-vn', '-af', 'loudnorm=print_format=json', '-f', 'null', '-'], { encoding: 'utf8' });
+    assert.equal(meter.status, 0);
+    const report = JSON.parse(meter.stderr.slice(meter.stderr.lastIndexOf('{')));
+    assert.ok(Math.abs(Number(report.input_i) + 15) < 1, `Stereo loudness ${report.input_i} LUFS`);
+    assert.ok(Number(report.input_tp) < -1, `AAC peak ${report.input_tp} dBTP`);
     const colors = execFileSync(binary, ['-v', 'error', '-i', filename, '-map', '0:v:0', '-vf', 'scale=1:1,format=rgb24', '-f', 'rawvideo', 'pipe:1']);
     const [red, blue] = [0, 2].map(channel => Array.from({ length: 13 }, (_, i) => colors[(50 + i) * 3 + channel]));
     assert.ok(red[0] > 220 && blue[0] < 80);
@@ -99,6 +105,23 @@ test('real segmented rendering produces a continuous H264/AAC MP4 with both scen
       assert.ok(Math.sqrt(energy / 240) > 1500, `Audio gap at ${offset / 24000}s`);
     }
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('chapter mastering accommodates a loud transient in quiet narration and preserves silence', async () => {
+  const pcm = Buffer.alloc(4 * 48000);
+  assert.deepEqual(await masterYouTubeNarration(pcm), pcm);
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(600 * Math.sin(i / 12)), i * 2);
+  pcm.writeInt16LE(30000, 96000);
+  const output = await masterYouTubeNarration(pcm);
+  assert.equal(output.length, pcm.length);
+  let peak = 0, energy = 0;
+  for (let i = 0; i < output.length; i += 2) {
+    const value = output.readInt16LE(i);
+    peak = Math.max(peak, Math.abs(value));
+    energy += value ** 2;
+  }
+  assert.ok(peak < 30000, 'transient exceeds headroom');
+  assert.ok(Math.sqrt(energy / (output.length / 2)) > 1500, 'dialogue remains too quiet');
 });
 
 test('lossless scene audio has exactly the samples used by the picture timeline', async () => {

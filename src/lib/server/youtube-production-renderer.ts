@@ -141,6 +141,35 @@ export async function composeYouTubeFrame(photo: Buffer, scene: YouTubeScene, se
   return { photo: await sharp(photo).resize(width, height).jpeg({ quality: 92 }).toBuffer(), overlay, image };
 }
 
+/** Master a complete narration chapter so a change of picture never resets the gain. */
+export async function masterYouTubeNarration(pcm: Buffer) {
+  if (!pcm.length || pcm.length % 2) throw new Error('Audio narasi tidak valid.');
+  const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-master-'));
+  try {
+    const source = path.join(dir, 'source.pcm'), output = path.join(dir, 'master.pcm');
+    await writeFile(source, pcm);
+    const input = ['-hide_banner', '-nostdin', '-nostats', '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', source];
+    const target = 'loudnorm=I=-15:TP=-2:LRA=11';
+    const { stderr } = await exec(ffmpeg.path, [...input, '-af', target + ':print_format=json', '-f', 'null', '-'], { timeout: 30_000 });
+    const report = stderr.match(/\{\s*"input_i"[^{}]+\}/u);
+    if (!report) throw new Error('Pengukuran volume narasi belum selesai.');
+    const measured = JSON.parse(report[0]);
+    const loudness = Number(measured.input_i), peak = Number(measured.input_tp);
+    if (measured.input_i === '-inf') return pcm; // Silence has no measurable loudness.
+    if (!Number.isFinite(loudness) || !Number.isFinite(peak)) throw new Error('Hasil pengukuran volume narasi tidak valid.');
+    const gain = -15 - loudness;
+    // Use one fixed gain when headroom allows. Limit exceptional peaks before AAC encoding.
+    const filter = peak + gain <= -2 ? `volume=${gain}dB`
+      : `${target}:measured_I=${loudness}:measured_TP=${peak}:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}:offset=${measured.target_offset}`;
+    const samples = pcm.length / 2;
+    await exec(ffmpeg.path, [...input, '-af', `${filter},aformat=sample_rates=24000:channel_layouts=mono:sample_fmts=s16,apad=whole_len=${samples},atrim=end_sample=${samples}`,
+      '-f', 's16le', output], { timeout: 30_000 });
+    const mastered = await readFile(output);
+    if (mastered.length !== pcm.length) throw new Error('Panjang narasi berubah saat mengatur volume.');
+    return mastered;
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 /** Flush the complete utterance before encoding video; -frames:v must never truncate speech. */
 export async function normalizeYouTubeSceneAudio(pcm: Buffer, frames: number) {
   if (!pcm.length || pcm.length % 2 || pcm.length > 48000 * 90 || !Number.isSafeInteger(frames) || frames < 1 || frames > 25 * 70) throw new Error('Audio adegan tidak valid.');

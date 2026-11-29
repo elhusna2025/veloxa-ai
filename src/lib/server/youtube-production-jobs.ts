@@ -16,7 +16,7 @@ import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
-import { composeYouTubeFrame, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
+import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
 // cannot claim a new-format script before that worker has been upgraded.
@@ -479,11 +479,12 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         const reason = usesAchird ? (paced.pcm.length / 48000 < targetSeconds ? 'achird_too_short' : 'achird_too_long') : 'youtube_narration_pacing';
         throw new ApiError(503, 'Narasi perlu direkam kembali agar nyaman diikuti.', reason);
       }
+      const mastered = await masterYouTubeNarration(paced.pcm);
       let offset = 0;
       const firstScene = job.sceneCounts.slice(0, job.audioIndex).reduce((sum, count) => sum + count, 0);
       for (let i = 0; i < block.scenes.length; i++) {
         const size = Math.round(paced.sceneDurations[i] * 24000) * 2;
-        await save(ref, `${firstScene + i}.pcm`, paced.pcm.subarray(offset, offset + size), 'application/octet-stream'); offset += size;
+        await save(ref, `${firstScene + i}.pcm`, mastered.subarray(offset, offset + size), 'application/octet-stream'); offset += size;
       }
       if (offset !== paced.pcm.length) throw new Error('Batas dialog belum sesuai audio tersimpan.');
       const narratorScene = block.scenes.findIndex(scene => scene.lines.every(line => line.speakerId === 'narrator'));
