@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { ApiError } from './http';
 
@@ -25,7 +25,12 @@ export function duitkuConfig(env: Record<string, string | undefined> = process.e
   } catch { return null; }
 }
 
-const signature = (key: string, message: string) => createHmac('sha256', key).update(message).digest('hex');
+export const duitkuPopSignature = (merchantCode: string, timestamp: string, key: string) =>
+  createHash('sha256').update(merchantCode + timestamp + key).digest('hex');
+export const duitkuStatusSignature = (merchantCode: string, orderId: string, key: string) =>
+  createHash('md5').update(merchantCode + orderId + key).digest('hex');
+export const duitkuCallbackSignature = (merchantCode: string, amount: string, orderId: string, key: string) =>
+  createHash('md5').update(merchantCode + amount + orderId + key).digest('hex');
 const unavailable = () => new ApiError(502, 'Hasil permintaan ke Duitku belum dapat dipastikan. Periksa status tagihan sebelum membuat tagihan baru.', 'payment_provider_unavailable');
 const appHost = (mode: DuitkuConfig['mode']) => mode === 'production' ? 'app-prod.duitku.com' : 'app-sandbox.duitku.com';
 
@@ -54,7 +59,7 @@ export async function createDuitkuInvoice(config: DuitkuConfig, input: {
   const timestamp = String(input.now);
   const data = await duitkuRequest(`https://${host}/api/merchant/createInvoice`, {
     headers: { 'Content-Type': 'application/json', 'x-duitku-merchantcode': config.merchantCode,
-      'x-duitku-timestamp': timestamp, 'x-duitku-signature': signature(config.key, config.merchantCode + timestamp) },
+      'x-duitku-timestamp': timestamp, 'x-duitku-signature': duitkuPopSignature(config.merchantCode, timestamp, config.key) },
     body: JSON.stringify({
       paymentAmount: input.amountIdr, merchantOrderId: input.id, productDetails: input.planName,
       email: input.email, expiryPeriod: input.expiryMinutes,
@@ -72,15 +77,40 @@ export async function createDuitkuInvoice(config: DuitkuConfig, input: {
 
 const amountSchema = z.union([z.string().regex(/^\d{1,12}(?:\.0{1,2})?$/).transform(Number), z.number()]).pipe(z.number().int().positive().safe());
 
-export async function checkDuitkuInvoice(config: DuitkuConfig, id: string, fetcher = fetch) {
+export async function checkDuitkuInvoice(config: DuitkuConfig, id: string, fetcher = fetch): Promise<
+  | { status: 'not_found' }
+  | { status: 'found'; merchantOrderId: string; reference: string; amount: number; statusCode: '00' | '01' | '02' }
+> {
   const host = config.mode === 'production' ? 'passport.duitku.com' : 'sandbox.duitku.com';
-  const data = await duitkuRequest(`https://${host}/webapi/api/merchant/transactionStatus`, {
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ merchantCode: config.merchantCode, merchantOrderId: id, signature: signature(config.key, config.merchantCode + id) }),
-  }, fetcher);
-  const result = z.object({ merchantOrderId: z.literal(id), reference: referenceSchema, amount: amountSchema, statusCode: z.enum(['00', '01', '02']) }).safeParse(data);
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetcher(`https://${host}/webapi/api/merchant/transactionStatus`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        merchantCode: config.merchantCode,
+        merchantOrderId: id,
+        signature: duitkuStatusSignature(config.merchantCode, id, config.key),
+      }),
+      signal: AbortSignal.timeout(12_000),
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    body = await response.json().catch(() => null);
+  } catch { throw unavailable(); }
+  const errorMessage = typeof (body as { Message?: unknown; statusMessage?: unknown } | null)?.Message === 'string'
+    ? (body as { Message: string }).Message
+    : typeof (body as { statusMessage?: unknown } | null)?.statusMessage === 'string'
+      ? (body as { statusMessage: string }).statusMessage
+      : '';
+  if ((response.status === 404 || response.status === 400) && /transaction not found/i.test(errorMessage)) {
+    return { status: 'not_found' };
+  }
+  if (!response.ok) throw unavailable();
+  const result = z.object({ merchantOrderId: z.literal(id), reference: referenceSchema, amount: amountSchema, statusCode: z.enum(['00', '01', '02']) }).safeParse(body);
   if (!result.success) throw unavailable();
-  return result.data;
+  return { status: 'found', ...result.data };
 }
 
 export async function parseDuitkuCallback(request: Request, config: DuitkuConfig) {
@@ -101,11 +131,14 @@ export async function parseDuitkuCallback(request: Request, config: DuitkuConfig
   const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
   const keys = ['merchantCode', 'merchantOrderId', 'amount', 'reference', 'signature'] as const;
   if (keys.some(key => params.getAll(key).length !== 1)) throw new ApiError(400, 'Data pemberitahuan pembayaran tidak lengkap.');
+  if (params.has('resultCode')) {
+    z.string().max(16).parse(params.get('resultCode'));
+  }
   const result = z.object({ merchantCode: z.literal(config.merchantCode), merchantOrderId: merchantOrderIdSchema,
-    amount: z.string(), reference: referenceSchema, signature: z.string().regex(/^[a-f0-9]{64}$/i),
+    amount: z.string(), reference: referenceSchema, signature: z.string().regex(/^[a-f0-9]{32}$/i),
   }).parse(Object.fromEntries(keys.map(key => [key, params.get(key)])));
-  const expected = signature(config.key, result.merchantCode + result.amount + result.merchantOrderId);
-  if (!timingSafeEqual(Buffer.from(result.signature, 'hex'), Buffer.from(expected, 'hex'))) {
+  const expected = duitkuCallbackSignature(result.merchantCode, result.amount, result.merchantOrderId, config.key);
+  if (!timingSafeEqual(Buffer.from(result.signature.toLowerCase(), 'hex'), Buffer.from(expected, 'hex'))) {
     throw new ApiError(403, 'Tanda tangan pembayaran tidak valid.');
   }
   return { id: result.merchantOrderId, amount: amountSchema.parse(result.amount), reference: result.reference };

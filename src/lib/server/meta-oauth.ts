@@ -17,9 +17,13 @@ export const META_ADS_SCOPES = ['ads_management', 'ads_read', 'pages_show_list']
 type MetaPurpose = 'organic' | 'ads';
 const scopesFor = (purpose: MetaPurpose) => purpose === 'ads' ? META_ADS_SCOPES : META_SCOPES;
 
-export function metaConfig() {
-  const appId = process.env.META_APP_ID || process.env.META_INSTAGRAM_APP_ID || '';
-  const appSecret = process.env.META_APP_SECRET || process.env.META_INSTAGRAM_APP_SECRET || '';
+export function metaConfig(purpose: MetaPurpose = 'organic') {
+  const appId = purpose === 'ads'
+    ? (process.env.META_ADS_APP_ID || process.env.META_APP_ID || process.env.META_INSTAGRAM_APP_ID || '')
+    : (process.env.META_APP_ID || process.env.META_INSTAGRAM_APP_ID || '');
+  const appSecret = purpose === 'ads'
+    ? (process.env.META_ADS_APP_SECRET || process.env.META_APP_SECRET || process.env.META_INSTAGRAM_APP_SECRET || '')
+    : (process.env.META_APP_SECRET || process.env.META_INSTAGRAM_APP_SECRET || '');
   const redirectUri = process.env.META_REDIRECT_URI || process.env.META_INSTAGRAM_REDIRECT_URI || '';
   let url: URL;
   try { url = new URL(redirectUri); } catch { throw new ApiError(503, 'Callback HTTPS Meta belum dikonfigurasi.', 'meta_not_configured'); }
@@ -31,28 +35,48 @@ export function metaConfig() {
 
 export const oauthStateHash = (state: string) => createHash('sha256').update(state).digest('hex');
 
-type OAuthDeps = { authorize?: typeof requireWorkspace; database?: ReturnType<typeof adminDb>; fetcher?: typeof fetch; encrypt?: typeof encryptMetaToken };
+type OAuthDeps = { authorize?: typeof requireWorkspace; database?: ReturnType<typeof adminDb>; fetcher?: typeof fetch; encrypt?: typeof encryptMetaToken; rerequest?: boolean; mobileReturn?: boolean; onMobileReturn?: () => void };
 const readGeneration = (value: unknown) => value === undefined ? 0 : z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1).parse(value);
 
 export async function beginMetaOAuth(request: Request, workspaceId: unknown, deps: OAuthDeps = {}, purpose: MetaPurpose = 'organic') {
   const { user, ref, workspace } = await (deps.authorize || requireWorkspace)(request, workspaceId, true);
   if (purpose === 'ads' && workspace.ownerUid !== user.uid) throw new ApiError(403, 'Hanya pemilik workspace yang dapat menghubungkan Meta Ads.', 'forbidden');
-  const config = metaConfig();
+  const config = metaConfig(purpose);
   (deps.encrypt || encryptMetaToken)('configuration-check', ref.id); // Fail before redirect if encryption is unavailable.
   const generation = readGeneration((await ref.collection('integration_guards').doc(purpose === 'ads' ? 'meta_ads' : 'meta').get()).data()?.generation);
   const scopes = scopesFor(purpose);
   const configBinding = oauthStateHash(JSON.stringify([config.appId, config.redirectUri, scopes]));
   const state = randomBytes(32).toString('base64url');
   const issuedAt = Date.now();
-  await (deps.database || adminDb()).collection('_meta_oauth_states').doc(oauthStateHash(state)).create({ uid: user.uid, workspaceId: ref.id, generation, configBinding, purpose, issuedAt, expiresAt: issuedAt + 10 * 60_000 });
+  const expiresAt = issuedAt + 10 * 60_000;
+  let shouldRerequest = deps.rerequest === true;
+  if (!shouldRerequest) {
+    if (purpose === 'ads') {
+      const existingAds = (await ref.collection('meta_ads_credentials').doc('current').get()).data();
+      const missingAdsScope = META_ADS_SCOPES.some(scope => !Array.isArray(existingAds?.scopes) || !existingAds.scopes.includes(scope));
+      const expiredAds = typeof existingAds?.expiresAt === 'number' && existingAds.expiresAt > 0 && existingAds.expiresAt <= issuedAt;
+      if (existingAds && (missingAdsScope || expiredAds)) shouldRerequest = true;
+    } else {
+      const existingConnections = await ref.collection('private_meta_connections').get();
+      shouldRerequest = readSocialAccounts(existingConnections.docs).some(account => account.expiresAt > 0 && account.expiresAt <= issuedAt);
+    }
+  }
+  await (deps.database || adminDb()).collection('_meta_oauth_states').doc(oauthStateHash(state)).create({ uid: user.uid, workspaceId: ref.id, generation, configBinding, purpose, issuedAt, expiresAt, deleteAt: new Date(expiresAt), ...(deps.mobileReturn ? { mobileReturn: true } : {}) });
   const authorize = new URL(`https://www.facebook.com/${graphVersion()}/dialog/oauth`);
-  authorize.search = new URLSearchParams({ client_id: config.appId, redirect_uri: config.redirectUri, response_type: 'code', scope: scopes.join(','), state, auth_type: 'rerequest' }).toString();
+  authorize.search = new URLSearchParams({
+    client_id: config.appId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    scope: scopes.join(','),
+    state,
+    ...(shouldRerequest ? { auth_type: 'rerequest' } : {}),
+  }).toString();
   return { url: authorize.toString() };
 }
 
 export async function finishMetaOAuth(url: URL, deps: OAuthDeps = {}, purpose: MetaPurpose = 'organic') {
   const state = z.string().regex(/^[A-Za-z0-9_-]{43}$/).parse(url.searchParams.get('state'));
-  const config = metaConfig();
+  const config = metaConfig(purpose);
   // Firebase rewrites the incoming origin to Cloud Run. Never use that origin for redirects;
   // the configured redirect URI, one-time state, and verified app/owner are the trust boundary.
   if (!['/api/veloxa/meta/callback', '/api/veloxa/meta/callback/'].includes(url.pathname)) throw new ApiError(400, 'Callback Meta tidak valid.');
@@ -63,8 +87,9 @@ export async function finishMetaOAuth(url: URL, deps: OAuthDeps = {}, purpose: M
     const data = snap.data();
     if (!data || data.expiresAt < Date.now() || (data.purpose ?? 'organic') !== purpose || data.configBinding !== oauthStateHash(JSON.stringify([config.appId, config.redirectUri, scopesFor(purpose)]))) throw new ApiError(400, 'Sesi koneksi berakhir. Mulai kembali dari Veloxa.');
     tx.delete(stateRef);
-    return data as { uid: string; workspaceId: string; generation?: number; issuedAt?: number };
+    return data as { uid: string; workspaceId: string; generation?: number; issuedAt?: number; mobileReturn?: boolean };
   });
+  if (actor.mobileReturn) deps.onMobileReturn?.();
   if (url.searchParams.has('error')) throw new ApiError(400, 'Izin Meta belum diberikan.');
   const code = z.string().min(1).max(4096).parse(url.searchParams.get('code'));
   const workspaceRef = db.collection('workspaces').doc(actor.workspaceId);
@@ -84,7 +109,7 @@ export async function finishMetaOAuth(url: URL, deps: OAuthDeps = {}, purpose: M
   if (long.expires_in && long.expires_in > 0) limits.push(Math.floor(Date.now() / 1000) + long.expires_in);
   const expiresAt = limits.length ? Math.min(...limits) * 1000 : 0;
   if (expiresAt && expiresAt <= Date.now()) throw new ApiError(400, 'Token Meta telah berakhir.');
-  const permissions = await graphRequest<{ data: { permission: string; status: string }[] }>('me/permissions', token, 'GET', {}, deps.fetcher);
+  const permissions = await graphRequest<{ data: { permission: string; status: string }[] }>('me/permissions', token, 'GET', {}, deps.fetcher, 'facebook', config.appSecret);
   const scopes = permissions.data.filter(p => p.status === 'granted').map(p => p.permission);
   if (purpose === 'ads') {
     const credential = workspaceRef.collection('meta_ads_credentials').doc('current');
@@ -103,11 +128,11 @@ export async function finishMetaOAuth(url: URL, deps: OAuthDeps = {}, purpose: M
       });
     });
     if (!hasRequiredScopes) throw new ApiError(403, 'Izin untuk Meta Ads belum lengkap.', 'meta_ads_permissions_missing');
-    return { origin: config.origin, workspaceId: actor.workspaceId };
+    return { origin: config.origin, workspaceId: actor.workspaceId, mobileReturn: Boolean(actor.mobileReturn) };
   }
   if (META_SCOPES.some(scope => !scopes.includes(scope))) throw new ApiError(400, 'Berikan seluruh izin Page dan publikasi Instagram saat menghubungkan ulang.');
   const selectedIds = (debug.data.granular_scopes || []).filter(grant => grant.scope === 'pages_manage_posts').flatMap(grant => grant.target_ids || []);
-  const pages = await discoverMetaPages(token, selectedIds, (path, values) => graphRequest(path, token, 'GET', values, deps.fetcher));
+  const pages = await discoverMetaPages(token, selectedIds, (path, values) => graphRequest(path, token, 'GET', values, deps.fetcher, 'facebook', config.appSecret));
   await db.runTransaction(async tx => {
   const latestWorkspace = (await tx.get(workspaceRef)).data();
   const generation = readGeneration((await tx.get(metaGuard)).data()?.generation);
@@ -121,7 +146,7 @@ export async function finishMetaOAuth(url: URL, deps: OAuthDeps = {}, purpose: M
     });
   }
   });
-  return { origin: config.origin, workspaceId: actor.workspaceId };
+  return { origin: config.origin, workspaceId: actor.workspaceId, mobileReturn: Boolean(actor.mobileReturn) };
 }
 
 export const publicConnection = publicSocialAccount;

@@ -15,7 +15,7 @@ import { publishMetaCarousel } from './meta-carousel';
 import { publishMetaReel } from './meta-reels';
 import { REELS_VOICE_DISCLOSURE } from './reels-voice';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
-import { effectiveWorkspacePlan } from '../subscription';
+import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { readSocialAccounts, type StoredAccount } from './social-accounts';
 import { storedAccountTargets, assertTargetBinding, type AccountTarget } from './social-targets';
 import type { ContentDraft } from '../veloxa-types';
@@ -86,6 +86,7 @@ export async function publishSocialContent(request: Request, dependencies: {
   if ([...caption].length > 2200) throw new ApiError(400, 'Caption dan hashtag melebihi 2.200 karakter.');
   const targets=storedAccountTargets(stored,draft);
 
+  const nowFn = dependencies.now || Date.now;
   const claim = await db.runTransaction(async tx => {
     const [jobSnap, wsSnap] = await tx.getAll(jobRef, ref);
     const accounts=readSocialAccounts((await tx.get(ref.collection('private_meta_connections'))).docs);
@@ -93,7 +94,8 @@ export async function publishSocialContent(request: Request, dependencies: {
     const workspace = wsSnap.data();
     if (!workspace || !hasWorkspaceAccess(user.uid, workspace, isVerifiedAdmin(user))) throw new ApiError(403, 'Akses workspace telah berubah.');
     const planId = effectiveWorkspacePlan(workspace);
-    if (job?.state === 'processing' || job?.state === 'needs_attention' || dependencies.retryTransientFailures&&job?.state==='queued') throw new ApiError(409, 'Publikasi sedang diproses atau hasilnya perlu diperiksa di akun Meta. Jangan kirim ulang.', 'delivery_in_progress');
+    const stalePreDispatch = job?.state === 'processing' && job?.phase === 'preparing' && typeof job?.startedAt === 'number' && job.startedAt + 10 * 60_000 < nowFn();
+    if ((job?.state === 'processing' && !stalePreDispatch) || job?.state === 'needs_attention' || dependencies.retryTransientFailures&&job?.state==='queued') throw new ApiError(409, 'Publikasi sedang diproses atau hasilnya perlu diperiksa di akun Meta. Jangan kirim ulang.', 'delivery_in_progress');
     const receipts = ((job?.receipts || []) as PublishReceipt[]).map(receipt=>{
       const matches=targets.filter(target=>receipt.connectionId?target.connectionId===receipt.connectionId:target.channel===receipt.channel);
       if(matches.length!==1)throw new ApiError(409,'Riwayat publikasi perlu diperiksa sebelum mengirim ulang.','delivery_unknown');
@@ -127,12 +129,15 @@ export async function publishSocialContent(request: Request, dependencies: {
     let reservedDay = job?.reservedDay ?? null;
     if (!job?.quotaReserved) {
       const quota = await readPublicationQuota(ref, planId, tx);
+      if (quota.limit !== null && isFreeTrialExpired(workspace)) {
+        throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk menerbitkan konten.', 'trial_expired');
+      }
       assertPublicationCapacity(quota);
       incrementPublicationUsage(tx, ref, quota);
       reservedMonth = quota.month;
       reservedDay = quota.day;
     }
-    tx.set(jobRef, { state: 'processing', receipts, remainingTargets, quotaReserved: true, reservedMonth, reservedDay, startedAt: Date.now(), requestedBy: user.uid, autonomyRun:dependencies.autonomyRun??null }, { merge: true });
+    tx.set(jobRef, { state: 'processing', phase: 'preparing', receipts, remainingTargets, quotaReserved: true, reservedMonth, reservedDay, startedAt: nowFn(), requestedBy: user.uid, autonomyRun:dependencies.autonomyRun??null }, { merge: true });
     tx.update(draftRef, { 'draft.status': 'publishing' });
     return { alreadyPublished: false, receipts, remainingTargets, planId };
   });
@@ -183,6 +188,9 @@ export async function publishSocialContent(request: Request, dependencies: {
       try{assertBusinessTargets(business.contexts,business.context.id,[target.connectionId],!draft.businessId&&business.contexts.length===1&&business.context.revision===0);}catch(error){throw new ApiError(409,error instanceof Error?error.message:'Akun telah dipindahkan ke bisnis lain.','business_target_mismatch');}
       if(forbiddenContentMatches(draft,[...business.context.brand.forbiddenWords,...(stored.forbiddenWordsAtGeneration||[])]).length)throw new ApiError(409,'Konten tidak sesuai panduan bisnis terbaru.','content_policy_violation');
       const token = (dependencies.decrypt || decryptMetaToken)(connection!.encryptedToken, ref.id);
+      if (!dependencies.persistReceipt && typeof jobRef.update === 'function') {
+        await jobRef.update({ phase: 'dispatching' });
+      }
       dispatched = true;
       const result = draft.format === 'short_video'
         ? await (dependencies.reelPublisher || publishMetaReel)({ channel, loginProvider, accountId: connection!.accountId, token, videoUrl: draft.renderedVideo!.url, videoBytes: mediaBytes[0], caption })

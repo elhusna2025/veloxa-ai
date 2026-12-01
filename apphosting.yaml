@@ -2,10 +2,11 @@
 # https://firebase.google.com/docs/app-hosting/configure
 
 runConfig:
-  maxInstances: 2
+  maxInstances: 4
   minInstances: 0
   cpu: 2
-  memoryMiB: 1536
+  memoryMiB: 4096
+  concurrency: 20
 
 env:
   - variable: VELOXA_SCHEDULER_EMAIL

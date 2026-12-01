@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { VeloxaSelect } from './VeloxaSelect';
-import { veloxaApi } from '@/lib/veloxa-api-client';
+import { startMobileAwareOAuth, veloxaApi } from '@/lib/veloxa-api-client';
 import { youtubeUploadApi, verifiedGoogleAuthorization, youtubeUploadReturnKey } from '@/lib/youtube-upload-client';
 import type { YouTubeProduction } from '@/lib/youtube-production';
 import type { YouTubeUploadMetadata, YouTubeUploadOperation, YouTubeUploadPermission } from '@/lib/youtube-upload-types';
@@ -31,9 +31,14 @@ export function VeloxaYouTubePublish(props: Props) {
   async function run(fn: () => Promise<void>) { if (busy) return; setBusy(true); setError(''); try { await fn(); } catch (failure) { setError(failure instanceof Error ? failure.message : 'Permintaan belum selesai.'); } finally { setBusy(false); } }
   const connection = permission?.connection;
   function grant() { if (!connection || !permission) return; void run(async () => {
-    const response = await api.startPermission({ channelId: connection.channelId, connectionRevision: connection.revision, startRevision: permission.startRevision });
     sessionStorage.setItem(youtubeUploadReturnKey(scope.workspaceId), JSON.stringify({ ...scope, createdAt: Date.now() }));
-    window.location.assign(verifiedGoogleAuthorization(response.url));
+    await startMobileAwareOAuth(
+      { workspaceId: scope.workspaceId, businessId: scope.businessId, flow: 'youtube_upload', channelId: connection.channelId, connectionRevision: connection.revision, startRevision: permission.startRevision },
+      async () => {
+        const response = await api.startPermission({ channelId: connection.channelId, connectionRevision: connection.revision, startRevision: permission.startRevision });
+        return verifiedGoogleAuthorization(response.url);
+      },
+    );
   }); }
   function publish() { if (!connection || !permission?.canUpload || !confirmed) return; void run(async () => {
     setLocked(true);

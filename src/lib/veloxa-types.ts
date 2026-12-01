@@ -292,6 +292,7 @@ export interface MetaLocationTarget {
   cityOrPinName: string;
   province: string;
   radiusKm: number;
+  metaCityKey?: string;
 }
 
 export interface MetaDemographicSpec {

@@ -10,7 +10,7 @@ import { ApiError, readJson } from './http';
 import { decryptMetaToken } from './meta-crypto';
 import { MetaRequestError } from './meta-graph';
 import { META_ADS_SCOPES } from './meta-oauth';
-import { adAccountFields, marketingGraph, metaAdsAccount, metaAdsGeo, metaNumericId, type MarketingGraph } from './meta-ads-graph';
+import { adAccountFields, marketingGraph, metaAdsAccount, metaAdsGeo, metaNumericId, searchMetaAdsCities, searchMetaAdsInterests, type MarketingGraph } from './meta-ads-graph';
 import { readSocialAccounts } from './social-accounts';
 
 type Ref = FirebaseFirestore.DocumentReference;
@@ -41,8 +41,9 @@ const websitePlan = z.object({
   destinationAccounts: z.array(z.object({ connectionId: z.string(), channel: z.string() })).max(50),
   demographics: z.object({
     ageMin: z.number().int().min(18).max(64), ageMax: z.number().int().min(19).max(65),
-    genders: z.literal('all'), locations: z.array(z.object({ cityOrPinName: z.string().trim().min(1).max(250), radiusKm: z.number().int().min(3).max(80) })).length(1),
+    genders: z.literal('all'), locations: z.array(z.object({ cityOrPinName: z.string().trim().min(1).max(250), radiusKm: z.number().int().min(3).max(80), metaCityKey: metaNumericId.optional() })).length(1),
   }).refine(value => value.ageMax > value.ageMin),
+  validatedInterests: z.array(z.object({ id: z.string().max(64), name: z.string().trim().min(1).max(160) })).max(10).optional(),
   budget: z.object({
     appliedDailyBudgetIdr: z.number().int().min(25000), durationDays: z.number().int().min(1).max(90), totalBudgetIdr: z.number().int().positive(),
   }).refine(value => value.appliedDailyBudgetIdr * value.durationDays === value.totalBudgetIdr),
@@ -97,6 +98,20 @@ function readCredential(row: Data | undefined, ownerUid: unknown, now: number) {
   if (!Number.isSafeInteger(row.expiresAt) || row.expiresAt < 0 || row.expiresAt > 0 && row.expiresAt <= now) return { status: 'expired' as const };
   if (typeof row.encryptedToken !== 'string' || !row.encryptedToken) return { status: 'permission_error' as const };
   return { status: 'connected' as const, token: row.encryptedToken, authorizedAt: row.authorizedAt };
+}
+
+function assertSafeAdAccountTarget(adAccountId: string, isMockedFetcher: boolean) {
+  const sandboxIds = (process.env.META_ADS_SANDBOX_ACCOUNT_IDS || '')
+    .split(',')
+    .map(value => value.trim().replace(/^act_/i, ''))
+    .filter(Boolean);
+  const cleanId = adAccountId.replace(/^act_/i, '');
+  if (process.env.META_ADS_SANDBOX_ONLY === 'true' && !sandboxIds.includes(cleanId)) {
+    throw new ApiError(403, 'Mode pengujian Meta Ads aktif. Gunakan Sandbox Ad Account yang terdaftar.', 'meta_ads_sandbox_only');
+  }
+  if (!isMockedFetcher && process.env.NODE_ENV !== 'production' && process.env.META_ADS_ALLOW_DEV_MUTATIONS !== 'true' && !sandboxIds.includes(cleanId)) {
+    throw new ApiError(403, 'Pembuatan iklan live dinonaktifkan di lingkungan pengembangan demi keamanan akun Meta. Gunakan Sandbox Ad Account.', 'meta_ads_dev_blocked');
+  }
 }
 
 function getMarketingGraph(credential: ReturnType<typeof readCredential>, ref: Ref, deps: Dependencies) {
@@ -172,13 +187,21 @@ function assertOwner(workspace: Data | undefined, uid: string) {
   if (!workspace || workspace.ownerUid !== uid) throw new ApiError(403, 'Hanya pemilik workspace yang dapat mengelola kampanye Meta Ads.', 'forbidden');
 }
 
-function savedPlan(workspace: Data, ref: Ref, id: string, context: BusinessContext) {
+async function savedPlan(workspace: Data, ref: Ref, id: string, context: BusinessContext) {
+  const planDoc = await ref.collection('server_ad_plans').doc(id).get();
+  if (planDoc.exists) {
+    const candidate = planDoc.data()?.plan;
+    const belongsToContext = candidate && typeof candidate === 'object' && (((candidate as { businessId?: string }).businessId || 'primary') === context.id);
+    const plan = websitePlan.safeParse(belongsToContext ? candidate : null);
+    if (!plan.success || plan.data.workspaceId !== ref.id) throw new ApiError(409, 'Siapkan rancangan kunjungan website dari satu gambar Studio pada bisnis ini.', 'meta_ads_plan_unsupported');
+    return { plan: plan.data, serverPlanRevision: Number(planDoc.data()?.revision || 1) };
+  }
   let raw: unknown;
   try { raw = JSON.parse(String(workspace.snapshotJson)).metaAdCampaigns; } catch { throw new ApiError(409, 'Rancangan bisnis belum dapat dibaca.'); }
   const matches = Array.isArray(raw) ? raw.filter(item => item?.id === id && (item.businessId || 'primary') === context.id) : [];
   const plan = websitePlan.safeParse(matches.length === 1 ? matches[0] : null);
   if (!plan.success || plan.data.workspaceId !== ref.id) throw new ApiError(409, 'Siapkan rancangan kunjungan website dari satu gambar Studio pada bisnis ini.', 'meta_ads_plan_unsupported');
-  return plan.data;
+  return { plan: plan.data, serverPlanRevision: undefined };
 }
 
 function validateDestination(raw: string, profileWebsite: string) {
@@ -245,11 +268,12 @@ async function updateOperation(ref: Ref, operation: string, updates: Data, now: 
 }
 
 async function prepareCampaign(args: Workspace, context: BusinessContext, input: z.infer<typeof prepareInput>, deps: Dependencies, now: () => number) {
+  assertSafeAdAccountTarget(input.adAccountId, Boolean(deps.fetcher));
   const { ref, workspace, user } = args;
   const campaign = executionRef(ref, context.id, input.planId);
   const existing = (await campaign.get()).data();
   if (existing) return publicExecution(existing, now());
-  const plan = savedPlan(workspace, ref, input.planId, context);
+  const { plan, serverPlanRevision } = await savedPlan(workspace, ref, input.planId, context);
   if (!plan.destinationAccounts.some(account => account.connectionId === input.connectionId && account.channel === 'facebook')) {
     throw new ApiError(409, 'Facebook Page perlu dipilih pada rancangan bisnis ini.', 'meta_ads_page_mismatch');
   }
@@ -268,21 +292,26 @@ async function prepareCampaign(args: Workspace, context: BusinessContext, input:
   }
   const credential = readCredential(grant.data(), user.uid, now());
   const graph = getMarketingGraph(credential, ref, deps);
-  const { cityOrPinName, radiusKm } = plan.demographics.locations[0];
+  const { cityOrPinName, radiusKm, metaCityKey } = plan.demographics.locations[0];
   const [account, geo, media] = await Promise.all([
-    verifiedAccount(graph, input.adAccountId), metaAdsGeo(graph, cityOrPinName, radiusKm),
+    verifiedAccount(graph, input.adAccountId), metaAdsGeo(graph, cityOrPinName, radiusKm, metaCityKey),
     (deps.storage || adminBucket()).file(source.storagePath).download(),
   ]);
   if (!media[0]?.length || media[0].length > 8 * 1024 * 1024 || media[0][0] !== 0xff || media[0][1] !== 0xd8) throw new ApiError(409, 'Gambar JPEG iklan belum tersedia atau melebihi batas unggah.', 'meta_ads_source_unavailable');
   const operation = randomUUID();
   const startsAt = now() + 3 * minute;
   const endsAt = startsAt + plan.budget.durationDays * 24 * 60 * minute;
+  const numericInterests = (plan.validatedInterests || [])
+    .filter(item => metaNumericId.safeParse(item.id).success)
+    .slice(0, 10)
+    .map(item => ({ id: item.id, name: item.name }));
   const targeting = {
     geo_locations: geo,
     age_min: plan.demographics.ageMin,
     age_max: plan.demographics.ageMax,
     publisher_platforms: ['facebook'],
     targeting_automation: { advantage_audience: 0 },
+    ...(numericInterests.length ? { flexible_spec: [{ interests: numericInterests }] } : {}),
   };
   const initial = {
     planId: input.planId, title: plan.campaignName, businessId: context.id, adAccountId: account.id, adAccountName: account.name,
@@ -296,7 +325,10 @@ async function prepareCampaign(args: Workspace, context: BusinessContext, input:
     assertOwner(latest, user.uid);
     const latestGrant = (await tx.get(credentialRef(ref))).data();
     const latestContext = (await resolveBusinessContext(ref, latest!, context.id, tx)).context;
-    if (latest!.snapshotJson !== workspace.snapshotJson || latestContext.revision !== context.revision || latestGrant?.encryptedToken !== grant.data()?.encryptedToken || !(await listIdentities(ref, latestContext, now(), tx)).some(item => item.connectionId === page.connectionId)) {
+    const planChanged = serverPlanRevision !== undefined
+      ? (await tx.get(ref.collection('server_ad_plans').doc(plan.id))).data()?.revision !== serverPlanRevision
+      : latest!.snapshotJson !== workspace.snapshotJson;
+    if (planChanged || latestContext.revision !== context.revision || latestGrant?.encryptedToken !== grant.data()?.encryptedToken || !(await listIdentities(ref, latestContext, now(), tx)).some(item => item.connectionId === page.connectionId)) {
       throw new ApiError(409, 'Rancangan, akun, atau koneksi berubah. Tinjau kembali sebelum melanjutkan.');
     }
   };
@@ -370,6 +402,7 @@ async function prepareCampaign(args: Workspace, context: BusinessContext, input:
 function matchesTargeting(actual: Data | undefined, expected: Data | undefined) {
   if (!expected || !actual || actual.age_min !== expected.age_min || actual.age_max !== expected.age_max ||
       actual.targeting_automation?.advantage_audience !== 0 || actual.publisher_platforms?.length !== 1 || actual.publisher_platforms[0] !== 'facebook') return false;
+  if (JSON.stringify(actual.flexible_spec || []) !== JSON.stringify(expected.flexible_spec || [])) return false;
   const geo = actual.geo_locations;
   if (!geo || Object.keys(geo).some(key => !['location_types', 'countries', 'cities'].includes(key) && geo[key]?.length !== 0)) return false;
   if (expected.geo_locations.countries) return geo.countries?.length === 1 && geo.countries[0] === 'ID' && !geo.cities?.length;
@@ -433,6 +466,7 @@ async function resumeCampaign(args: Workspace, context: BusinessContext, input: 
   const { row, credential } = await ref.firestore.runTransaction(async tx => {
     const row = (await tx.get(campaign)).data();
     if (!row || !(isResumable(row, now()) || input.reviewedEmptyCampaign && needsResumeReview(row, now()))) throw new ApiError(409, 'Kampanye ini tidak dapat dilanjutkan. Muat ulang status atau periksa Ads Manager.', 'meta_ads_cannot_resume');
+    assertSafeAdAccountTarget(String(row.adAccountId || ''), Boolean(deps.fetcher));
     const credential = await verifyContext(tx, row);
     tx.update(campaign, { status: 'preparing', operation, updatedAt: now(), message: null });
     return { row, credential };
@@ -487,6 +521,7 @@ async function changeCampaignStatus(args: Workspace, context: BusinessContext, i
     if (!row || !metaNumericId.safeParse(row.campaignId).success || row.businessId !== context.id) throw new ApiError(404, 'Kampanye Meta belum tersedia untuk bisnis ini.');
     if (isOperationInProgress(row) && Number(row.updatedAt) + operationTimeout >= now()) throw new ApiError(409, 'Operasi kampanye sedang berjalan. Muat ulang status sebentar lagi.');
     if (activate) {
+      assertSafeAdAccountTarget(String(row.adAccountId || ''), Boolean(deps.fetcher));
       const currentContext = (await resolveBusinessContext(ref, workspace!, context.id, tx)).context;
       const pages = await listIdentities(ref, currentContext, now(), tx);
       if (row.status !== 'paused' || row.ownerUid !== user.uid || !row.adSetId || !row.adId || !row.creativeId || row.endsAt <= now() || !pages.some(item => item.connectionId === row.connectionId && item.accountId === row.pageId)) {
@@ -546,4 +581,38 @@ export async function mutateMetaAds(request: Request, deps: Dependencies = {}) {
   const campaign = input.action === 'prepare' ? await prepareCampaign(args, context, input, deps, now)
     : input.action === 'resume' ? await resumeCampaign(args, context, input, deps, now) : await changeCampaignStatus(args, context, input, deps, now);
   return { campaign };
+}
+
+const targetingQuerySchema = workspaceTarget.extend({
+  type: z.enum(['city', 'interest']),
+  q: z.string().trim().min(2).max(120),
+});
+
+export async function searchMetaAdsTargeting(request: Request, deps: Dependencies = {}) {
+  const query = new URL(request.url).searchParams;
+  const input = targetingQuerySchema.parse({
+    workspaceId: query.get('workspaceId'),
+    businessId: query.get('businessId'),
+    type: query.get('type'),
+    q: query.get('q'),
+  });
+  const { user, workspace, ref } = await (deps.authorize || requireWorkspace)(request, input.workspaceId);
+  assertOwner(workspace, user.uid);
+  await resolveBusinessContext(ref, workspace, input.businessId);
+  const now = (deps.now || Date.now)();
+  const stored = await credentialRef(ref).get();
+  const credential = readCredential(stored.data(), user.uid, now);
+  if (credential.status !== 'connected') {
+    return { ok: true as const, connected: false, items: [] };
+  }
+  try {
+    const graph = getMarketingGraph(credential, ref, deps);
+    const items = input.type === 'city'
+      ? await searchMetaAdsCities(graph, input.q)
+      : await searchMetaAdsInterests(graph, input.q);
+    return { ok: true as const, connected: true, items };
+  } catch (error) {
+    if (error instanceof ApiError && error.status < 500) throw error;
+    return { ok: true as const, connected: false, items: [] };
+  }
 }

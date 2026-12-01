@@ -20,6 +20,7 @@ import {
   createUserWithEmailAndPassword,
   getAuth,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -297,6 +298,11 @@ export async function syncUserProfileToFirestore(
       existingWsData?.quotaUsed ?? existingUserData?.quotaUsed ?? 0,
     );
 
+    const trialEndsAt =
+      !existingWsData && resolvedPlan === 'free_trial'
+        ? new Date(Date.now() + 14 * 86_400_000).toISOString()
+        : undefined;
+
     // Compact 15-16 key document payload for `users/{uid}` (avoids 19+ key rule limit and preserves immutable fields)
     const cleanUserDoc: Record<string, unknown> = {
       ...userImmutableFields,
@@ -307,6 +313,7 @@ export async function syncUserProfileToFirestore(
       subscriptionPlanId: resolvedPlan,
       quotaLimit: planSpec.monthlyPostQuota,
       quotaUsed: existingQuotaUsed,
+      ...(trialEndsAt && !existingUserData ? { trialEndsAt } : {}),
       onboardingCompleted: resolvedOnboarding,
       businessName: resolvedBusinessName,
       city: resolvedCity,
@@ -343,6 +350,7 @@ export async function syncUserProfileToFirestore(
         subscriptionPlanId: resolvedPlan,
         quotaLimit: planSpec.monthlyPostQuota,
         quotaUsed: existingQuotaUsed,
+        ...(trialEndsAt ? { trialEndsAt } : {}),
         autonomyEnabled: true,
         onboardingCompleted: resolvedOnboarding,
         onboardingStep: resolvedOnboarding ? 3 : 1,
@@ -418,6 +426,7 @@ export async function registerNewVeloxaAccount(params: {
   if (!auth) throw new Error('Konfigurasi Firebase belum tersedia.');
   const created = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
   await updateProfile(created.user, { displayName: cleanName });
+  await sendEmailVerification(created.user).catch(() => undefined);
   const mapped = await mapFirebaseUser(created.user, cleanEmail, cleanName);
   const synced = await syncUserProfileToFirestore(mapped, { forceOnboardingCompleted: mapped.isSuperAdmin, planId: 'free_trial' });
   return { user: synced, isNewRegistration: true };
@@ -550,9 +559,24 @@ export async function signInWithGooglePopup(options?: { isRegistrationFlow?: boo
   const auth = getFirebaseAuthInstance();
   if (!auth) throw new Error('Konfigurasi Firebase belum tersedia.');
   const provider = new GoogleAuthProvider();
-  const cred = await signInWithPopup(auth, provider);
-  const mapped = await mapFirebaseUser(cred.user);
-  return syncUserProfileToFirestore(mapped, options?.isRegistrationFlow ? { forceOnboardingCompleted: mapped.isSuperAdmin } : undefined);
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    const mapped = await mapFirebaseUser(cred.user);
+    return syncUserProfileToFirestore(mapped, options?.isRegistrationFlow ? { forceOnboardingCompleted: mapped.isSuperAdmin } : undefined);
+  } catch (error) {
+    const code = (error as { code?: string })?.code || '';
+    const message = error instanceof Error ? error.message : '';
+    const isWebViewRestricted = ['auth/popup-blocked', 'auth/popup-closed-by-user', 'auth/operation-not-supported-in-this-environment'].includes(code) || /disallowed_useragent/i.test(message);
+    if (isWebViewRestricted) {
+      const cap = typeof window !== 'undefined' ? (window as unknown as { Capacitor?: { getPlatform?: () => string } }).Capacitor : undefined;
+      const platform = cap && typeof cap.getPlatform === 'function' ? cap.getPlatform() : 'web';
+      const ua = typeof window !== 'undefined' ? window.navigator.userAgent.toLowerCase() : '';
+      if (platform === 'android' || platform === 'ios' || (ua.includes('wv') && ua.includes('android'))) {
+        throw new Error('Login Google popup dibatasi pada tampilan aplikasi perangkat ini. Silakan masuk menggunakan Email dan Kata Sandi Anda.');
+      }
+    }
+    throw error;
+  }
 }
 
 /** Demo sessions must never impersonate authenticated users or administrators. */

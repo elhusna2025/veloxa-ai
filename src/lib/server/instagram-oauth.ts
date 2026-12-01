@@ -15,13 +15,21 @@ const numericId = z.string().regex(/^\d+$/).max(128);
 const generationValue = (value: unknown) => value === undefined ? 0 : z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1).parse(value);
 const instagramAccount = z.object({ id: numericId, username: z.string().regex(/^[A-Za-z0-9_.]{1,30}$/) });
 const providerError = () => new ApiError(502, 'Instagram belum dapat memverifikasi koneksi. Mulai kembali dan berikan izin yang diperlukan.', 'instagram_login_failed');
-type Dependencies = { authorize?: typeof requireWorkspace; database?: ReturnType<typeof adminDb>; fetcher?: typeof fetch; encrypt?: typeof encryptMetaToken; now?: () => number };
+type Dependencies = { authorize?: typeof requireWorkspace; database?: ReturnType<typeof adminDb>; fetcher?: typeof fetch; encrypt?: typeof encryptMetaToken; now?: () => number; mobileReturn?: boolean; onMobileReturn?: () => void };
 
-export function buildInstagramAuthorizeUrl(state: string) {
+export function buildInstagramAuthorizeUrl(state: string, forcePrompt = process.env.INSTAGRAM_LOGIN_FORCE_PROMPT === 'true') {
   const config = instagramLoginConfig();
   const url = new URL('https://www.facebook.com/dialog/oauth');
-  // prompt=login always exposes the Instagram choice, including an existing Facebook session.
-  url.search = new URLSearchParams({ client_id: config.appId, config_id: config.configId, redirect_uri: config.redirectUri, response_type: 'code', display: 'popup', override_default_response_type: 'true', prompt: 'login', state }).toString();
+  url.search = new URLSearchParams({
+    client_id: config.appId,
+    config_id: config.configId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    display: 'popup',
+    override_default_response_type: 'true',
+    ...(forcePrompt ? { prompt: 'login' } : {}),
+    state,
+  }).toString();
   return url.toString();
 }
 
@@ -62,7 +70,8 @@ export async function beginInstagramOAuth(request: Request, workspaceId: unknown
   (deps.encrypt || encryptMetaToken)('configuration-check', ref.id);
   const generation = generationValue((await ref.collection('integration_guards').doc('instagram').get()).data()?.generation);
   const state = randomBytes(32).toString('base64url');
-  await (deps.database || adminDb()).collection('_instagram_oauth_states').doc(stateDigest(state)).create({ uid: user.uid, workspaceId: ref.id, generation, configId: config.configId, appId: config.appId, redirectUri: config.redirectUri, expiresAt: (deps.now || Date.now)() + 10 * 60_000 });
+  const expiresAt = (deps.now || Date.now)() + 10 * 60_000;
+  await (deps.database || adminDb()).collection('_instagram_oauth_states').doc(stateDigest(state)).create({ uid: user.uid, workspaceId: ref.id, generation, configId: config.configId, appId: config.appId, redirectUri: config.redirectUri, expiresAt, deleteAt: new Date(expiresAt), ...(deps.mobileReturn ? { mobileReturn: true } : {}) });
   return { url: buildInstagramAuthorizeUrl(state) };
 }
 
@@ -76,10 +85,11 @@ export async function finishInstagramOAuth(url: URL, deps: Dependencies = {}) {
   const stateRef = db.collection('_instagram_oauth_states').doc(stateDigest(state));
   const actor = await db.runTransaction(async tx => {
     const value = (await tx.get(stateRef)).data();
-    const result = z.object({ uid: z.string().min(1).max(128), workspaceId: workspaceIdSchema, generation: z.number().int().nonnegative(), redirectUri: z.string().url().max(2048), configId: numericId, appId: numericId, expiresAt: z.number().finite() }).safeParse(value);
+    const result = z.object({ uid: z.string().min(1).max(128), workspaceId: workspaceIdSchema, generation: z.number().int().nonnegative(), redirectUri: z.string().url().max(2048), configId: numericId, appId: numericId, expiresAt: z.number().finite(), mobileReturn: z.boolean().optional() }).safeParse(value);
     if (!result.success || result.data.expiresAt <= now() || result.data.configId !== config.configId || result.data.appId !== config.appId || result.data.redirectUri !== config.redirectUri) throw new ApiError(400, 'Sesi koneksi Instagram berakhir. Mulai kembali dari Veloxa.');
     tx.delete(stateRef); return result.data;
   });
+  if (actor.mobileReturn) deps.onMobileReturn?.();
   if (url.searchParams.has('error')) throw new ApiError(400, 'Izin Instagram belum diberikan.');
   const code = z.string().min(1).max(4096).parse(url.searchParams.get('code'));
   const ref = db.collection('workspaces').doc(actor.workspaceId);
@@ -96,7 +106,7 @@ export async function finishInstagramOAuth(url: URL, deps: Dependencies = {}) {
     tx.set(ref.collection('instagram_authorizations').doc('current'), grant);
   });
   // The user selects an explicitly named Instagram account before replacing a current connection.
-  return { origin: config.origin, workspaceId: actor.workspaceId };
+  return { origin: config.origin, workspaceId: actor.workspaceId, mobileReturn: Boolean(actor.mobileReturn) };
 }
 
 export const selectInstagramAccount = addInstagramAccount;

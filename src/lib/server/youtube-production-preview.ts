@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { youtubeWebVtt } from '../youtube-captions';
 import type { YouTubeScriptBlock } from '../youtube-production';
@@ -10,9 +10,14 @@ import { productionMediaAccess } from './youtube-production-jobs';
 const cookieName = (id: string) => `veloxa_youtube_${id.replace(/-/g, '')}`;
 const path = (id: string) => `/api/veloxa/youtube/productions/${id}/media/`;
 function sign(value: string) {
-  const key = process.env.YOUTUBE_TOKEN_ENCRYPTION_KEY;
-  if (!key) throw new ApiError(503, 'Pratinjau video belum dikonfigurasi.');
-  return createHmac('sha256', key).update('youtube-production-viewer-v1\0').update(value).digest('base64url');
+  const encoded = (process.env.YOUTUBE_TOKEN_ENCRYPTION_KEY || '').trim();
+  if (encoded.length !== 44) throw new ApiError(503, 'Pratinjau video belum dikonfigurasi.');
+  const decoded = Buffer.from(encoded, 'base64');
+  if (decoded.length !== 32 || decoded.toString('base64') !== encoded) {
+    throw new ApiError(503, 'Pratinjau video belum dikonfigurasi.');
+  }
+  const derivedKey = Buffer.from(hkdfSync('sha256', decoded, '', 'veloxa-youtube-preview-cookie-v1', 32));
+  return createHmac('sha256', derivedKey).update('youtube-production-viewer-v1\0').update(value).digest('base64url');
 }
 export function productionRange(header: string | null, size: number) {
   if (!Number.isSafeInteger(size) || size < 1) throw new Error('Ukuran media tidak valid.');
@@ -31,7 +36,9 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
       const { ref, job } = await productionMediaAccess.owned(request, id);
       const payload = Buffer.from(JSON.stringify({ key: ref.id, owner: job.ownerUid, expires: Date.now() + 30 * 60_000 })).toString('base64url');
       const response = noStoreJson({ ready: true });
-      response.headers.append('Set-Cookie', `${cookieName(id)}=${payload}.${sign(payload)}; Path=${path(id)}; HttpOnly; SameSite=Strict; Max-Age=1800${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`);
+      const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+      const isSecure = process.env.NODE_ENV === 'production' || new URL(request.url).protocol === 'https:' || forwardedProto === 'https';
+      response.headers.append('Set-Cookie', `${cookieName(id)}=${payload}.${sign(payload)}; Path=${path(id)}; HttpOnly; SameSite=Strict; Max-Age=1800${isSecure ? '; Secure' : ''}`);
       return response;
     }
     const token = request.headers.get('cookie')?.split(';').map(value => value.trim()).find(value => value.startsWith(cookieName(id) + '='))?.slice(cookieName(id).length + 1);
@@ -68,7 +75,16 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
       'Content-Length': String(range.end - range.start + 1), 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
     if (range.partial) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
-    if (new URL(request.url).searchParams.get('download') === '1') headers.set('Content-Disposition', isThumbnail ? 'attachment; filename="veloxa-thumbnail.jpg"' : 'attachment; filename="veloxa-video.mp4"');
+    if (new URL(request.url).searchParams.get('download') === '1') {
+      const downloadName = isThumbnail
+        ? 'veloxa-thumbnail.jpg'
+        : name.endsWith('.jpg')
+          ? 'veloxa-scene.jpg'
+          : name.endsWith('.wav')
+            ? 'veloxa-audio.wav'
+            : 'veloxa-video.mp4';
+      headers.set('Content-Disposition', `attachment; filename="${downloadName}"`);
+    }
     if (request.method === 'HEAD') return new Response(null, { status: range.partial ? 206 : 200, headers });
     const stream = file.createReadStream({ start: range.start, end: range.end });
     const stop = () => stream.destroy(); request.signal.addEventListener('abort', stop, { once: true });

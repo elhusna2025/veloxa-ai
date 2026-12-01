@@ -27,6 +27,7 @@ const startInput = targetInput.extend({ startRevision: uploadGeneration });
 const confirmInput = targetInput.extend({ authorizationId: nonce });
 const stateSchema = uploadTargetSchema.extend({
   ...uploadConfigFields, generation: uploadGeneration, redirectUri: z.string().max(2048), verifier: nonce,
+  mobileReturn: z.boolean().optional(),
   browserSecretDigest: z.string().length(64).regex(/^[a-f0-9]+$/), expiresAt: uploadGeneration, deleteAt: z.unknown().optional(),
 });
 const pendingSchema = uploadTargetSchema.extend({
@@ -142,6 +143,7 @@ export function startYouTubeUploadPermission(request: Request, deps: YouTubeUplo
       tx.create(stateRef, {
         ...target, ...uploadConfigIdentity(config), generation, redirectUri: config.redirectUri, verifier,
         browserSecretDigest: digest(browserSecret), expiresAt, deleteAt: new Date(expiresAt),
+        ...(deps.mobileReturn ? { mobileReturn: true } : {}),
       });
       return buildYouTubeUploadAuthorizeUrl(config, state, verifier);
     });
@@ -178,7 +180,7 @@ export function confirmYouTubeUploadPermission(request: Request, deps: YouTubeUp
   });
 }
 
-async function finishUploadCallback(request: Request, url: URL, state: string, db: ReturnType<typeof adminDb>, deps: YouTubeUploadDependencies, onVerified: () => void) {
+async function finishUploadCallback(request: Request, url: URL, state: string, db: ReturnType<typeof adminDb>, deps: YouTubeUploadDependencies, onVerified: (mobileReturn: boolean) => void) {
   const stateRef = uploadStateRef(db, state);
   const actor = await db.runTransaction(async tx => {
     const parsed = stateSchema.safeParse((await tx.get(stateRef)).data());
@@ -187,7 +189,7 @@ async function finishUploadCallback(request: Request, url: URL, state: string, d
     tx.delete(stateRef);
     return parsed.data;
   });
-  onVerified();
+  onVerified(actor.mobileReturn === true);
   if (url.searchParams.has('error')) throw youtubeUploadNeedsPermission();
   const code = z.string().min(1).max(4096).regex(/^[\x21-\x7e]+$/).parse(url.searchParams.get('code'));
   const now = deps.now ?? Date.now;
@@ -221,8 +223,9 @@ async function finishUploadCallback(request: Request, url: URL, state: string, d
   });
 }
 
-function uploadCallbackResponse(redirect: Pick<YouTubeConfig, 'origin'>, status: 'authorized' | 'failed', verifiedState?: string) {
-  const response = NextResponse.redirect(new URL(`/?youtube_upload=${status}`, redirect.origin), 303);
+function uploadCallbackResponse(redirect: Pick<YouTubeConfig, 'origin'>, status: 'authorized' | 'failed', verifiedState?: string, mobileReturn = false) {
+  const destination = mobileReturn ? new URL(`veloxa://oauth-callback?youtube_upload=${status}`) : new URL(`/?youtube_upload=${status}`, redirect.origin);
+  const response = NextResponse.redirect(destination, 303);
   response.headers.set('Cache-Control', 'no-store');
   response.headers.set('Referrer-Policy', 'no-referrer');
   return verifiedState ? clearOAuthBrowserState(response, 'youtube', verifiedState) : response;
@@ -236,12 +239,13 @@ export async function dispatchYouTubeCallback(request: Request, deps: YouTubeUpl
     states.length !== 1 || !nonce.safeParse(states[0]).success) return youtubeCallback(request, deps);
   const state = states[0];
   let verified: string | undefined;
+  let mobileReturn = false;
   try {
     const db = deps.database ?? adminDb();
     // Hanya membaca untuk menentukan alur. Bukti browser dan konsumsi state tetap satu transaksi.
     if (!(await uploadStateRef(db, state).get()).exists) return youtubeCallback(request, { ...deps, database: db });
     if (url.searchParams.getAll('code').length > 1) return uploadCallbackResponse(redirect, 'failed');
-    await finishUploadCallback(request, url, state, db, deps, () => { verified = state; });
-    return uploadCallbackResponse(redirect, 'authorized', verified);
-  } catch { return uploadCallbackResponse(redirect, 'failed', verified); }
+    await finishUploadCallback(request, url, state, db, deps, isMobile => { verified = state; mobileReturn = isMobile; });
+    return uploadCallbackResponse(redirect, 'authorized', verified, mobileReturn);
+  } catch { return uploadCallbackResponse(redirect, 'failed', verified, mobileReturn); }
 }

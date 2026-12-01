@@ -118,3 +118,56 @@ test('rendered post is a real JPEG with dimensions accepted by Instagram', async
   assert.equal(metadata.width, 1080); assert.equal(metadata.height, 1350); assert.equal(metadata.format, 'jpeg');
   assert.ok(bytes.length < 8 * 1024 * 1024);
 });
+
+test('graphRequest attaches appsecret_proof on GET, POST form, and POST FormData when secret is set, and omits for app tokens', async () => {
+  const { createHmac } = await import('node:crypto');
+  const prevSecret = process.env.META_APP_SECRET;
+  process.env.META_APP_SECRET = 'test-meta-app-secret';
+  const expectedProof = createHmac('sha256', 'test-meta-app-secret').update(common.token).digest('hex');
+  try {
+    await graphRequest('me', common.token, 'GET', { fields: 'id' }, async (url) => {
+      assert.equal(new URL(String(url)).searchParams.get('appsecret_proof'), expectedProof);
+      return Response.json({ id: '1' });
+    });
+    await graphRequest('100/feed', common.token, 'POST', { message: 'hello' }, async (url, init) => {
+      assert.equal(new URL(String(url)).search, '');
+      assert.equal((init?.body as URLSearchParams).get('appsecret_proof'), expectedProof);
+      return Response.json({ id: '1_2' });
+    });
+    const form = new FormData();
+    form.set('caption', 'test');
+    await graphRequest('100/photos', common.token, 'POST', form, async (url, init) => {
+      assert.equal(new URL(String(url)).search, '');
+      assert.equal((init?.body as FormData).get('appsecret_proof'), expectedProof);
+      return Response.json({ id: '3' });
+    });
+    await graphRequest('debug_token', '123|test-meta-app-secret', 'GET', { input_token: common.token }, async (url) => {
+      assert.equal(new URL(String(url)).searchParams.has('appsecret_proof'), false);
+      return Response.json({ data: { is_valid: true } });
+    });
+    await graphRequest('oauth/access_token', '', 'POST', { code: 'abc' }, async (_url, init) => {
+      assert.equal((init?.body as URLSearchParams).has('appsecret_proof'), false);
+      return Response.json({ access_token: 'abc' });
+    });
+  } finally {
+    if (prevSecret === undefined) delete process.env.META_APP_SECRET;
+    else process.env.META_APP_SECRET = prevSecret;
+  }
+});
+
+test('decryptMetaToken rejects truncated GCM auth tags with 409 reconnect_required', () => {
+  const previous = process.env.META_TOKEN_ENCRYPTION_KEY;
+  process.env.META_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString('base64');
+  try {
+    const encrypted = encryptMetaToken(common.token, 'workspace-a');
+    const [iv, tag, data] = encrypted.split('.');
+    const truncatedTag = Buffer.from(tag, 'base64url').subarray(0, 4).toString('base64url');
+    assert.throws(
+      () => decryptMetaToken([iv, truncatedTag, data].join('.'), 'workspace-a'),
+      (err: unknown) => err instanceof Error && 'status' in err && (err as { status: number; code?: string }).status === 409 && (err as { code?: string }).code === 'reconnect_required',
+    );
+  } finally {
+    if (previous === undefined) delete process.env.META_TOKEN_ENCRYPTION_KEY;
+    else process.env.META_TOKEN_ENCRYPTION_KEY = previous;
+  }
+});

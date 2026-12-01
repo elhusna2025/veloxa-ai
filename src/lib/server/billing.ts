@@ -158,10 +158,19 @@ export async function beginWorkspaceInvoice(request: Request, deps: Dependencies
     if (config.mode === 'production' && (current.state === 'legacy' || current.state === 'active' && current.planId !== input.planId)) {
       throw new ApiError(409, 'Tunggu hingga masa aktif paket berakhir untuk mengganti paket.');
     }
-    if (existing.exists) throw new ApiError(409, 'Ada tagihan yang menunggu. Periksa tagihan tersebut sebelum membuat yang baru.', 'checkout_in_progress');
+    if (existing.exists) {
+      const prevId = existing.get('invoiceId');
+      const prevSnap = typeof prevId === 'string' && merchantOrderIdSchema.safeParse(prevId).success
+        ? await tx.get(invoiceDocs(ref).doc(prevId))
+        : null;
+      const prev = prevSnap ? invoiceSchema.safeParse(prevSnap.data()) : null;
+      const stale = !prev?.success || prev.data.state === 'cancelled' || prev.data.state === 'paid' ||
+        (prev.data.state === 'creating' && !prev.data.reference && now >= prev.data.expiresAt);
+      if (!stale) throw new ApiError(409, 'Ada tagihan yang menunggu. Periksa tagihan tersebut sebelum membuat yang baru.', 'checkout_in_progress');
+    }
     tx.create(invoiceRef, invoice);
     tx.create(db.collection('private_billing_order_index').doc(id), { workspaceId: ref.id });
-    tx.create(checkout, { invoiceId: id });
+    tx.set(checkout, { invoiceId: id });
   });
 
   // A lost response does not prove that Duitku failed to create the invoice.
@@ -198,6 +207,22 @@ async function reconcileInvoice(ref: DocumentReference, id: string, config: Duit
     });
   }
   const provider = await checkDuitkuInvoice(config, id, deps.fetcher);
+  if (provider.status === 'not_found') {
+    if (callback) {
+      throw new ApiError(503, 'Duitku masih memproses pembayaran. Periksa tagihan kembali.', 'payment_confirmation_pending');
+    }
+    return db.runTransaction(async tx => {
+      const [stored, lock] = await tx.getAll(invoiceRef, checkout);
+      const current = invoiceSchema.parse(stored.data());
+      if (current.paidAt || current.state === 'cancelled') return current;
+      if (current.state === 'creating' || now >= current.expiresAt) {
+        tx.update(invoiceRef, { state: 'cancelled' });
+        if (lock.get('invoiceId') === id) tx.delete(checkout);
+        return { ...current, state: 'cancelled' as const };
+      }
+      return current;
+    });
+  }
   if (provider.amount !== invoice.amountIdr || invoice.reference && invoice.reference !== provider.reference || callback && callback.reference !== provider.reference) {
     throw new ApiError(409, 'Rincian pembayaran tidak sesuai tagihan.');
   }

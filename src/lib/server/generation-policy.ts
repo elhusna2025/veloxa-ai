@@ -1,11 +1,18 @@
 import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
-import { effectiveWorkspacePlan } from '../subscription';
+import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import type { SubscriptionPlanId } from '../veloxa-types';
 import type { GenerationQuota } from '../content-generation';
 import { ApiError } from './http';
 import { wibDay } from './clock';
 import { adminQuotaRefs, resolveAdminQuota } from './admin-settings';
+
+export const ASSISTANCE_DAILY_LIMITS: Record<SubscriptionPlanId, number> = {
+  free_trial: 15,
+  starter_500k: 30,
+  growth_1000k: 60,
+  pro_1500k: 120,
+};
 
 /** Admin-only platform config. Never trust a body, profile, or workspace snapshot flag. */
 export async function generationPolicy(ref: DocumentReference, workspaceId: string, planId: SubscriptionPlanId, tx?: Transaction): Promise<Pick<GenerationQuota, 'mode' | 'dailyLimit'>> {
@@ -43,6 +50,9 @@ export async function reserveGenerationAttempt(
     if (!workspace) throw new ApiError(409, 'Workspace tidak lagi tersedia.');
     const currentPlan = workspace.subscriptionPlanId === undefined ? planId : effectiveWorkspacePlan(workspace);
     const policy = await generationPolicy(ref, workspaceId, currentPlan, tx);
+    if (policy.mode !== 'development' && policy.dailyLimit !== null && isFreeTrialExpired(workspace)) {
+      throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
+    }
     const job = scheduledJob ? (await tx.get(scheduledJob)).data() : undefined;
     const studioJob = scheduledJob?.parent?.id === 'generation_jobs';
     if (scheduledJob && job?.state !== (studioJob ? 'running' : 'generating')) {
@@ -65,4 +75,30 @@ export async function generationQuotaStatus(ref: DocumentReference, workspaceId:
   const day = wibDay();
   const [policy, usage] = await Promise.all([generationPolicy(ref, workspaceId, planId), ref.collection('generation_usage').doc(day).get()]);
   return { ...policy, day, used: validCount(usage.data()?.count) };
+}
+
+export async function reserveAssistanceAttempt(
+  ref: DocumentReference,
+  workspaceId: string,
+  fallbackPlan: SubscriptionPlanId = 'free_trial',
+): Promise<void> {
+  const day = wibDay();
+  await ref.firestore.runTransaction(async tx => {
+    const workspace = (await tx.get(ref)).data();
+    if (!workspace) throw new ApiError(409, 'Workspace tidak lagi tersedia.');
+    const currentPlan = workspace.subscriptionPlanId === undefined ? fallbackPlan : effectiveWorkspacePlan(workspace);
+    const policy = await generationPolicy(ref, workspaceId, currentPlan, tx);
+    const usage = ref.collection('ai_assistance_usage').doc(day);
+    const count = validCount((await tx.get(usage)).data()?.count);
+    if (policy.mode !== 'development' && policy.dailyLimit !== null) {
+      if (isFreeTrialExpired(workspace)) {
+        throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
+      }
+      const cap = ASSISTANCE_DAILY_LIMITS[currentPlan];
+      if (count >= cap) {
+        throw new ApiError(429, 'Batas bantuan AI harian workspace telah tercapai. Coba lagi besok.', 'daily_assistance_quota_exhausted');
+      }
+    }
+    tx.set(usage, { count: count + 1 });
+  });
 }

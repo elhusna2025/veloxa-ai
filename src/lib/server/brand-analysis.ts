@@ -11,6 +11,7 @@ import {ApiError,readJson} from './http';
 import {collectSocialEvidence} from './brand-social-sources';
 import {loadContentReferences} from './content-references';
 import {suggestBrandProfile} from './brand-analysis-agent';
+import {reserveAssistanceAttempt} from './generation-policy';
 import type {AnalysisStage,BrandAnalysis} from '../brand-analysis';
 const input=z.object({workspaceId:workspaceIdSchema,businessId:z.string(),profileFingerprint:z.string().regex(/^[a-f0-9]{64}$/),connectionIds:z.array(connectionIdSchema).min(1).max(10).refine(ids=>new Set(ids).size===ids.length)}).strict();
 export async function analyzeSocialBrand(request:Request,deps:{authorize?:typeof requireWorkspace;collect?:typeof collectSocialEvidence;suggest?:typeof suggestBrandProfile;references?:typeof loadContentReferences;decrypt?:typeof decryptMetaToken;progress?:(stage:AnalysisStage)=>void}={}):Promise<BrandAnalysis>{
@@ -38,7 +39,9 @@ export async function analyzeSocialBrand(request:Request,deps:{authorize?:typeof
   const sampledImages=new Set(evidence.images.map(image=>image.sourceId));
   evidence.sources=evidence.sources.filter(source=>source.kind!=='post'||source.text.trim()||sampledImages.has(source.id));
   if(!evidence.sources.some(source=>source.kind==='profile'||source.kind==='post'))throw new ApiError(422,'Profil dan postingan belum dapat dibaca dari Meta. Periksa izin akun atau lengkapi profil secara manual.');
-  await ref.firestore.runTransaction(check);deps.progress?.('suggestions');
+  await ref.firestore.runTransaction(check);
+  await reserveAssistanceAttempt(ref, ref.id);
+  deps.progress?.('suggestions');
   const savedOfferings=context.brand.offerings.map(({title,category})=>({title,category}));
   const proposal=await(deps.suggest||suggestBrandProfile)(evidence,savedOfferings);
   deps.progress?.('review');await ref.firestore.runTransaction(check);

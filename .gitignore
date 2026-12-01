@@ -5,9 +5,15 @@
 # Next.js build output
 /.next/
 /out/
+/.mobile-build-stage/
 
 # Environment variables
-.env*.local
+.env
+.env.*
+!.env.example
+*service-account*.json
+*credentials*.json
+!android/app/google-services.json
 
 # Logs & OS files
 npm-debug.log*

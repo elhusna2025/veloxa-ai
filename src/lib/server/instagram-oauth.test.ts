@@ -155,7 +155,9 @@ test('Unified Login fails closed without an enabled configuration and a trusted 
 test('Instagram-only Unified OAuth presents both login options, binds one-time state to configuration, and connects only an explicitly selected authorized account',async()=>{
   const restore=configure();try{
     const f=fixture();const start=await beginInstagramOAuth(f.request,f.ref.id,f.deps);const url=new URL(start.url);const state=url.searchParams.get('state')!;
-    assert.equal(url.origin,'https://www.facebook.com');assert.equal(url.searchParams.get('prompt'),'login');assert.equal(url.searchParams.get('config_id'),'888');assert.equal(url.searchParams.has('scope'),false);assert.equal(state.length,43);assert.equal([...f.db.values.keys()].some(k=>k.includes(state)),false);
+    assert.equal(url.origin,'https://www.facebook.com');assert.equal(url.searchParams.has('prompt'),false);assert.equal(url.searchParams.get('config_id'),'888');assert.equal(url.searchParams.has('scope'),false);assert.equal(state.length,43);assert.equal([...f.db.values.keys()].some(k=>k.includes(state)),false);
+    const { buildInstagramAuthorizeUrl } = await import('./instagram-oauth');
+    assert.equal(new URL(buildInstagramAuthorizeUrl(state, true)).searchParams.get('prompt'), 'login');
     await finishInstagramOAuth(f.callback(state),f.deps);
     assert.equal(f.db.values.has(f.ref.path+'/private_meta_connections/instagram'),false);
     const authorized=f.db.values.get(f.ref.path+'/instagram_authorizations/current');assert.equal(authorized.clientBusinessId,'700');assert.equal(authorized.configId,'888');assert.equal(authorized.encryptedToken,'encrypted-for-workspace-test');

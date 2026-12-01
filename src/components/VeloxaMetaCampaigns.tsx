@@ -5,7 +5,7 @@ import { ArrowUpRight, CircleCheck, Link2, Megaphone, RefreshCw, Unlink2 } from 
 import type { BusinessContext } from '@/lib/business-context';
 import type { MetaAdsDashboard, MetaAdsExecution } from '@/lib/meta-ads';
 import type { ContentDraft, MetaAdCampaignPlan } from '@/lib/veloxa-types';
-import { veloxaApi } from '@/lib/veloxa-api-client';
+import { startMobileAwareOAuth, veloxaApi } from '@/lib/veloxa-api-client';
 import { useWorkspaceCopy } from '@/lib/veloxa-workspace-copy';
 import { workspaceCatalog } from '@/lib/workspace-catalog';
 import { VeloxaSelect } from './VeloxaSelect';
@@ -175,14 +175,16 @@ export function VeloxaMetaCampaigns({ business, plans, drafts, ready, disabled =
     setBusy(true);
     setActionError('');
     try {
-      const { url } = await request<{ url: string }>('/api/veloxa/meta/start/', {
-        method: 'POST', body: JSON.stringify({ workspaceId, purpose: 'ads' }),
+      await startMobileAwareOAuth({ workspaceId, flow: 'meta_ads' }, async () => {
+        const { url } = await request<{ url: string }>('/api/veloxa/meta/start/', {
+          method: 'POST', body: JSON.stringify({ workspaceId, purpose: 'ads' }),
+        });
+        const target = new URL(url);
+        if (target.protocol !== 'https:' || target.hostname !== 'www.facebook.com' || target.port || target.username || target.password) {
+          throw new Error('Tautan koneksi Meta tidak valid.');
+        }
+        return target.href;
       });
-      const target = new URL(url);
-      if (target.protocol !== 'https:' || target.hostname !== 'www.facebook.com' || target.port || target.username || target.password) {
-        throw new Error('Tautan koneksi Meta tidak valid.');
-      }
-      window.location.assign(target.href);
     } catch (error) {
       setActionError(error instanceof Error ? error.message : 'Koneksi iklan belum tersedia.');
       setBusy(false);

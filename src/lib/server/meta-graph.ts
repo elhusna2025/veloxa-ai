@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { ApiError } from './http';
 
 export type MetaChannel = 'facebook' | 'instagram';
@@ -41,16 +42,39 @@ export function graphVersion() {
   return version;
 }
 
-export async function graphRequest<T>(path: string, token: string, method: 'GET' | 'POST' = 'GET', values: Record<string, string> | FormData = {}, fetcher: typeof fetch = fetch, provider: MetaLoginProvider = 'facebook'): Promise<T> {
+export async function graphRequest<T>(path: string, token: string, method: 'GET' | 'POST' = 'GET', values: Record<string, string> | FormData = {}, fetcher: typeof fetch = fetch, provider: MetaLoginProvider = 'facebook', appSecret?: string): Promise<T> {
   if (!/^[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*$/.test(path)) throw new ApiError(400, 'Alamat operasi Meta tidak valid.');
-  const host = getMetaLoginProvider(provider) === 'instagram' ? 'graph.instagram.com' : 'graph.facebook.com';
+  const resolvedProvider = getMetaLoginProvider(provider);
+  const host = resolvedProvider === 'instagram' ? 'graph.instagram.com' : 'graph.facebook.com';
   const url = new URL(`https://${host}/${graphVersion()}/${path}`);
-  if (method === 'GET') for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
+  const secret = appSecret ?? (process.env.META_APP_SECRET || process.env.META_INSTAGRAM_APP_SECRET || '');
+  const proof = token && !token.includes('|') && resolvedProvider !== 'instagram' && secret
+    ? createHmac('sha256', secret).update(token).digest('hex')
+    : '';
+  if (method === 'GET') {
+    for (const [key, value] of Object.entries(values)) url.searchParams.set(key, value);
+    if (proof) url.searchParams.set('appsecret_proof', proof);
+  }
+  let body: BodyInit | undefined;
+  if (method === 'POST') {
+    if (values instanceof FormData) {
+      if (proof) {
+        const cloned = new FormData();
+        for (const [key, value] of values.entries()) cloned.append(key, value);
+        cloned.set('appsecret_proof', proof);
+        body = cloned;
+      } else {
+        body = values;
+      }
+    } else {
+      body = new URLSearchParams(proof ? { ...values, appsecret_proof: proof } : values);
+    }
+  }
   let response: Response;
   try {
     response = await fetcher(url, {
       method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(method === 'POST' && !(values instanceof FormData) ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
-      ...(method === 'POST' ? { body: values instanceof FormData ? values : new URLSearchParams(values) } : {}),
+      ...(method === 'POST' ? { body } : {}),
       signal: AbortSignal.timeout(15_000), cache: 'no-store', redirect: 'error',
     });
   } catch(error) { if(error instanceof ApiError)throw error;throw new MetaRequestError('Hasil permintaan Meta belum dapat dipastikan. Periksa akun sebelum mencoba ulang.', method === 'POST',undefined,true); }

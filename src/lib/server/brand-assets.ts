@@ -26,6 +26,10 @@ export async function listWorkspacePhotos(request: Request, workspaceId: unknown
 }
 
 export async function persistWorkspacePhoto(ref: Awaited<ReturnType<typeof requireWorkspace>>['ref'], workspaceId:string, uid:string, bytes:Buffer, title:string, storage?:ReturnType<typeof adminBucket>,selectedBusiness=PRIMARY_BUSINESS,kind?:AssetKindMetadata) {
+  const assetsCollection = ref.collection('server_assets');
+  if (typeof assetsCollection.limit === 'function' && (await assetsCollection.limit(201).get()).docs.length >= 200) {
+    throw new ApiError(429, 'Galeri aset mencapai batas 200 foto per workspace. Hapus foto lama terlebih dahulu.', 'vault_limit_reached');
+  }
   const category=kind?parseAssetKind(kind):{};
   const id=randomUUID();const storagePath=`workspaces/${workspaceId}/vault/${id}.jpg`;const bucket=storage||adminBucket();const file=bucket.file(storagePath);
   await file.save(bytes,{resumable:false,preconditionOpts:{ifGenerationMatch:0},metadata:{contentType:'image/jpeg',cacheControl:'private, no-store'}});

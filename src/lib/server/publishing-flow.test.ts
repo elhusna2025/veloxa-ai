@@ -129,7 +129,7 @@ function fixture() {
 
 async function blendFixture(){const f=fixture();const photo=await seedPhoto(f);const body={workspaceId:f.ref.id,businessId:'primary',expectedProfileFingerprint:await profileFingerprint(JSON.parse(f.database.values.get(f.ref.path)!.snapshotJson).brand),referenceAssetIds:[photoId],referenceRoles:{[photoId]:'visual'},format:'carousel',topic:'',existingInstruction:'Presentasikan produk di kafe',sourceMode:'manual',offeringIds:[],contentIntent:'education'};return{...f,photo,body,blendRequest:(extra={})=>new Request('http://local/api',{method:'POST',body:JSON.stringify({...body,...extra})})};}
 const blendAnswer={instruction:'Gunakan Ref 1 sebagai acuan adegan presentasi produk. Buat lima slide dengan fokus berbeda.',observations:[{refNumber:1,kind:'product',description:'Objek produk pada latar netral.'}],warnings:[]};
-test('blend reads actual private image bytes in selection order and saved product focus without changing data',async()=>{const{analyzeReferenceBlend}=await import('./reference-blend');const f=await blendFixture();const record=f.database.values.get(f.ref.path)!;const snap=JSON.parse(record.snapshotJson);snap.brand.offerings=[{id:'erp',title:'ERP',highlight:'Laporan arus kas',category:'service',priceLabel:''},{id:'pos',title:'POS',highlight:'Transaksi',category:'service',priceLabel:''}];record.snapshotJson=JSON.stringify(snap);f.body.expectedProfileFingerprint=await profileFingerprint(snap.brand);const otherId='123e4567-e89b-42d3-a456-426614174001';const otherPath=`workspaces/${f.ref.id}/vault/${otherId}.jpg`;f.database.values.set(`${f.ref.path}/server_assets/${otherId}`,{asset:{...f.photo.asset,id:otherId,title:'Lokasi kafe'},storagePath:otherPath});const otherBytes=await sharp({create:{width:300,height:200,channels:3,background:'blue'}}).jpeg().toBuffer();f.blobs.set(otherPath,otherBytes);const before=JSON.stringify([...f.database.values]);let calls=0;const result=await analyzeReferenceBlend(f.blendRequest({sourceMode:'offerings',offeringIds:['erp'],referenceAssetIds:[otherId,photoId],referenceRoles:{[otherId]:'visual',[photoId]:'visual'}}),{authorize:f.authorize as never,storage:f.dependencies.storage,suggest:async brief=>{calls++;assert.equal(brief.business.offerings instanceof Array,true);assert.deepEqual((brief.business.offerings as any[]).map(p=>p.id),['erp']);assert.match(brief.topic,/ERP/);assert.equal(brief.references[0].title,'Lokasi kafe');assert.deepEqual(brief.references[0].bytes,otherBytes);assert.deepEqual(brief.references[1].bytes,f.blobs.get(f.photo.storagePath));assert.equal(brief.existingInstruction,f.body.existingInstruction);return{...blendAnswer,instruction:'Gunakan Ref 1 sebagai lokasi dan Ref 2 sebagai produk.',observations:[blendAnswer.observations[0],{...blendAnswer.observations[0],refNumber:2}]};}});assert.equal(calls,1);assert.deepEqual(result.observations.map(r=>r.assetId),[otherId,photoId]);assert.equal(JSON.stringify([...f.database.values]),before);assert.equal(f.generationCount(),0);assert.equal(f.count(),0);});
+test('blend reads actual private image bytes in selection order and saved product focus without changing data',async()=>{const{analyzeReferenceBlend}=await import('./reference-blend');const f=await blendFixture();const record=f.database.values.get(f.ref.path)!;const snap=JSON.parse(record.snapshotJson);snap.brand.offerings=[{id:'erp',title:'ERP',highlight:'Laporan arus kas',category:'service',priceLabel:''},{id:'pos',title:'POS',highlight:'Transaksi',category:'service',priceLabel:''}];record.snapshotJson=JSON.stringify(snap);f.body.expectedProfileFingerprint=await profileFingerprint(snap.brand);const otherId='123e4567-e89b-42d3-a456-426614174001';const otherPath=`workspaces/${f.ref.id}/vault/${otherId}.jpg`;f.database.values.set(`${f.ref.path}/server_assets/${otherId}`,{asset:{...f.photo.asset,id:otherId,title:'Lokasi kafe'},storagePath:otherPath});const otherBytes=await sharp({create:{width:300,height:200,channels:3,background:'blue'}}).jpeg().toBuffer();f.blobs.set(otherPath,otherBytes);const nonAssistanceEntries=()=>[...f.database.values].filter(([k])=>!k.includes('/ai_assistance_usage/'));const before=JSON.stringify(nonAssistanceEntries());let calls=0;const result=await analyzeReferenceBlend(f.blendRequest({sourceMode:'offerings',offeringIds:['erp'],referenceAssetIds:[otherId,photoId],referenceRoles:{[otherId]:'visual',[photoId]:'visual'}}),{authorize:f.authorize as never,storage:f.dependencies.storage,suggest:async brief=>{calls++;assert.equal(brief.business.offerings instanceof Array,true);assert.deepEqual((brief.business.offerings as any[]).map(p=>p.id),['erp']);assert.match(brief.topic,/ERP/);assert.equal(brief.references[0].title,'Lokasi kafe');assert.deepEqual(brief.references[0].bytes,otherBytes);assert.deepEqual(brief.references[1].bytes,f.blobs.get(f.photo.storagePath));assert.equal(brief.existingInstruction,f.body.existingInstruction);return{...blendAnswer,instruction:'Gunakan Ref 1 sebagai lokasi dan Ref 2 sebagai produk.',observations:[blendAnswer.observations[0],{...blendAnswer.observations[0],refNumber:2}]};}});assert.equal(calls,1);assert.deepEqual(result.observations.map(r=>r.assetId),[otherId,photoId]);assert.equal(JSON.stringify(nonAssistanceEntries()),before);assert.equal([...f.database.values].filter(([k])=>k.includes('/ai_assistance_usage/')).length,1);assert.equal(f.generationCount(),0);assert.equal(f.count(),0);});
 test('blend rewrites an unfinished AI suggestion once before returning the complete text', async () => {
  const {analyzeReferenceBlend} = await import('./reference-blend');
  const f = await blendFixture();
@@ -175,7 +175,7 @@ test('carousel planning works with actual reference images or no references, wit
   }, true);
   assert.deepEqual(proposal.slides.map(slide => slide.assetIds), [[], [], withReferences ? [photoId] : [], [], []]);
   assert.equal(proposal.topic, 'Topik usulan');
-  assert.deepEqual([...f.database.values], before);
+  assert.deepEqual([...f.database.values].filter(([k]) => !k.includes('/ai_assistance_usage/')), before.filter(([k]) => !k.includes('/ai_assistance_usage/')));
   assert.equal(f.generationCount(), 0);
  }
 });
@@ -1021,6 +1021,19 @@ test('ambiguous photo metadata failures preserve bytes and recover confirmed com
   await assert.rejects(persistWorkspacePhoto(uncertainRef as never,f.ref.id,'customer-a',Buffer.from('fixture'),'Uncertain',storage as never),error=>error instanceof ApiError&&error.code==='photo_save_uncertain');
   assert.equal(deleted,0);
  }
+});
+
+test('vault uploads reject with 429 vault_limit_reached when workspace already has 200 assets', async () => {
+ const f = await fixture();
+ for (let i = 0; i < 200; i++) {
+  f.database.values.set(`${f.ref.path}/server_assets/asset_${i}`, { asset: { id: `asset_${i}` } });
+ }
+ const beforeBlobs = f.blobs.size;
+ await assert.rejects(
+  persistWorkspacePhoto(f.ref as never, f.ref.id, 'customer-a', Buffer.from('fixture'), 'Over limit', f.dependencies.storage as never),
+  error => error instanceof ApiError && error.status === 429 && error.code === 'vault_limit_reached',
+ );
+ assert.equal(f.blobs.size, beforeBlobs);
 });
 
 test('protected photo preview enforces workspace authorization and never returns download-token links',async()=>{

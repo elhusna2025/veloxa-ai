@@ -7,8 +7,9 @@ import { requireWorkspace, workspaceIdSchema } from './auth';
 import { resolveBusinessContext } from './business-contexts';
 import { resolveAdminModels } from './admin-settings';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
-import { effectiveWorkspacePlan } from '../subscription';
-import { reserveGenerationAttempt } from './generation-policy';
+import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
+import { generationPolicy, reserveGenerationAttempt } from './generation-policy';
+import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
 import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
@@ -32,6 +33,9 @@ type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: 
   portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
+  suggestEditCount?: number;
+  suggestEditLease?: { id: string; until: number } | null;
+  thumbnailCount?: number;
   lastFailure?: { phase: string; code: string; status: number | null; at: number; unit?: number; layoutVersion?: number; nextSpeakingRate?: number } };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const key = (scope: Scope, uid: string, id: string) => `${digest([scope.workspaceId, scope.businessId, uid])}_${id}`;
@@ -43,7 +47,7 @@ function characterMediaName(job: Pick<Job, 'characterVersions'>, id: string, ext
 const blockRef = (ref: Ref, index: number) => ref.collection('blocks').doc(String(index).padStart(3, '0'));
 const sceneRef = (ref: Ref, index: number) => ref.collection('scenes').doc(String(index).padStart(4, '0'));
 type Dependencies = {
-  authorize?: typeof requireWorkspace; models?: typeof resolveAdminModels;
+  authorize?: typeof requireWorkspace; allowWorkspace?: (workspaceId: string) => boolean; models?: typeof resolveAdminModels;
   reserve?: typeof reserveGenerationAttempt; plan?: typeof planYouTubeVideo; script?: typeof writeYouTubeBlock; suggest?: typeof suggestYouTubeScriptRevision;
 };
 async function save(ref: Ref, name: string, bytes: Buffer, contentType: string) {
@@ -69,6 +73,8 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
 async function access(request: Request, deps: Dependencies = {}) {
   const params = new URL(request.url).searchParams;
   const scope = scopeSchema.parse({ workspaceId: params.get('workspaceId'), businessId: params.get('businessId') });
+  const allowed = deps.allowWorkspace ? deps.allowWorkspace(scope.workspaceId) : (process.env.YOUTUBE_STUDIO_ENABLED === 'true' || Boolean(youtubeConfigForWorkspace(scope.workspaceId)));
+  if (!allowed) throw new ApiError(403, 'Studio video YouTube belum diaktifkan untuk workspace ini.', 'youtube_studio_disabled');
   const actor = await (deps.authorize ?? requireWorkspace)(request, scope.workspaceId, true);
   if (actor.workspace.ownerUid !== actor.user.uid) throw new ApiError(403, 'Studio YouTube tersedia untuk pemilik workspace.');
   await resolveBusinessContext(actor.ref, actor.workspace, scope.businessId);
@@ -153,6 +159,20 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       }
       const { context: business } = await resolveBusinessContext(context.actor.ref, context.actor.workspace, context.businessId);
       if (!business.brand.businessName) throw new ApiError(409, 'Simpan profil bisnis sebelum membuat video.');
+      const planId = effectiveWorkspacePlan(context.actor.workspace);
+      const policy = await generationPolicy(context.actor.ref, context.workspaceId, planId);
+      if (policy.mode !== 'development' && policy.dailyLimit !== null) {
+        if (isFreeTrialExpired(context.actor.workspace)) {
+          throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
+        }
+        if (context.actor.workspace.subscriptionPlanId !== undefined) {
+          const maxMinutesByPlan = { free_trial: 1, starter_500k: 15, growth_1000k: 30, pro_1500k: 60 } as const;
+          const maxMinutes = maxMinutesByPlan[planId];
+          if (input.settings.minutes > maxMinutes) {
+            throw new ApiError(403, `Durasi maksimal paket saat ini adalah ${maxMinutes} menit.`, 'youtube_duration_exceeds_plan');
+          }
+        }
+      }
       const ref = context.actor.ref.firestore.collection(collection).doc(key(context, context.actor.user.uid, input.id));
       const fingerprint = digest(input);
       const models = { ...DEFAULT_CONTENT_MODELS, ...await (deps.models ?? resolveAdminModels)(ref.firestore, context.workspaceId) };
@@ -250,13 +270,14 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         } else if (thumbnails.options[action.slot] !== action.expected) {
           throw new ApiError(409, 'Usulan sudah berubah. Muat ulang Studio.');
         } else if (phase === 'start') {
+          if ((current.thumbnailCount ?? 0) >= 6) throw new ApiError(429, 'Batas pembuatan thumbnail untuk produksi ini telah tercapai.');
           if (current[leaseKey]?.until > Date.now()) throw new ApiError(409, 'Thumbnail sedang dibuat. Tunggu sebentar, lalu muat ulang.');
           tx.update(ref, { [leaseKey]: { id: token, until: Date.now() + 180_000 } });
         } else {
           if (current[leaseKey]?.id !== token) throw new ApiError(409, 'Percobaan sudah diganti. Muat ulang Studio.');
           const options = [...thumbnails.options];
           options[action.slot] = token;
-          tx.update(ref, { thumbnails: { ...thumbnails, options }, [leaseKey]: null, revision: current.revision + 1 });
+          tx.update(ref, { thumbnails: { ...thumbnails, options }, thumbnailCount: (current.thumbnailCount ?? 0) + 1, [leaseKey]: null, revision: current.revision + 1 });
         }
       });
       await update('start');
@@ -278,8 +299,23 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
     if (input.action === 'suggest_edit') {
       if (job.state !== 'script_review' || job.revision !== input.revision || !job.outline || input.index >= job.scriptIndex)
         throw new ApiError(409, 'Naskah sudah berubah. Buka kembali menit yang ingin direvisi.');
-      const proposal = await withYouTubeUsage(ref, () => (deps.suggest ?? suggestYouTubeScriptRevision)(job.settings, job.outline!, input.index, input.block.scenes, input.note, job.models.scriptModel));
-      return noStoreJson({ proposal });
+      const token = randomUUID();
+      await ref.firestore.runTransaction(async tx => {
+        const current = (await tx.get(ref)).data() as Job | undefined;
+        if (!current || current.state !== 'script_review' || current.revision !== input.revision) throw new ApiError(409, 'Naskah sudah berubah. Buka kembali menit yang ingin direvisi.');
+        if ((current.suggestEditCount ?? 0) >= 15) throw new ApiError(429, 'Batas saran revisi naskah untuk produksi ini telah tercapai.');
+        if (current.suggestEditLease && current.suggestEditLease.until > Date.now()) throw new ApiError(409, 'Saran revisi sedang disusun. Tunggu sebentar.');
+        tx.update(ref, { suggestEditLease: { id: token, until: Date.now() + 90_000 }, suggestEditCount: (current.suggestEditCount ?? 0) + 1 });
+      });
+      try {
+        const proposal = await withYouTubeUsage(ref, () => (deps.suggest ?? suggestYouTubeScriptRevision)(job.settings, job.outline!, input.index, input.block.scenes, input.note, job.models.scriptModel));
+        return noStoreJson({ proposal });
+      } finally {
+        await ref.firestore.runTransaction(async tx => {
+          const current = (await tx.get(ref)).data() as Job | undefined;
+          if (current?.suggestEditLease?.id === token) tx.update(ref, { suggestEditLease: null });
+        }).catch(() => undefined);
+      }
     }
     if (input.action === 'approve_script' && job.scriptSource === 'imported') {
       const saved = await ref.collection('blocks').orderBy('index').get();
@@ -308,6 +344,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       } else if (input.action === 'revise_character') {
         const index = current.settings.characters.findIndex(actor => actor.id === input.characterId);
         if (current.state !== 'character_review' || index < 0 || current.imageIndex !== 0) throw new ApiError(409, 'Pemeran hanya dapat diubah pada tahap tinjauan acuan.');
+        if ((current.characterVersions?.[input.characterId] ?? 1) >= 5) throw new ApiError(429, 'Batas revisi pemeran ini telah tercapai.');
         patch.settings = { ...current.settings, characters: current.settings.characters.map(actor => actor.id === input.characterId ? { ...actor, appearance: input.appearance, voice: input.voice, delivery: input.delivery } : actor) };
         patch.characterVersions = { ...current.characterVersions, [input.characterId]: (current.characterVersions?.[input.characterId] ?? 1) + 1 };
         patch.portraitIndex = index; patch.state = 'characters'; patch.nextRunAt = Date.now();
@@ -355,7 +392,8 @@ async function claim(ref: Ref) {
     if (!saved || saved.ownerUid !== job.ownerUid) { tx.update(ref, { state: 'attention', message: 'Pemilik workspace telah berubah.', nextRunAt: idle }); return null; }
     // Business existence is checked on every resumption, including scheduler invocations.
     await resolveBusinessContext(workspace, saved, job.businessId, tx);
-    tx.update(ref, { lease: { id: leaseId, until: Date.now() + 240_000 } });
+    const until = Date.now() + 240_000;
+    tx.update(ref, { lease: { id: leaseId, until }, nextRunAt: until });
     return job;
   });
   return job ? { job, leaseId } : null;
@@ -526,6 +564,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     const size = Number(metadata.size);
     if (!Number.isSafeInteger(size) || size <= 0 || size > 4 * 1024 ** 3) throw new Error('Video akhir perlu diperiksa.');
     await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: job.totalFrames / 25, videoBytes: size, sourceGeneration: String(metadata.generation) });
+    await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
     const phase = job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
       : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
@@ -541,7 +580,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const current = (await tx.get(ref)).data() as Job;
       if (current.lease?.id !== leaseId) return;
       const attempts = current.attempts + 1;
-      const attention = attempts >= 8 || error instanceof ApiError && [400, 401, 403, 409, 429].includes(error.status);
+      const attention = attempts >= 8 || error instanceof ApiError && [400, 401, 403, 409].includes(error.status);
       const retryAt = Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(attempts, 5));
       const attentionMessage = code === 'photo_layout'
         ? `Teks pada gambar adegan ${job.imageIndex + 1} belum terbaca selama kamera bergerak. Lanjutkan produksi yang sama untuk memperbaiki adegan ini.`
@@ -555,5 +594,18 @@ export async function tickYouTubeProductions() {
   const docs = await adminDb().collection(collection).where('nextRunAt', '<=', Date.now()).orderBy('nextRunAt').limit(1).get();
   for (const doc of docs.docs) await runYouTubeProductionStep(doc.ref);
   return { inspected: docs.size };
+}
+async function cleanupIntermediateSceneFiles(ref: Ref, sceneCount: number) {
+  const suffixes = ['-candidate.jpg', '-photo.jpg', '-overlay.png', '-last.jpg', '.pcm', '-render.pcm', '.ts'];
+  const names: string[] = [];
+  for (let index = 0; index < sceneCount; index++) {
+    for (const suffix of suffixes) names.push(`${index}${suffix}`);
+  }
+  for (let offset = 0; offset < names.length; offset += 20) {
+    await Promise.allSettled(names.slice(offset, offset + 20).map(name => {
+      const file = object(ref, name) as { delete?: (opts?: { ignoreNotFound?: boolean }) => Promise<unknown> };
+      return typeof file.delete === 'function' ? file.delete({ ignoreNotFound: true }) : Promise.resolve();
+    }));
+  }
 }
 export const productionMediaAccess = { owned, object, collection, characterMediaName };

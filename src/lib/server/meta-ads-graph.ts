@@ -6,9 +6,13 @@ export const metaNumericId = z.string().regex(/^\d{1,32}$/);
 type Row = Record<string, unknown>;
 type Edge = { data?: Row[]; paging?: { next?: string; cursors?: { after?: string } } };
 
-export function marketingGraph(token: string, fetcher?: typeof fetch) {
-  const get = <T>(path: string, params: Record<string, string> = {}) => graphRequest<T>(path, token, 'GET', params, fetcher);
-  const post = <T>(path: string, params: Record<string, string> | FormData) => graphRequest<T>(path, token, 'POST', params, fetcher);
+export function marketingGraph(
+  token: string,
+  fetcher?: typeof fetch,
+  appSecret: string = process.env.META_ADS_APP_SECRET || process.env.META_APP_SECRET || process.env.META_INSTAGRAM_APP_SECRET || '',
+) {
+  const get = <T>(path: string, params: Record<string, string> = {}) => graphRequest<T>(path, token, 'GET', params, fetcher, 'facebook', appSecret);
+  const post = <T>(path: string, params: Record<string, string> | FormData) => graphRequest<T>(path, token, 'POST', params, fetcher, 'facebook', appSecret);
 
   async function list(path: string, params: Record<string, string>, maxPages = 4) {
     const rows: Row[] = [];
@@ -75,11 +79,58 @@ export function metaAdsAccount(row: Row) {
 
 const normalizedPlace = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID');
 
-export async function metaAdsGeo(graph: MarketingGraph, city: string, radius: number) {
-  if (normalizedPlace(city) === 'indonesia') return { countries: ['ID'] };
-  const rows = await graph.list('search', { type: 'adgeolocation', location_types: '["city"]', country_code: 'ID', q: city });
-  const cities = rows.filter(row => row.country_code === 'ID' && row.type === 'city' && typeof row.name === 'string' && normalizedPlace(row.name) === normalizedPlace(city));
+export async function searchMetaAdsCities(graph: MarketingGraph, query: string) {
+  const clean = query.trim();
+  if (!clean) return [];
+  const rows = await graph.list('search', { type: 'adgeolocation', location_types: '["city"]', country_code: 'ID', q: clean }, 1);
+  return rows
+    .filter(row => row.country_code === 'ID' && row.type === 'city' && metaNumericId.safeParse(row.key).success && typeof row.name === 'string')
+    .slice(0, 15)
+    .map(row => ({
+      key: String(row.key),
+      name: String(row.name).slice(0, 120),
+      region: typeof row.region === 'string' ? row.region.slice(0, 120) : '',
+    }));
+}
+
+export async function searchMetaAdsInterests(graph: MarketingGraph, query: string) {
+  const clean = query.trim();
+  if (!clean) return [];
+  const rows = await graph.list('search', { type: 'adinterest', q: clean }, 1);
+  return rows
+    .filter(row => metaNumericId.safeParse(row.id).success && typeof row.name === 'string')
+    .slice(0, 15)
+    .map(row => ({
+      id: String(row.id),
+      name: String(row.name).slice(0, 120),
+      category: typeof row.topic === 'string' ? row.topic.slice(0, 80) : 'Interest Meta',
+      audienceSizeLower: Number.isSafeInteger(row.audience_size_lower_bound) ? Number(row.audience_size_lower_bound) : 0,
+      audienceSizeUpper: Number.isSafeInteger(row.audience_size_upper_bound) ? Number(row.audience_size_upper_bound) : 0,
+      relevanceReason: typeof row.path === 'string' ? row.path.slice(0, 160) : 'Terverifikasi dari Meta Marketing API',
+    }));
+}
+
+export async function metaAdsGeo(graph: MarketingGraph, city: string, radius: number, cityKey?: string) {
+  if (normalizedPlace(city) === 'indonesia' && !cityKey) return { countries: ['ID'] };
+  const queryCity = city.includes(',') ? city.split(',')[0].trim() : city;
+  const rows = await graph.list('search', { type: 'adgeolocation', location_types: '["city"]', country_code: 'ID', q: queryCity || city });
+  if (cityKey && metaNumericId.safeParse(cityKey).success) {
+    const matched = rows.find(row => row.country_code === 'ID' && row.type === 'city' && String(row.key) === cityKey);
+    if (!matched) {
+      throw new ApiError(409, 'Kode lokasi kota Meta tidak cocok lagi. Pilih ulang kota target dari daftar Meta.', 'meta_ads_location_unverified');
+    }
+    return { cities: [{ key: cityKey, radius, distance_unit: 'kilometer' }] };
+  }
+  const hasRegion = city.includes(',');
+  const cities = rows.filter(row => {
+    if (row.country_code !== 'ID' || row.type !== 'city' || typeof row.name !== 'string') return false;
+    if (hasRegion) {
+      const region = typeof row.region === 'string' ? row.region : '';
+      return normalizedPlace(`${row.name}, ${region}`) === normalizedPlace(city);
+    }
+    return normalizedPlace(row.name) === normalizedPlace(city);
+  });
   const key = cities.length === 1 ? metaNumericId.safeParse(cities[0].key) : null;
-  if (!key?.success) throw new ApiError(409, 'Kota target tidak cocok dengan satu lokasi di Meta. Gunakan nama kota resmi atau pilih Indonesia pada rancangan baru.', 'meta_ads_location_unverified');
+  if (!key?.success) throw new ApiError(409, 'Kota target tidak cocok dengan satu lokasi di Meta. Pilih dari daftar kota Meta, tulis "Kota, Provinsi", atau gunakan Indonesia pada rancangan baru.', 'meta_ads_location_unverified');
   return { cities: [{ key: key.data, radius, distance_unit: 'kilometer' }] };
 }

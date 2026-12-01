@@ -21,7 +21,7 @@ import { MAX_CONTENT_REFERENCES } from '@/lib/content-reference-options';
 import { GENERATION_LABELS, type GenerationFeedback, type GenerationQuota } from '@/lib/content-generation';
 import { AlertCircle, CheckCircle2, Image, Layers, Loader2, Play, Sparkles } from 'lucide-react';
 import type { BrandVaultAsset, ContentFormat } from '@/lib/veloxa-types';
-interface Props { brand:BrandProfile;onAssistantBusyChange?:(busy:boolean)=>void; onResume?:()=>void; sourceMode?:ContentSourceMode;onSourceMode?:(mode:ContentSourceMode)=>void;offerings?:BrandOfferingItem[];offeringIds?:string[];onOfferings?:(ids:string[])=>void;contentIntent?:ContentIntent;onIntent?:(intent:ContentIntent)=>void; accounts?:ChannelConnectionState[]; accountsVerified?:boolean; selectedConnectionIds?:string[]; onAccounts?:(ids:string[])=>void; brandName:string; format:ContentFormat; topic:string; assetIds:string[]; referenceInstruction:string; referenceRoles?:ContentReferenceRoles; onRole?:(id:string,role:ContentReferenceRole)=>void; assets:BrandVaultAsset[]; creating:boolean; feedback?:GenerationFeedback|null; quota?:GenerationQuota|null; onFormat:(value:ContentFormat)=>void; onTopic:(value:string)=>void; onAssets:(value:string[])=>void; onInstruction:(value:string)=>void; onManageAssets:()=>void; onCreate:(plan?:CarouselPlan)=>void }
+interface Props { brand:BrandProfile;onAssistantBusyChange?:(busy:boolean)=>void; onDirtyChange?:(dirty:boolean)=>void; onResume?:()=>void; sourceMode?:ContentSourceMode;onSourceMode?:(mode:ContentSourceMode)=>void;offerings?:BrandOfferingItem[];offeringIds?:string[];onOfferings?:(ids:string[])=>void;contentIntent?:ContentIntent;onIntent?:(intent:ContentIntent)=>void; accounts?:ChannelConnectionState[]; accountsVerified?:boolean; selectedConnectionIds?:string[]; onAccounts?:(ids:string[])=>void; brandName:string; format:ContentFormat; topic:string; assetIds:string[]; referenceInstruction:string; referenceRoles?:ContentReferenceRoles; onRole?:(id:string,role:ContentReferenceRole)=>void; assets:BrandVaultAsset[]; creating:boolean; feedback?:GenerationFeedback|null; quota?:GenerationQuota|null; onFormat:(value:ContentFormat)=>void; onTopic:(value:string)=>void; onAssets:(value:string[])=>void; onInstruction:(value:string)=>void; onManageAssets:()=>void; onCreate:(plan?:CarouselPlan)=>void }
 const formats=[{id:'single_post',label:'Post tunggal',note:'1 gambar · 4:5',icon:Image},{id:'carousel',label:'Carousel',note:'5 slide · 4:5',icon:Layers},{id:'short_video',label:'Reels',note:`${REELS_SPEC.minDurationSeconds}–${REELS_SPEC.maxDurationSeconds} dtk · 9:16`,icon:Play}] as const;
 export function VeloxaStudioComposer(props:Props){
  const {t}=useWorkspaceCopy(workspaceCatalog);
@@ -37,6 +37,7 @@ export function VeloxaStudioComposer(props:Props){
  const setPlan=(slides?:CarouselPlan)=>setAppliedPlan(slides?{key:planKey,slides}:undefined);
  const assistantBusy=(busy:boolean)=>{setAssistBusy(busy);props.onAssistantBusyChange?.(busy);};
  useEffect(()=>{setAppliedPlan(undefined);},[carousel,planKey]);
+ useEffect(()=>{props.onDirtyChange?.(Boolean(plan||pendingPlan));return()=>props.onDirtyChange?.(false);},[plan,pendingPlan,props.onDirtyChange]);
  let planError='';
  if(plan){
   const parsed=carouselPlanSchema.safeParse(plan);

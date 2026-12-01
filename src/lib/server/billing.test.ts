@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { deleteApp, initializeApp } from 'firebase-admin/app';
 import type { DecodedIdToken } from 'firebase-admin/auth';
@@ -8,7 +7,7 @@ import { PAID_ACCESS_DAYS } from '../billing';
 import { effectiveWorkspacePlan } from '../subscription';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import { beginWorkspaceInvoice, billingWorkspace, checkWorkspaceInvoice, confirmDuitkuPayment, readAdminBilling, readWorkspaceBilling } from './billing';
-import { checkDuitkuInvoice, createDuitkuInvoice, duitkuConfig, parseDuitkuCallback, type DuitkuConfig } from './duitku';
+import { checkDuitkuInvoice, createDuitkuInvoice, duitkuCallbackSignature, duitkuConfig, duitkuPopSignature, duitkuStatusSignature, parseDuitkuCallback, type DuitkuConfig } from './duitku';
 import { ApiError } from './http';
 
 const now = Date.parse('2026-11-14T10:00:00+07:00');
@@ -23,14 +22,13 @@ const day = 86_400_000;
 const accessMs = PAID_ACCESS_DAYS * day;
 const owner = { uid: 'billing_owner', email: 'owner@example.test', email_verified: true } as DecodedIdToken;
 const status = (value: number) => (error: unknown) => error instanceof ApiError && error.status === value;
-const hmac = (value: string) => createHmac('sha256', sandbox.key).update(value).digest('hex');
-const json = (data: unknown) => Response.json(data);
+const json = (data: unknown, statusCode = 200) => Response.json(data, { status: statusCode });
 
 function callback(id: string, overrides: Record<string, string> = {}) {
   const amount = String(price);
   return new Request(url + 'webhook/', { method: 'POST', body: new URLSearchParams({
     merchantCode: sandbox.merchantCode, merchantOrderId: id, reference: providerReference, amount, resultCode: '00',
-    signature: hmac(sandbox.merchantCode + amount + id), ...overrides,
+    signature: duitkuCallbackSignature(sandbox.merchantCode, amount, id, sandbox.key), ...overrides,
   }) });
 }
 
@@ -56,7 +54,7 @@ test('Duitku uses the documented signed checkout and status requests and rejects
   assert.deepEqual(await createDuitkuInvoice(sandbox, input, async (target, options) => {
     assert.equal(target, 'https://api-sandbox.duitku.com/api/merchant/createInvoice');
     const headers = new Headers(options?.headers);
-    assert.equal(headers.get('x-duitku-signature'), hmac(sandbox.merchantCode + now));
+    assert.equal(headers.get('x-duitku-signature'), duitkuPopSignature(sandbox.merchantCode, String(now), sandbox.key));
     assert.equal(headers.get('x-duitku-timestamp'), String(now));
     const body = JSON.parse(String(options?.body));
     assert.equal(body.merchantOrderId, fixtureId);
@@ -71,15 +69,82 @@ test('Duitku uses the documented signed checkout and status requests and rejects
   const result = await checkDuitkuInvoice(production, fixtureId, async (target, options) => {
     assert.equal(target, 'https://passport.duitku.com/webapi/api/merchant/transactionStatus');
     assert.deepEqual(JSON.parse(String(options?.body)), { merchantCode: production.merchantCode,
-      merchantOrderId: fixtureId, signature: hmac(production.merchantCode + fixtureId) });
+      merchantOrderId: fixtureId, signature: duitkuStatusSignature(production.merchantCode, fixtureId, production.key) });
     return json({ merchantOrderId: fixtureId, reference: providerReference, statusCode: '01', amount: String(price) + '.00' });
   });
-  assert.equal(result.amount, price);
-  assert.equal(result.statusCode, '01');
+  assert.deepEqual(result, { status: 'found', merchantOrderId: fixtureId, reference: providerReference, statusCode: '01', amount: price });
+  assert.deepEqual(await checkDuitkuInvoice(production, fixtureId, async () => json({ Message: 'Transaction not found' }, 404)), { status: 'not_found' });
   assert.deepEqual(await parseDuitkuCallback(callback(fixtureId), sandbox), { id: fixtureId, amount: price, reference: providerReference });
   await assert.rejects(parseDuitkuCallback(callback(fixtureId, { amount: '1' }), sandbox), status(403));
   await assert.rejects(readAdminBilling(new Request(url), { authorize: async () => owner }), status(403));
   await assert.rejects(confirmDuitkuPayment(callback(fixtureId), { config: null }), status(501));
+});
+
+test('Duitku POP not_found releases failed creating locks and expired pending locks while preserving active pending links', async () => {
+  const rows = new Map<string, Record<string, unknown>>();
+  let currentTime = now;
+  const docRef = (path: string): any => ({
+    path, id: path.split('/').at(-1), firestore: db,
+    collection: (name: string) => colRef(`${path}/${name}`),
+    get: async () => ({ exists: rows.has(path), get: (k: string) => rows.get(path)?.[k], data: () => rows.get(path) ? structuredClone(rows.get(path)) : undefined }),
+  });
+  const colRef = (path: string): any => ({
+    doc: (id: string) => docRef(`${path}/${id}`),
+    orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
+    where: () => ({ count: () => ({ get: async () => ({ data: () => ({ count: 0 }) }) }) }),
+  });
+  const db: any = {
+    collection: (name: string) => colRef(name),
+    runTransaction: async (fn: (tx: any) => Promise<unknown>) => {
+      const ops: (() => void)[] = [];
+      const tx = {
+        get: (r: any) => r.get(),
+        getAll: (...refs: any[]) => Promise.all(refs.map(r => r.get())),
+        create: (r: any, d: Record<string, unknown>) => ops.push(() => { if (rows.has(r.path)) throw new Error('exists'); rows.set(r.path, structuredClone(d)); }),
+        set: (r: any, d: Record<string, unknown>) => ops.push(() => { rows.set(r.path, structuredClone(d)); }),
+        update: (r: any, d: Record<string, unknown>) => ops.push(() => { rows.set(r.path, { ...(rows.get(r.path) || {}), ...structuredClone(d) }); }),
+        delete: (r: any) => ops.push(() => { rows.delete(r.path); }),
+      };
+      const out = await fn(tx);
+      ops.forEach(op => op());
+      return out;
+    },
+  };
+  const wsRef = docRef(`workspaces/${workspaceId}`);
+  rows.set(wsRef.path, { ownerUid: owner.uid, name: 'Test', subscriptionPlanId: 'free_trial' });
+  let failCreate = true;
+  let statusResponse: () => Response = () => json({ Message: 'Transaction not found' }, 404);
+  const fetcher: typeof fetch = async (target) => {
+    if (String(target).endsWith('/createInvoice')) {
+      if (failCreate) throw new Error('timeout');
+      return json({ merchantCode: production.merchantCode, reference: providerReference, statusCode: '00',
+        paymentUrl: `https://app-prod.duitku.com/redirect_checkout?reference=${providerReference}` });
+    }
+    return statusResponse();
+  };
+  const deps = { database: db, config: production, authorizeWorkspace: async () => ({ user: owner, ref: wsRef, workspace: rows.get(wsRef.path)!, workspaceId }), now: () => currentTime, fetcher };
+  const req = (method: string, body: object) => new Request(url, { method, body: JSON.stringify({ workspaceId, ...body }) });
+
+  await assert.rejects(beginWorkspaceInvoice(req('POST', { planId: 'starter_500k' }), deps), status(502));
+  const failedId = [...rows.keys()].find(k => k.includes('/private_billing_invoices/'))!.split('/').at(-1)!;
+  const lockPath = `${wsRef.path}/private_billing_state/checkout_production`;
+  assert.equal(rows.get(lockPath)?.invoiceId, failedId);
+  const checkedFailed = await checkWorkspaceInvoice(req('PATCH', { invoiceId: failedId }), deps);
+  assert.equal(checkedFailed.invoice.state, 'cancelled');
+  assert.equal(rows.has(lockPath), false);
+
+  failCreate = false;
+  const created = await beginWorkspaceInvoice(req('POST', { planId: 'starter_500k' }), deps);
+  assert.equal(created.invoice.state, 'pending');
+  const activeCheck = await checkWorkspaceInvoice(req('PATCH', { invoiceId: created.invoice.id }), deps);
+  assert.equal(activeCheck.invoice.state, 'pending');
+  assert.ok(activeCheck.invoice.paymentUrl);
+  assert.equal(rows.has(lockPath), true);
+
+  currentTime += 61 * 60_000;
+  const expiredCheck = await checkWorkspaceInvoice(req('PATCH', { invoiceId: created.invoice.id }), deps);
+  assert.equal(expiredCheck.invoice.state, 'cancelled');
+  assert.equal(rows.has(lockPath), false);
 });
 
 test('emulator billing preserves checkout locks, validates confirmations and applies paid days exactly once', {

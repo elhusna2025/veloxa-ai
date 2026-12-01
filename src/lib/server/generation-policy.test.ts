@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generationPolicy, generationQuotaStatus, reserveGenerationAttempt } from './generation-policy';
+import { isFreeTrialExpired } from '../subscription';
+import { generationPolicy, generationQuotaStatus, reserveAssistanceAttempt, reserveGenerationAttempt } from './generation-policy';
 function fake({ config, configError = false, count = 6, planData, workspaceData, actualPlan, beforeTransaction }:{
  config?:unknown; configError?:boolean; count?:unknown; planData?:unknown; workspaceData?:unknown;
  actualPlan?:string; beforeTransaction?:()=>void;
@@ -102,4 +103,27 @@ test('scheduled Reels recovers using the original WIB quota reservation even acr
  job.state = 'cancelled';
  await assert.rejects(reserve(), /Slot Otonom sudah berubah/);
  assert.deepEqual([...usage], [['2026-11-12',6],['2026-11-13',6]]);
+});
+
+test('isFreeTrialExpired enforces 14-day window and reserveAssistanceAttempt caps daily AI helper calls', async () => {
+ const now = Date.parse('2026-11-20T10:00:00Z');
+ assert.equal(isFreeTrialExpired({ subscriptionPlanId: 'free_trial' }, now), false);
+ assert.equal(isFreeTrialExpired({ subscriptionPlanId: 'free_trial', trialEndsAt: '2026-11-21T00:00:00Z' }, now), false);
+ assert.equal(isFreeTrialExpired({ subscriptionPlanId: 'free_trial', trialEndsAt: '2026-11-19T00:00:00Z' }, now), true);
+ assert.equal(isFreeTrialExpired({ subscriptionPlanId: 'free_trial', createdAt: '2026-11-01T00:00:00Z', trialEndsAt: '2099-01-01T00:00:00Z' }, now), true);
+ assert.equal(isFreeTrialExpired({ subscriptionPlanId: 'starter_500k', trialEndsAt: '2026-11-19T00:00:00Z' }, now), false);
+
+ const expired = fake({ actualPlan: 'free_trial', workspaceData: {}, count: 0 });
+ const expiredWs = { subscriptionPlanId: 'free_trial', trialEndsAt: '2020-01-01T00:00:00Z' };
+ (expired.ref as any).get = async () => ({ data: () => expiredWs });
+ await assert.rejects(reserveAssistanceAttempt(expired.ref, 'workspace-a'), /Masa uji coba gratis telah berakhir/);
+
+ const capped = fake({ actualPlan: 'free_trial', count: 15 });
+ await assert.rejects(reserveAssistanceAttempt(capped.ref, 'workspace-a'), /Batas bantuan AI harian/);
+ assert.equal(capped.writes(), 0);
+
+ const ok = fake({ actualPlan: 'free_trial', count: 14 });
+ await reserveAssistanceAttempt(ok.ref, 'workspace-a');
+ assert.equal(ok.value(), 15);
+ assert.equal(ok.writes(), 1);
 });

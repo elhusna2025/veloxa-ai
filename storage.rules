@@ -6,13 +6,20 @@ service firebase.storage {
     }
 
     function isSuperAdmin() {
-      return isSignedIn() && request.auth.token.role == 'admin';
+      return isSignedIn() && (
+        request.auth.token.get('role', '') == 'admin' ||
+        (request.auth.token.get('email', '') == 'sosrospg@gmail.com' &&
+         request.auth.token.get('email_verified', false) == true)
+      );
     }
 
     function isWorkspaceOwnerOrMember(workspaceId) {
-      return isSignedIn() && (
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/workspaces/$(workspaceId)) && (
         firestore.get(/databases/(default)/documents/workspaces/$(workspaceId)).data.ownerUid == request.auth.uid ||
-        request.auth.uid in firestore.get(/databases/(default)/documents/workspaces/$(workspaceId)).data.memberUids
+        ('memberUids' in firestore.get(/databases/(default)/documents/workspaces/$(workspaceId)).data &&
+         firestore.get(/databases/(default)/documents/workspaces/$(workspaceId)).data.memberUids is list &&
+         request.auth.uid in firestore.get(/databases/(default)/documents/workspaces/$(workspaceId)).data.memberUids)
       );
     }
 

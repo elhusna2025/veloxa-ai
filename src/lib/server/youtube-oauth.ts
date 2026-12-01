@@ -32,6 +32,7 @@ const configFields = {
 const stateRecord = scopeInput.extend({
   ...configFields, uid: z.string().min(1).max(128), generation: generationSchema,
   redirectUri: z.string().max(2048), expiresAt: timestamp, verifier: nonce,
+  mobileReturn: z.boolean().optional(),
   // Firestore interprets this optional retention field. Logical expiry uses expiresAt.
   deleteAt: z.unknown().optional(),
   browserSecretDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -50,6 +51,7 @@ type Dependencies = {
   fetcher?: typeof fetch;
   now?: () => number;
   env?: YouTubeEnv;
+  mobileReturn?: boolean;
 };
 type WorkspaceRef = Awaited<ReturnType<typeof requireWorkspace>>['ref'];
 type Tx = FirebaseFirestore.Transaction;
@@ -130,7 +132,7 @@ export function startYouTube(request: Request, deps: Dependencies = {}) {
       tx.create(stateRef, {
         uid: user.uid, workspaceId: ref.id, businessId, generation: next, ...binding(config),
         redirectUri: config.redirectUri, verifier, browserSecretDigest: stateDigest(browserSecret),
-        expiresAt, deleteAt: new Date(expiresAt),
+        expiresAt, deleteAt: new Date(expiresAt), ...(deps.mobileReturn ? { mobileReturn: true } : {}),
       });
       return buildYouTubeAuthorizeUrl(config, state, verifier);
     });
@@ -138,7 +140,7 @@ export function startYouTube(request: Request, deps: Dependencies = {}) {
   });
 }
 
-async function finishYouTube(request: Request, url: URL, state: string, deps: Dependencies, onBrowserVerified: () => void) {
+async function finishYouTube(request: Request, url: URL, state: string, deps: Dependencies, onBrowserVerified: (mobileReturn: boolean) => void) {
   const db = deps.database ?? adminDb();
   const now = deps.now ?? Date.now;
   const stateRef = db.collection('_youtube_oauth_states').doc(stateDigest(state));
@@ -153,7 +155,7 @@ async function finishYouTube(request: Request, url: URL, state: string, deps: De
     tx.delete(stateRef);
     return { actor: parsed.data, config: activeConfig };
   });
-  onBrowserVerified();
+  onBrowserVerified(actor.mobileReturn === true);
   // Penghapusan sudah dikomit; pembatalan atau kegagalan berikutnya tidak dapat memutar ulang state.
   if (actor.expiresAt <= now() || !matchesConfig(actor, config) || actor.redirectUri !== config.redirectUri) throw reconnect();
   if (url.searchParams.has('error')) throw invalidCallback();
@@ -188,18 +190,22 @@ export async function youtubeCallback(request: Request, deps: Dependencies = {})
   const redirect = youtubeRedirect(deps.env);
   let status: 'authorized' | 'failed' = 'failed';
   let verifiedState: string | null = null;
+  let mobileReturn = false;
   if (redirect) {
     try {
       const url = new URL(request.url);
       const states = url.searchParams.getAll('state');
       if ((url.pathname !== YOUTUBE_CALLBACK_PATH && url.pathname !== `${YOUTUBE_CALLBACK_PATH}/`) || states.length !== 1 || url.searchParams.getAll('code').length > 1) throw invalidCallback();
       const state = nonce.parse(states[0]);
-      await finishYouTube(request, url, state, deps, () => { verifiedState = state; });
+      await finishYouTube(request, url, state, deps, isMobile => { verifiedState = state; mobileReturn = isMobile; });
       status = 'authorized';
     } catch { /* Respons tidak mengungkapkan parameter atau alasan kegagalan dari Google. */ }
   }
-  const response = redirect
-    ? NextResponse.redirect(new URL(`/?youtube=${status}`, redirect.origin), 303)
+  const destination = mobileReturn
+    ? new URL(`veloxa://oauth-callback?youtube=${status}`)
+    : redirect ? new URL(`/?youtube=${status}`, redirect.origin) : null;
+  const response = destination
+    ? NextResponse.redirect(destination, 303)
     : errorResponse(youtubeNotConfigured());
   response.headers.set('Cache-Control', 'no-store');
   response.headers.set('Referrer-Policy', 'no-referrer');

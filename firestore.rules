@@ -302,6 +302,13 @@ service cloud.firestore {
       return data is map &&
         data.keys().size() >= 1 &&
         data.keys().size() <= 30 &&
+        hasOnlyAllowedFields([
+          'id', 'workspaceId', 'brandName', 'tagline', 'description', 'category',
+          'subCategory', 'targetAudience', 'toneOfVoice', 'brandArchetype', 'colors',
+          'primaryColor', 'secondaryColor', 'accentColor', 'typography', 'keywords',
+          'bannedWords', 'uniqueSellingPoints', 'products', 'events', 'visualStylePrompt',
+          'websiteUrl', 'instagramHandle', 'tiktokHandle', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
         isValidOptionalString(data, 'id', 1, 128) &&
         isValidOptionalString(data, 'workspaceId', 1, 128) &&
         isValidOptionalString(data, 'brandName', 1, 120) &&
@@ -525,9 +532,16 @@ service cloud.firestore {
       return data is map &&
         data.keys().size() >= 1 &&
         data.keys().size() <= 50 &&
+        hasOnlyAllowedFields([
+          'id', 'name', 'description', 'workspaceId', 'mode', 'enabled',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
         isValidOptionalString(data, 'id', 1, 128) &&
         isValidOptionalString(data, 'name', 1, 200) &&
         isValidOptionalString(data, 'description', 0, 2000) &&
+        isValidOptionalString(data, 'workspaceId', 1, 512) &&
+        isValidOptionalString(data, 'mode', 1, 64) &&
+        isValidOptionalBool(data, 'enabled') &&
         isValidOptionalString(data, 'updatedBy', 1, 128) &&
         isValidOptionalTimestampOrDate(data, 'createdAt') &&
         isValidOptionalTimestampOrDate(data, 'updatedAt');
@@ -575,6 +589,7 @@ service cloud.firestore {
         ));
 
       allow create: if isAuthenticated() &&
+        workspaceId == 'ws_' + request.auth.uid &&
         request.resource.data.get('ownerUid', '') == request.auth.uid && initialTrial(request.resource.data) &&
         !('subscriptionPaidUntilMs' in request.resource.data) &&
         request.resource.data.get('snapshotRevision', 0) == 1 && isValidWorkspace(request.resource.data);
@@ -582,6 +597,7 @@ service cloud.firestore {
         !exists(/databases/$(database)/documents/workspaces/$(workspaceId)/server_operation_guards/organic_dispatch) &&
         (resource.data.ownerUid == request.auth.uid || isSuperAdmin()) &&
         areImmutableFieldsUnchanged(['id', 'ownerUid', 'createdAt', 'subscriptionPlanId', 'subscriptionPaidUntilMs', 'quotaLimit', 'quotaUsed']) &&
+        (!('trialEndsAt' in resource.data) || request.resource.data.get('trialEndsAt', null) == resource.data.trialEndsAt) &&
         validSnapshotUpdate() && isValidWorkspace(request.resource.data);
 
       allow delete: if isSuperAdmin();
@@ -590,8 +606,12 @@ service cloud.firestore {
       match /brand_brain/{docId} {
         allow read: if canAccessWorkspace(workspaceId);
         allow create: if canAccessWorkspace(workspaceId) &&
+          docId == 'main' &&
+          request.resource.data.get('updatedBy', '') == request.auth.uid &&
           isValidBrandBrain(request.resource.data);
         allow update: if canAccessWorkspace(workspaceId) &&
+          docId == 'main' &&
+          request.resource.data.get('updatedBy', '') == request.auth.uid &&
           isValidBrandBrain(request.resource.data) &&
           areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdAt']);
         allow delete: if canAccessWorkspace(workspaceId);
@@ -600,12 +620,8 @@ service cloud.firestore {
       // 3.2 Vault Assets Subcollection
       match /vault_assets/{assetId} {
         allow read: if canAccessWorkspace(workspaceId);
-        allow create: if canAccessWorkspace(workspaceId) &&
-          isValidVaultAsset(request.resource.data);
-        allow update: if canAccessWorkspace(workspaceId) &&
-          isValidVaultAsset(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'workspaceId', 'uploadedBy', 'createdAt']);
-        allow delete: if canAccessWorkspace(workspaceId);
+        // Legacy subcollection writes disabled; all writes go through authenticated Next.js API routes.
+        allow write: if false;
       }
 
       // 3.3 Social & Meta Ads Connections Subcollection (status metadata only; no raw OAuth secrets)
@@ -620,45 +636,29 @@ service cloud.firestore {
       // 3.4 Content Studio Drafts Subcollection
       match /drafts/{draftId} {
         allow read: if canAccessWorkspace(workspaceId);
-        allow create: if canAccessWorkspace(workspaceId) &&
-          isValidDraft(request.resource.data);
-        allow update: if canAccessWorkspace(workspaceId) &&
-          isValidDraft(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdBy', 'createdAt']);
-        allow delete: if canAccessWorkspace(workspaceId);
+        // Legacy subcollection writes disabled; all writes go through authenticated Next.js API routes.
+        allow write: if false;
       }
 
       // 3.5 Autonomous Content Schedule Slots Subcollection
       match /autonomy_slots/{slotId} {
         allow read: if canAccessWorkspace(workspaceId);
-        allow create: if canAccessWorkspace(workspaceId) &&
-          isValidAutonomySlot(request.resource.data);
-        allow update: if canAccessWorkspace(workspaceId) &&
-          isValidAutonomySlot(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdBy', 'createdAt']);
-        allow delete: if canAccessWorkspace(workspaceId);
+        // Legacy subcollection writes disabled; all writes go through authenticated Next.js API routes.
+        allow write: if false;
       }
 
       // 3.6 Marketing Event Countdown Campaigns Subcollection
       match /event_campaigns/{campaignId} {
         allow read: if canAccessWorkspace(workspaceId);
-        allow create: if canAccessWorkspace(workspaceId) &&
-          isValidEventCampaign(request.resource.data);
-        allow update: if canAccessWorkspace(workspaceId) &&
-          isValidEventCampaign(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdBy', 'createdAt']);
-        allow delete: if canAccessWorkspace(workspaceId);
+        // Legacy subcollection writes disabled; all writes go through authenticated Next.js API routes.
+        allow write: if false;
       }
 
       // 3.7 AI Meta Ads Campaigns Subcollection
       match /meta_ad_campaigns/{adCampaignId} {
         allow read: if canAccessWorkspace(workspaceId);
-        allow create: if canAccessWorkspace(workspaceId) &&
-          isValidMetaAdCampaign(request.resource.data);
-        allow update: if canAccessWorkspace(workspaceId) &&
-          isValidMetaAdCampaign(request.resource.data) &&
-          areImmutableFieldsUnchanged(['id', 'workspaceId', 'createdBy', 'createdAt']);
-        allow delete: if canAccessWorkspace(workspaceId);
+        // Legacy subcollection writes disabled; all writes go through authenticated Next.js API routes.
+        allow write: if false;
       }
     }
 

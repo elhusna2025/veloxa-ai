@@ -1,16 +1,11 @@
 'use client';
+import dynamic from 'next/dynamic';
 import { VeloxaSelect } from '@/components/VeloxaSelect';
-import { VeloxaSuperAdmin } from '@/components/VeloxaSuperAdmin';
-import { VeloxaBillingDialog } from '@/components/VeloxaBillingDialog';
 
 import React, { useEffect, useRef, useState } from 'react';
-import type {ContentIntent,ContentSourceMode} from '@/lib/content-source';
-import StudioMediaPreview from '@/components/StudioMediaPreview';
-import { VeloxaBrandWorkspace } from '@/components/VeloxaBrandWorkspace';
+import type { ContentIntent, ContentSourceMode } from '@/lib/content-source';
 import { VeloxaBusinessSwitcher } from '@/components/VeloxaBusinessSwitcher';
 import { isPublishingAccount } from '@/lib/first-post-guide';
-import { VeloxaBusinessSchedule } from '@/components/VeloxaBusinessSchedule';
-import { VeloxaBusinessAds } from '@/components/VeloxaBusinessAds';
 import { acceptServerWorkspaceRevision } from '@/lib/veloxa-firestore-repo';
 import { PRIMARY_BUSINESS, BUSINESS_DAYS, assetBusiness, draftBusiness, businessAccounts, type BusinessContext, type BusinessSchedule } from '@/lib/business-context';
 import type { ContentReferenceRoles } from '@/lib/content-reference-roles';
@@ -18,22 +13,14 @@ import { profileFingerprint } from '@/lib/profile-fingerprint';
 import { normalizeBrandProfile } from '@/lib/veloxa-brand-profile';
 import { withConnectionPlaceholders } from '@/lib/social-account-identity';
 import type { CarouselPlan } from '@/lib/carousel-plan';
-import { VeloxaStudioComposer } from '@/components/VeloxaStudioComposer';
 import { VeloxaStudioModePicker } from '@/components/VeloxaStudioModePicker';
-import { VeloxaYouTubeProductionStudio as VeloxaYouTubeStudio } from '@/components/VeloxaYouTubeProductionStudio';
 import { consumeYouTubeUploadReturnIntent } from '@/lib/youtube-upload-client';
 import { ContentGenerationError, type GenerationQuota, type GenerationFeedback, type GenerationStage } from '@/lib/content-generation';
 import type { PublicationQuota } from '@/lib/server/publication-quota';
-import PublishReviewDialog from '@/components/PublishReviewDialog';
 import { useRouter } from 'next/navigation';
 import {
   BRAND_PRESETS,
   SUBSCRIPTION_PLANS,
-  buildMetaAdCampaignPlan,
-  canConsumePostingQuota,
-  computeEventCampaignPhase,
-  generateBrandContentDraft,
-  runMetaAdsAutonomousOptimizer,
 } from '@/lib/veloxa-engine';
 import {
   getInitialLocalFirstTelemetry,
@@ -44,39 +31,24 @@ import {
   getDefaultFirebaseConnectionConfig,
   loadSavedFirebaseConfig,
   loadWorkspaceSnapshotFromStore,
-  saveChannelConnectionToFirestore,
-  saveFirebaseConnectionConfig,
   syncWorkspaceSnapshotToStore,
   type VeloxaFirebaseConnectionConfig,
 } from '@/lib/veloxa-firestore-repo';
 import {
   INITIAL_AUTONOMY_CONFIG,
   INITIAL_CHANNEL_CONNECTIONS,
-  INITIAL_EVENT_CAMPAIGNS,
   INITIAL_META_ADS_ACCOUNT,
-  INITIAL_VAULT_ASSETS,
-  buildInitialDrafts,
-  buildInitialMetaAdCampaigns,
 } from '@/lib/veloxa-seed-data';
-import { getCentralOAuthCallbackUri, pickBrandAssetFromDevice } from '@/lib/veloxa-mobile-bridge';
 import {
-  buildSocialProfileUrl,
-  normalizeSocialHandle,
-} from '@/lib/veloxa-social-publisher';
-import {
-  buildRenderedVisualSvgDataUrl,
   downloadDraftPosterSvg,
   speakDraftVoiceoverIndonesian,
 } from '@/lib/veloxa-visual-renderer';
 import {
   consumePendingRegistrationBrand,
-  getInitialAuthenticatedUser,
-  signInQuickRoleSession,
   signInWithEmailPasswordOrRegister,
   signInWithGooglePopup,
   signOutVeloxaUser,
   subscribeToFirebaseAuthChanges,
-  syncUserProfileToFirestore,
   type VeloxaAuthenticatedUser,
 } from '@/lib/veloxa-auth';
 import {
@@ -87,8 +59,8 @@ import {
 } from '@/lib/veloxa-i18n';
 import { VeloxaSocialAccountsPanel as VeloxaMetaConnections } from '@/components/VeloxaSocialAccountsPanel';
 import { VeloxaYouTubeConnectionPanel } from '@/components/VeloxaYouTubeConnectionPanel';
-import {createVeloxaContent} from '@/lib/veloxa-api-client';
-import { veloxaApi } from '@/lib/veloxa-api-client';
+import { createVeloxaContent, veloxaApi } from '@/lib/veloxa-api-client';
+import { subscribeToMobileOAuthDeepLinks } from '@/lib/veloxa-mobile-bridge';
 import { VeloxaPublicLanding } from '@/components/VeloxaPublicLanding';
 import { VeloxaPublicHeader } from '@/components/VeloxaPublicHeader';
 import { VeloxaWorkspaceOverview } from '@/components/VeloxaWorkspaceOverview';
@@ -106,27 +78,22 @@ import type {
   ContentFormat,
   EventCampaign,
   MetaAdCampaignPlan,
-  MetaAdObjective,
   MetaAdsAccountConnection,
   SocialChannelId,
   SubscriptionPlanId,
   VeloxaRole,
 } from '@/lib/veloxa-types';
-import {
-  Camera,
-  CheckCircle2,
-  ChevronRight,
-  Download,
-  Lock,
-  Megaphone,
-  Plus,
-  Send,
-  Sparkles,
-  Upload,
-  Volume2,
-  Wand2,
-  X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
+
+const VeloxaSuperAdmin = dynamic(() => import('@/components/VeloxaSuperAdmin').then(m => m.VeloxaSuperAdmin));
+const VeloxaBillingDialog = dynamic(() => import('@/components/VeloxaBillingDialog').then(m => m.VeloxaBillingDialog));
+const VeloxaBrandWorkspace = dynamic(() => import('@/components/VeloxaBrandWorkspace').then(m => m.VeloxaBrandWorkspace));
+const VeloxaBusinessSchedule = dynamic(() => import('@/components/VeloxaBusinessSchedule').then(m => m.VeloxaBusinessSchedule));
+const VeloxaBusinessAds = dynamic(() => import('@/components/VeloxaBusinessAds').then(m => m.VeloxaBusinessAds));
+const VeloxaStudioComposer = dynamic(() => import('@/components/VeloxaStudioComposer').then(m => m.VeloxaStudioComposer));
+const VeloxaYouTubeStudio = dynamic(() => import('@/components/VeloxaYouTubeProductionStudio').then(m => m.VeloxaYouTubeProductionStudio));
+const PublishReviewDialog = dynamic(() => import('@/components/PublishReviewDialog'));
+const StudioDraftCollection = dynamic(() => import('@/components/StudioDraftCollection').then(m => m.StudioDraftCollection));
 
 type UserTabId = 'overview' | 'brand_vault' | 'studio' | 'autonomy' | 'meta_ads';
 
@@ -181,6 +148,8 @@ export default function VeloxaAiPlatformPage() {
   const [profileBusy,setProfileBusy]=useState(false);
   const [youtubeBusy, setYoutubeBusy] = useState(false);
   const [youtubeDirty, setYoutubeDirty] = useState(false);
+  const [adsDirty, setAdsDirty] = useState(false);
+  const [studioPlanDirty, setStudioPlanDirty] = useState(false);
   const [studioMode, setStudioMode] = useState<'social' | 'youtube'>('social');
   const [uploadReturn, setUploadReturn] = useState<{ workspaceId: string; businessId: string; status: 'authorized' | 'failed' } | null>(null);
   const [adsSourceDraft,setAdsSourceDraft]=useState<ContentDraft|undefined>();
@@ -234,24 +203,6 @@ export default function VeloxaAiPlatformPage() {
     studioCollectionHeading.current?.focus();
   }, [activeTab, studioMode]);
 
-  // Event campaign creator state
-  const [newCampaignName, setNewCampaignName] = useState<string>('');
-  const [newCampaignDate, setNewCampaignDate] = useState<string>('2026-12-15');
-  const [newCampaignHighlight, setNewCampaignHighlight] = useState<string>('');
-
-  // AI Meta Ads Architect form state
-  const [adObjective, setAdObjective] = useState<MetaAdObjective>('WHATSAPP_MESSAGES');
-  const [adPromoTitle, setAdPromoTitle] = useState<string>(
-    BRAND_PRESETS.running_event.offerings[0].title,
-  );
-  const [adDailyBudgetIdr, setAdDailyBudgetIdr] = useState<number>(150_000);
-  const [adDurationDays, setAdDurationDays] = useState<number>(10);
-  const [adCity, setAdCity] = useState<string>('Bandung');
-  const [adRadiusKm, setAdRadiusKm] = useState<number>(25);
-  const [adAgeMin, setAdAgeMin] = useState<number>(19);
-  const [adAgeMax, setAdAgeMax] = useState<number>(44);
-  const [adCustomInterest, setAdCustomInterest] = useState<string>('Marathon & Garmin');
-
   // Super Admin & Local-First Telemetry state
   const [firebaseCfg, setFirebaseCfg] = useState<VeloxaFirebaseConnectionConfig>(() =>
     getDefaultFirebaseConnectionConfig(),
@@ -294,17 +245,96 @@ export default function VeloxaAiPlatformPage() {
   // Stage 2: Studio Voiceover Playback State
   const [playingVoiceoverDraftId, setPlayingVoiceoverDraftId] = useState<string | null>(null);
 
-  // Stage 3: OAuth & Meta Ads Customizer State
+  // Stage 3: OAuth State
   const [editingChannel, setEditingChannel] = useState<SocialChannelId>('facebook');
   const [youTubeCallbackStatus, setYouTubeCallbackStatus] = useState<{ workspaceId: string; businessId: string | null; status: 'authorized' | 'failed' } | null>(null);
-  const [editingChannelHandle, setEditingChannelHandle] = useState<string>('');
-  const [editingChannelAccountName, setEditingChannelAccountName] = useState<string>('');
-  const [editingChannelFollowers, setEditingChannelFollowers] = useState<number>(0);
-  const [editingChannelAccessToken, setEditingChannelAccessToken] = useState<string>('');
-  const [editingMetaAdAccountId, setEditingMetaAdAccountId] = useState<string>('');
-  const [oauthPopupStatus, setOauthPopupStatus] = useState<string | null>(null);
 
   const [billingOpen, setBillingOpen] = useState(false);
+
+  const applyCallbackParamsRef = useRef<(params: URLSearchParams) => void>(() => {});
+  const processOAuthReturnParams = (
+    params: URLSearchParams,
+    targetWsId: string,
+    userUid: string,
+    knownBusinesses: BusinessContext[] | null,
+    cleanHistory?: () => void,
+  ) => {
+    let dirtyUrl = false;
+    if (params.get('billing') === 'return') {
+      setActiveRole('user');
+      setBillingOpen(true);
+      params.delete('billing');
+      dirtyUrl = true;
+    }
+    const adsCallback = params.get('metaAds');
+    if (adsCallback === 'connected' || adsCallback === 'failed') {
+      setActiveTab('meta_ads');
+      setStatusBanner(adsCallback === 'connected'
+        ? 'Koneksi iklan Meta tersimpan. Periksa akun iklan untuk bisnis aktif.'
+        : 'Koneksi iklan belum berhasil. Periksa izin akun iklan di Meta Ads.');
+      params.delete('metaAds');
+      dirtyUrl = true;
+    }
+    if (params.has('meta') || params.has('instagram')) {
+      const directInstagram = params.has('instagram');
+      setEditingChannel(directInstagram ? 'instagram' : 'facebook');
+      setReviewOAuthAccounts(true);
+      setStatusBanner((directInstagram ? params.get('instagram') : params.get('meta')) === 'failed'
+        ? 'Koneksi belum berhasil. Periksa izin akun dan coba kembali.'
+        : 'Periksa daftar akun yang diverifikasi server, lalu pilih akun tujuan workspace ini.');
+      oauthDialogRef.current?.showModal();
+      params.delete('meta'); params.delete('instagram');
+      dirtyUrl = true;
+    }
+    const uploadCallback = params.get('youtube_upload');
+    if (uploadCallback === 'authorized' || uploadCallback === 'failed') {
+      const returnBusinessId = consumeYouTubeUploadReturnIntent(targetWsId);
+      if (returnBusinessId && knownBusinesses?.some(item => item.id === returnBusinessId)) {
+        setActiveBusinessId(returnBusinessId);
+        try { sessionStorage.setItem(`veloxa:business:${userUid}:${targetWsId}`, returnBusinessId); } catch { /* Selection is already restored for this page. */ }
+        setActiveRole('user');
+        setActiveTab('studio');
+        setStudioMode('youtube');
+        setUploadReturn({ workspaceId: targetWsId, businessId: returnBusinessId, status: uploadCallback });
+      } else {
+        setStatusBanner('Bisnis asal izin unggah belum dapat dipulihkan. Pilih bisnis yang digunakan saat memberi izin, lalu tinjau di YouTube Studio.');
+      }
+      params.delete('youtube_upload');
+      dirtyUrl = true;
+    }
+    const youTubeCallback = params.get('youtube');
+    if (youTubeCallback === 'authorized' || youTubeCallback === 'failed') {
+      let returnBusinessId: string | null = null;
+      const intentKey = `veloxa:youtube:return:${targetWsId}`;
+      try {
+        const intent = JSON.parse(sessionStorage.getItem(intentKey) || 'null');
+        sessionStorage.removeItem(intentKey);
+        const now = Date.now();
+        const knownBusiness = knownBusinesses?.some(item => item.id === intent?.businessId);
+        if (intent?.workspaceId === targetWsId && typeof intent.businessId === 'string' && Number.isFinite(intent.createdAt) && intent.createdAt <= now && now - intent.createdAt <= 15 * 60_000 && knownBusiness) {
+          returnBusinessId = intent.businessId;
+          setActiveBusinessId(intent.businessId);
+          sessionStorage.setItem(`veloxa:business:${userUid}:${targetWsId}`, intent.businessId);
+        }
+      } catch { /* No valid intent: inspect only the active business; never save a channel automatically. */ }
+      setYouTubeCallbackStatus({ workspaceId: targetWsId, businessId: returnBusinessId, status: youTubeCallback });
+      setReviewOAuthAccounts(false);
+      setStartAddingSocialAccount(false);
+      setStatusBanner(youTubeCallback === 'failed'
+        ? 'Izin YouTube belum berhasil atau dibatalkan. Periksa bisnis aktif dan hubungkan kembali jika diperlukan.'
+        : returnBusinessId
+          ? 'Tinjau channel YouTube untuk bisnis ini, lalu simpan jika sesuai. Koneksi belum disimpan otomatis.'
+          : 'Pilih bisnis yang digunakan saat memberi izin Google, lalu tinjau channel YouTube. Koneksi belum disimpan otomatis.');
+      oauthDialogRef.current?.showModal();
+      params.delete('youtube');
+      dirtyUrl = true;
+    }
+    if (dirtyUrl) cleanHistory?.();
+  };
+  applyCallbackParamsRef.current = (params: URLSearchParams) => {
+    if (!authUser) return;
+    processOAuthReturnParams(params, workspaceBrand.workspaceId, authUser.uid, businessesReady ? businesses : null);
+  };
 
   useEffect(() => {
     setLocale(loadSavedVeloxaLocale());
@@ -322,9 +352,6 @@ export default function VeloxaAiPlatformPage() {
       setEventCampaigns(snap.eventCampaigns);
       setDrafts(snap.drafts);
       setMetaAdCampaigns(snap.metaAdCampaigns);
-
-      setAdCity(snap.brand.city);
-      setAdPromoTitle(`Kampanye ${snap.brand.businessName} (${snap.brand.city})`);
       hasHydratedCloudWorkspaceRef.current = snap.brand.workspaceId;
     };
 
@@ -365,11 +392,13 @@ export default function VeloxaAiPlatformPage() {
         void syncWorkspaceSnapshotToStore(builtSnap, savedCfg, { forceCloudPush: true });
       }
 
-      const [metaResult, contentResult, mediaResult,businessResult] = await Promise.allSettled([
+      const [metaResult, contentResult, mediaResult, businessResult, eventsResult, adPlansResult] = await Promise.allSettled([
         veloxaApi<{ connections: ChannelConnectionState[] }>(`/api/veloxa/meta/accounts?workspaceId=${encodeURIComponent(targetWsId)}`),
         veloxaApi<{ drafts: ContentDraft[]; quotaUsed: number; planId?: SubscriptionPlanId; publicationQuota?: PublicationQuota; generationQuota?: GenerationQuota }>(`/api/veloxa/content?workspaceId=${encodeURIComponent(targetWsId)}`),
         veloxaApi<{ assets: BrandVaultAsset[] }>(`/api/veloxa/media?workspaceId=${encodeURIComponent(targetWsId)}&includeTrash=1`),
         veloxaApi<{businesses:BusinessContext[]}>(`/api/veloxa/businesses?workspaceId=${encodeURIComponent(targetWsId)}`),
+        veloxaApi<{ events: EventCampaign[] }>(`/api/veloxa/events?workspaceId=${encodeURIComponent(targetWsId)}`),
+        veloxaApi<{ plans: MetaAdCampaignPlan[] }>(`/api/veloxa/meta-ads/plans?workspaceId=${encodeURIComponent(targetWsId)}`),
       ]);
       if (epoch !== hydrationEpoch.current) return;
       const resourceIssues: string[] = [];
@@ -385,10 +414,12 @@ export default function VeloxaAiPlatformPage() {
       if (contentResult.status === 'fulfilled') {
         const content = contentResult.value;
         if (content.planId) setActivePlanId(content.planId);
-        setDrafts(previous => [...content.drafts, ...previous.filter(draft => !content.drafts.some(item => item.id === draft.id)).map(draft => draft.renderedMedia ? draft : { ...draft, status: 'draft' as const, publishedAtWib: undefined, channelStatuses: draft.channelStatuses.map(item => ({ channel: item.channel, status: 'pending' as const })) })]);
+        setDrafts(previous => [...content.drafts, ...previous.filter(draft => !content.drafts.some(item => item.id === draft.id)).map(draft => draft.renderedMedia ? draft : { ...draft, status: 'draft' as const, publishedAtWib: undefined, channelStatuses: draft.channelStatuses.map(item => ({ channel: item.channel, status: 'pending' as const })) })].slice(0, 50));
         setPostsUsedThisMonth(content.quotaUsed); setPublicationQuota(content.publicationQuota ?? null); setGenerationQuota(content.generationQuota || null);
         setContentHistoryReady(true);
       } else resourceIssues.push('Koleksi konten belum dapat diperbarui.');
+      if (eventsResult.status === 'fulfilled') setEventCampaigns(eventsResult.value.events);
+      if (adPlansResult.status === 'fulfilled') setMetaAdCampaigns(adPlansResult.value.plans);
       if (businessResult.status==='fulfilled'){setBusinesses(businessResult.value.businesses);try{const saved=sessionStorage.getItem(`veloxa:business:${user.uid}:${targetWsId}`);if(saved&&businessResult.value.businesses.some(item=>item.id===saved))setActiveBusinessId(saved);}catch{ /* Storage is optional. */ }setBusinessesReady(true);setBusinessError('');}else{setBusinessesReady(false);setBusinessError('Daftar bisnis belum dapat dimuat.');resourceIssues.push('Muat ulang daftar bisnis sebelum membuat konten.');}
       if (mediaResult.status === 'fulfilled') setWorkspaceAssets(previous=>[...previous.filter(asset=>assetBusiness(asset)!==PRIMARY_BUSINESS),...mediaResult.value.assets]);
       else {
@@ -398,77 +429,13 @@ export default function VeloxaAiPlatformPage() {
       if (resourceIssues.length) setStatusBanner(resourceIssues.join(' '));
       if (epoch !== hydrationEpoch.current) return;
       const callback = new URL(window.location.href);
-      if (callback.searchParams.get('billing') === 'return') {
-        setActiveRole('user');
-        setBillingOpen(true);
-        callback.searchParams.delete('billing');
-        window.history.replaceState({}, '', callback.toString());
-      }
-      const adsCallback = callback.searchParams.get('metaAds');
-      if (adsCallback === 'connected' || adsCallback === 'failed') {
-        setActiveTab('meta_ads');
-        setStatusBanner(adsCallback === 'connected'
-          ? 'Koneksi iklan Meta tersimpan. Periksa akun iklan untuk bisnis aktif.'
-          : 'Koneksi iklan belum berhasil. Periksa izin akun iklan di Meta Ads.');
-        callback.searchParams.delete('metaAds');
-        window.history.replaceState({}, '', callback.toString());
-      }
-      if (callback.searchParams.has('meta') || callback.searchParams.has('instagram')) {
-        const directInstagram = callback.searchParams.has('instagram');
-        setEditingChannel(directInstagram ? 'instagram' : 'facebook');
-        setReviewOAuthAccounts(true);
-        setStatusBanner((directInstagram ? callback.searchParams.get('instagram') : callback.searchParams.get('meta')) === 'failed'
-          ? 'Koneksi belum berhasil. Periksa izin akun dan coba kembali.'
-          : 'Periksa daftar akun yang diverifikasi server, lalu pilih akun tujuan workspace ini.');
-        oauthDialogRef.current?.showModal();
-        callback.searchParams.delete('meta'); callback.searchParams.delete('instagram'); window.history.replaceState({}, '', callback.toString());
-      }
-      const uploadCallback = callback.searchParams.get('youtube_upload');
-      if (uploadCallback === 'authorized' || uploadCallback === 'failed') {
-        const returnBusinessId = consumeYouTubeUploadReturnIntent(targetWsId);
-        if (returnBusinessId && businessResult.status === 'fulfilled' && businessResult.value.businesses.some(item => item.id === returnBusinessId)) {
-          setActiveBusinessId(returnBusinessId);
-          try { sessionStorage.setItem(`veloxa:business:${user.uid}:${targetWsId}`, returnBusinessId); } catch { /* Selection is already restored for this page. */ }
-          setActiveRole('user');
-          setActiveTab('studio');
-          setStudioMode('youtube');
-          setUploadReturn({ workspaceId: targetWsId, businessId: returnBusinessId, status: uploadCallback });
-        } else {
-          setStatusBanner('Bisnis asal izin unggah belum dapat dipulihkan. Pilih bisnis yang digunakan saat memberi izin, lalu tinjau di YouTube Studio.');
-        }
-        callback.searchParams.delete('youtube_upload');
-        window.history.replaceState({}, '', callback.toString());
-      }
-      const youTubeCallback = callback.searchParams.get('youtube');
-      if (youTubeCallback === 'authorized' || youTubeCallback === 'failed') {
-        // The Google return contains no business identifier. Restore only a recent,
-        // matching local intent whose business still exists in this workspace.
-        let returnBusinessId: string | null = null;
-        const intentKey = `veloxa:youtube:return:${targetWsId}`;
-        try {
-          const intent = JSON.parse(sessionStorage.getItem(intentKey) || 'null');
-          sessionStorage.removeItem(intentKey);
-          const now = Date.now();
-          const knownBusiness = businessResult.status === 'fulfilled' && businessResult.value.businesses.some(item => item.id === intent?.businessId);
-          if (intent?.workspaceId === targetWsId && typeof intent.businessId === 'string' && Number.isFinite(intent.createdAt) && intent.createdAt <= now && now - intent.createdAt <= 15 * 60_000 && knownBusiness) {
-            returnBusinessId = intent.businessId;
-            setActiveBusinessId(intent.businessId);
-            sessionStorage.setItem(`veloxa:business:${user.uid}:${targetWsId}`, intent.businessId);
-          }
-        } catch { /* No valid intent: inspect only the active business; never save a channel automatically. */ }
-        setYouTubeCallbackStatus({ workspaceId: targetWsId, businessId: returnBusinessId, status: youTubeCallback });
-        setReviewOAuthAccounts(false);
-        setStartAddingSocialAccount(false);
-        setStatusBanner(youTubeCallback === 'failed'
-          ? 'Izin YouTube belum berhasil atau dibatalkan. Periksa bisnis aktif dan hubungkan kembali jika diperlukan.'
-          : returnBusinessId
-            ? 'Tinjau channel YouTube untuk bisnis ini, lalu simpan jika sesuai. Koneksi belum disimpan otomatis.'
-            : 'Pilih bisnis yang digunakan saat memberi izin Google, lalu tinjau channel YouTube. Koneksi belum disimpan otomatis.');
-        oauthDialogRef.current?.showModal();
-        callback.searchParams.delete('youtube');
-        window.history.replaceState({}, '', callback.toString());
-      }
-
+      processOAuthReturnParams(
+        callback.searchParams,
+        targetWsId,
+        user.uid,
+        businessResult.status === 'fulfilled' ? businessResult.value.businesses : null,
+        () => window.history.replaceState({}, '', callback.toString()),
+      );
     };
 
     const pendingReg = consumePendingRegistrationBrand();
@@ -497,7 +464,9 @@ export default function VeloxaAiPlatformPage() {
       else hasHydratedCloudWorkspaceRef.current = null;
     }, () => setStatusBanner('Sesi belum dapat diverifikasi.'));
 
-    return () => { active = false; hydrationEpoch.current++; unsubAuth(); };
+    const unsubDeepLinks = subscribeToMobileOAuthDeepLinks(params => applyCallbackParamsRef.current(params));
+
+    return () => { active = false; hydrationEpoch.current++; unsubAuth(); unsubDeepLinks(); };
   }, [router]);
 
   useEffect(() => {
@@ -511,16 +480,15 @@ export default function VeloxaAiPlatformPage() {
         postsUsedThisMonth,
         connections,
         metaAccount,
-        vaultAssets:workspaceAssets,
+        vaultAssets:workspaceAssets.filter(asset => !asset.trashedAt).slice(0, 100),
         autonomyConfig,
-        eventCampaigns,
-        drafts,
-        metaAdCampaigns,
+        eventCampaigns:eventCampaigns.slice(0, 25),
+        drafts:drafts.slice(0, 50),
+        metaAdCampaigns:metaAdCampaigns.slice(0, 25),
         tenants: [],
         updatedAtIso: new Date().toISOString(),
       },
       firebaseCfg,
-      { forceCloudPush: true },
     ).then((res) => {
       setLocalTelemetry(res.telemetry);
       if(res.conflict) setStatusBanner('Perubahan belum tersinkron. Periksa koneksi, lalu coba lagi.');
@@ -550,11 +518,11 @@ export default function VeloxaAiPlatformPage() {
         postsUsedThisMonth,
         connections,
         metaAccount,
-        vaultAssets:workspaceAssets,
+        vaultAssets:workspaceAssets.filter(asset => !asset.trashedAt).slice(0, 100),
         autonomyConfig,
-        eventCampaigns,
-        drafts,
-        metaAdCampaigns,
+        eventCampaigns:eventCampaigns.slice(0, 25),
+        drafts:drafts.slice(0, 50),
+        metaAdCampaigns:metaAdCampaigns.slice(0, 25),
         tenants: [],
         updatedAtIso: new Date().toISOString(),
       },
@@ -586,10 +554,21 @@ export default function VeloxaAiPlatformPage() {
     }
     return true;
   };
+  const studioDirty = Boolean(
+    studioTopic.trim() ||
+    selectedReferenceIds.length > 0 ||
+    referenceInstruction.trim() ||
+    studioOfferingIds.length > 0 ||
+    studioPlanDirty,
+  );
   const navigateWorkspace = (tab: UserTabId) => {
     if (tab !== activeTab && !canLeaveYouTubeStudio()) return false;
     if (profileDirty && ['brand_vault', 'autonomy'].includes(activeTab) && tab !== activeTab) {
       setStatusBanner('Simpan atau batalkan perubahan sebelum berpindah halaman.');
+      return false;
+    }
+    if (activeTab === 'meta_ads' && adsDirty && tab !== activeTab) {
+      setStatusBanner('Simpan atau reset isian rancangan iklan sebelum berpindah halaman.');
       return false;
     }
     setActiveTab(tab);
@@ -598,6 +577,10 @@ export default function VeloxaAiPlatformPage() {
   const changeStudioMode = (mode: 'social' | 'youtube') => {
     if (mode === studioMode) return true;
     if (!canLeaveYouTubeStudio()) return false;
+    if (studioPlanDirty) {
+      setStatusBanner('Terapkan, tutup, atau reset rencana carousel yang sedang dibuka sebelum mengganti studio.');
+      return false;
+    }
     if (isCreatingContent || businessSaving || publishingDraftId) {
       setStatusBanner('Tunggu proses Content Studio selesai sebelum mengganti studio.');
       return false;
@@ -616,7 +599,19 @@ export default function VeloxaAiPlatformPage() {
     setStudioFormat(format);
     setStudioFilter('all');
   };
-  const businessLocked = isWorkspaceLoading || isCreatingContent || Boolean(publishingDraftId) || businessSaving || profileDirty || profileBusy || youtubeBusy || youtubeDirty;
+  const businessLocked = isWorkspaceLoading || isCreatingContent || Boolean(publishingDraftId) || businessSaving || profileDirty || profileBusy || youtubeBusy || youtubeDirty || studioDirty || adsDirty;
+  const hasUnsavedWorkspaceWork = Boolean(
+    authUser && (profileDirty || youtubeDirty || adsDirty || studioDirty || isCreatingContent || businessSaving || Boolean(publishingDraftId)),
+  );
+  useEffect(() => {
+    if (!hasUnsavedWorkspaceWork) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedWorkspaceWork]);
   const selectBusiness=(id:string)=>{if(businessLocked||!businessesReady||!businesses.some(item=>item.id===id))return;hydrationEpoch.current++;try{sessionStorage.setItem(`veloxa:business:${authUser?.uid}:${workspaceBrand.workspaceId}`,id);}catch{ /* Storage is optional. */ }setUploadReturn(null);setActiveBusinessId(id);setStatusBanner('');};
   const reloadBusinesses=async()=>{const epoch=hydrationEpoch.current;const result=await veloxaApi<{businesses:BusinessContext[]}>(`/api/veloxa/businesses?workspaceId=${encodeURIComponent(workspaceBrand.workspaceId)}`);if(epoch!==hydrationEpoch.current)return;setBusinesses(result.businesses);setBusinessesReady(true);setBusinessError('');};
   const saveBusinessChanges=async(patch:{connectionIds?:string[];profile?:BrandProfile;schedule?:BusinessSchedule;expectedProfileFingerprint?:string})=>{
@@ -641,16 +636,10 @@ export default function VeloxaAiPlatformPage() {
   const handleAssetState = async (assetId:string,action:'trash'|'restore')=>{const epoch=hydrationEpoch.current;const result=await veloxaApi<{asset:BrandVaultAsset}>('/api/veloxa/media',{method:'PATCH',body:JSON.stringify({workspaceId:workspaceBrand.workspaceId,businessId:activeBusinessId,assetId,action})});if(epoch!==hydrationEpoch.current)throw new Error('Bisnis berubah. Buka kembali galeri.');setWorkspaceAssets(previous=>previous.map(asset=>asset.id===assetId?result.asset:asset));if(action==='trash')setSelectedReferenceIds(previous=>previous.filter(id=>id!==assetId));};
   useEffect(()=>{let active=true;const epoch=hydrationEpoch.current;if(authUser&&businessesReady)void handleReloadBrandPhotos().catch(error=>{if(active&&epoch===hydrationEpoch.current)setStatusBanner('Galeri foto belum dapat dimuat. Coba Muat ulang di Profil & aset.');});return()=>{active=false;};},[authUser?.uid,activeBusinessId,businessesReady]);
 
-  const populateOAuthModalFieldsForChannel = (channel: SocialChannelId) => setEditingChannel(channel);
   const handleOpenOAuthConfigModal = (channel: SocialChannelId) => {
     if (!canLeaveYouTubeStudio()) return;
     setEditingChannel(channel);
     oauthDialogRef.current?.showModal();
-  };
-
-  const handleConfirmQrisSubscriptionUpgrade = async () => {
-    setStatusBanner('Pembayaran belum diaktifkan. Integrasi Duitku akan tersedia kemudian; paket Anda belum berubah.');
-    setBillingOpen(false);
   };
 
   const handleEmailSignInSubmit = async (e: React.FormEvent) => {
@@ -667,7 +656,6 @@ export default function VeloxaAiPlatformPage() {
       if (!user.onboardingCompleted && !user.isSuperAdmin) router.push('/onboarding');
     } catch (error) { setStatusBanner(error instanceof Error ? error.message : 'Login Google belum berhasil.'); }
   };
-  const handleQuickLoginRole = (_targetRole: 'admin' | 'user') => router.push('/login');
 
   const handleRequestSignOutClick = () => {
     if (!canLeaveYouTubeStudio()) return;
@@ -722,7 +710,7 @@ export default function VeloxaAiPlatformPage() {
       requestStarted=true;
       const result = await createVeloxaContent<{ draft: ContentDraft; engineMode: string; generationQuota?: GenerationQuota }>({ workspaceId: brand.workspaceId, businessId:activeBusinessId, sourceMode:studioSourceMode,...(studioSourceMode==='offerings'?{offeringIds:studioOfferingIds,contentIntent:studioContentIntent}:{}), selectedConnectionIds, topic: studioTopic.trim(), expectedProfileFingerprint, format: studioFormat, referenceAssetIds: selectedReferenceIds, referenceRoles:Object.fromEntries(selectedReferenceIds.map(id=>[id,referenceRoles[id]||'visual'])), ...(selectedReferenceIds.length || studioFormat==='carousel' ? { referenceInstruction: referenceInstruction.trim() } : {}), ...(carouselPlan ? {carouselPlan} : {}) }, { resumePrevious, onRecover:()=>{recovering=true;if(current())setGenerationFeedback({status:'running',stage,message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'});}, onProgress: progress => { if (current()) { stage = progress.stage; setGenerationFeedback({ status: 'running', stage,...(recovering?{message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'}:{}) }); } } });
       if (!current()) return;
-      setDrafts(previous => [result.draft, ...previous.filter(item=>item.id!==result.draft.id)]); if(!resumePrevious&&!carouselPlan)setStudioTopic(''); setGenerationQuota(result.generationQuota || null);
+      setDrafts(previous => [result.draft, ...previous.filter(item=>item.id!==result.draft.id)].slice(0, 50)); if(!resumePrevious&&!carouselPlan)setStudioTopic(''); setGenerationQuota(result.generationQuota || null);
       setGenerationFeedback({ status: 'success', stage: 'saving', message: resumePrevious?'Hasil percobaan sebelumnya berhasil diambil. Topik baru Anda tetap tersedia; belum ada konten diterbitkan.':'Draf berhasil dibuat. Tinjau hasilnya pada koleksi konten di bawah. Belum ada konten diterbitkan.' });
       setStatusBanner(`Draf dan media final siap ditinjau. ${result.engineMode === 'openai_live' ? 'Caption disusun dengan AI.' : 'Caption memakai template lokal; AI belum tersedia.'} Belum ada konten diterbitkan.`);
     } catch (error) {
@@ -756,36 +744,33 @@ export default function VeloxaAiPlatformPage() {
 
   const handleSaveBusinessEvent=async(name:string,date:string,highlight:string,connectionIds:string[])=>{
     if(!businessesReady||!name.trim()||name.trim().length>120||highlight.length>500||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||!connectionIds.length||connectionIds.some(id=>!activeBusiness.connectionIds.includes(id)))throw new Error('Periksa nama, tanggal, dan akun rencana event.');
-    const epoch=hydrationEpoch.current;const created:EventCampaign={id:'camp_'+crypto.randomUUID(),workspaceId:workspaceBrand.workspaceId,businessId:activeBusinessId,connectionIds:[...new Set(connectionIds)],name:name.trim(),eventDateIso:date,location:brand.city,ticketOrPromoHighlight:highlight.trim(),targetRegistrationsOrSales:0,currentConversions:0,status:'Scheduled',currentPhase:computeEventCampaignPhase(date).phase,autoInjectIntoDailyAutonomy:false};const next=[created,...eventCampaigns];setBusinessSaving(true);
-    try{const result=await syncWorkspaceSnapshotToStore({brand:workspaceBrand,activePlanId,postsUsedThisMonth,connections,metaAccount,vaultAssets:workspaceAssets,autonomyConfig,eventCampaigns:next,drafts,metaAdCampaigns,tenants:[],updatedAtIso:new Date().toISOString()},firebaseCfg,{forceCloudPush:true});if(!result.syncedToFirestore)throw new Error('Rencana event belum tersimpan.');if(epoch!==hydrationEpoch.current)throw new Error('Bisnis telah berubah.');setEventCampaigns(next);}finally{setBusinessSaving(false);}
+    const epoch=hydrationEpoch.current;setBusinessSaving(true);
+    try{const result=await veloxaApi<{ok:true;event:EventCampaign}>('/api/veloxa/events',{method:'POST',body:JSON.stringify({workspaceId:workspaceBrand.workspaceId,businessId:activeBusinessId,name:name.trim(),eventDateIso:date,ticketOrPromoHighlight:highlight.trim(),connectionIds:[...new Set(connectionIds)]})});if(epoch!==hydrationEpoch.current)throw new Error('Bisnis telah berubah.');setEventCampaigns(previous=>[result.event,...previous.filter(item=>item.id!==result.event.id)]);}finally{setBusinessSaving(false);}
   };
 
   const handleDesignMetaAdsWithAi=(draft?:ContentDraft)=>{if(draft&&draftBusiness(draft)!==activeBusinessId){setStatusBanner('Pilih bisnis asal konten sebelum merancang iklan.');return;}setAdsSourceDraft(draft);setActiveTab('meta_ads');};
   const handleSaveBusinessAdPlan=async(plan:MetaAdCampaignPlan)=>{
     if(!businessesReady||plan.businessId!==activeBusinessId||!plan.destinationAccounts?.length||plan.destinationAccounts.some(target=>!activeBusiness.connectionIds.includes(target.connectionId)))throw new Error('Rancangan dan akun tujuan tidak sesuai bisnis aktif.');
-    const epoch=hydrationEpoch.current;const next=[plan,...metaAdCampaigns];setBusinessSaving(true);try{const result=await syncWorkspaceSnapshotToStore({brand:workspaceBrand,activePlanId,postsUsedThisMonth,connections,metaAccount,vaultAssets:workspaceAssets,autonomyConfig,eventCampaigns,drafts,metaAdCampaigns:next,tenants:[],updatedAtIso:new Date().toISOString()},firebaseCfg,{forceCloudPush:true});if(!result.syncedToFirestore)throw new Error('Rancangan belum tersimpan.');if(epoch!==hydrationEpoch.current)throw new Error('Bisnis telah berubah.');setMetaAdCampaigns(next);setLocalTelemetry(result.telemetry);}finally{setBusinessSaving(false);}
+    const epoch=hydrationEpoch.current;setBusinessSaving(true);
+    try{const result=await veloxaApi<{ok:true;plan:MetaAdCampaignPlan}>('/api/veloxa/meta-ads/plans',{method:'POST',body:JSON.stringify({workspaceId:workspaceBrand.workspaceId,businessId:activeBusinessId,plan})});if(epoch!==hydrationEpoch.current)throw new Error('Bisnis telah berubah.');setMetaAdCampaigns(previous=>[result.plan,...previous.filter(item=>item.id!==result.plan.id)]);}finally{setBusinessSaving(false);}
   };
 
-  const handleToggleMetaCampaignRun = async (_campaignId: string) => {
-    setStatusBanner('Eksekusi iklan belum diaktifkan. Tidak ada kampanye yang dikirim ke Meta.');
-  };
-
-  const handleRunMetaAutoOptimizer = (_campaignId: string) => {
-    setStatusBanner('Optimizer iklan belum diaktifkan. Metrik kampanye tidak diubah.');
-  };
-
-  const handleAdminChangeTenantPlan = (_workspaceId: string, _nextPlanId: SubscriptionPlanId) => {
-    setStatusBanner('Perubahan paket menunggu integrasi Duitku dan verifikasi pembayaran server.');
-  };
-
-  const handleSaveCloudConnectionConfig = () => {
-    setStatusBanner('Konfigurasi produksi dikelola melalui environment dan Secret Manager backend. Kunci API tidak disimpan di browser.');
+  const handleOpenDraftMedia = (draft: ContentDraft) => {
+    if (draft.format === 'short_video' && draft.renderedVideo) {
+      window.open(draft.renderedVideo.url, '_blank', 'noopener,noreferrer');
+      setStatusBanner('Video MP4 final dibuka. Gunakan kontrol video untuk memutar atau menyimpan.');
+    } else if (draft.renderedMedia) {
+      window.open(draft.renderedMedia.url, '_blank', 'noopener,noreferrer');
+      setStatusBanner('Gambar JPEG final dibuka. Gunakan menu simpan gambar pada perangkat Anda.');
+    } else {
+      downloadDraftPosterSvg(draft, brand);
+      setStatusBanner('Template SVG draf lama dibuka untuk diunduh. Buat ulang melalui Studio untuk menyiapkan JPEG publikasi.');
+    }
   };
 
   const businessDrafts=drafts.filter(draft=>draftBusiness(draft)===activeBusinessId);
   const businessAdPlans=metaAdCampaigns.filter(plan=>(plan.businessId||PRIMARY_BUSINESS)===activeBusinessId);
   const studioDrafts = businessDrafts.filter(draft => studioFilter === 'all' || (studioFilter === 'published' ? draft.status === 'published' : studioFilter === 'attention' ? ['publish_failed', 'partially_published', 'needs_attention'].includes(draft.status) : !['published', 'publish_failed', 'partially_published', 'needs_attention'].includes(draft.status)));
-  const organicWinnerDraft = businessDrafts.find((d) => d.organicMetrics?.isOrganicWinner);
   const t = workspaceTranslator(locale, workspaceCatalog);
   const workspaceLanguage = VELOXA_LOCALES.find(item => item.code === locale)!;
 
@@ -903,177 +888,24 @@ export default function VeloxaAiPlatformPage() {
                       reviewStatus={uploadReturn?.workspaceId === brand.workspaceId && uploadReturn.businessId === activeBusinessId ? uploadReturn.status : null}
                     />
                   ) : <>
-                  <VeloxaStudioComposer key={`${brand.workspaceId}:${activeBusinessId}`} brand={brand} onAssistantBusyChange={setBusinessSaving} onResume={()=>void handleGenerateStudioDraft('manual_studio',undefined,true)} sourceMode={studioSourceMode} onSourceMode={setStudioSourceMode} offerings={brand.offerings} offeringIds={studioOfferingIds} onOfferings={setStudioOfferingIds} contentIntent={studioContentIntent} onIntent={setStudioContentIntent} accounts={activeConnections} accountsVerified={connectionsVerified&&businessesReady} selectedConnectionIds={selectedConnectionIds} onAccounts={setSelectedConnectionIds} brandName={brand.businessName} format={studioFormat} topic={studioTopic} assetIds={selectedReferenceIds} referenceRoles={referenceRoles} onRole={(id,role)=>setReferenceRoles(previous=>({...previous,[id]:role}))} referenceInstruction={referenceInstruction} assets={vaultAssets} creating={isCreatingContent} feedback={generationFeedback} quota={generationQuota} onFormat={setStudioFormat} onTopic={setStudioTopic} onAssets={setSelectedReferenceIds} onInstruction={setReferenceInstruction} onManageAssets={() => setActiveTab('brand_vault')} onCreate={plan => void handleGenerateStudioDraft('manual_studio',undefined,false,plan)} />
+                  <VeloxaStudioComposer key={`${brand.workspaceId}:${activeBusinessId}`} brand={brand} onAssistantBusyChange={setBusinessSaving} onDirtyChange={setStudioPlanDirty} onResume={()=>void handleGenerateStudioDraft('manual_studio',undefined,true)} sourceMode={studioSourceMode} onSourceMode={setStudioSourceMode} offerings={brand.offerings} offeringIds={studioOfferingIds} onOfferings={setStudioOfferingIds} contentIntent={studioContentIntent} onIntent={setStudioContentIntent} accounts={activeConnections} accountsVerified={connectionsVerified&&businessesReady} selectedConnectionIds={selectedConnectionIds} onAccounts={setSelectedConnectionIds} brandName={brand.businessName} format={studioFormat} topic={studioTopic} assetIds={selectedReferenceIds} referenceRoles={referenceRoles} onRole={(id,role)=>setReferenceRoles(previous=>({...previous,[id]:role}))} referenceInstruction={referenceInstruction} assets={vaultAssets} creating={isCreatingContent} feedback={generationFeedback} quota={generationQuota} onFormat={setStudioFormat} onTopic={setStudioTopic} onAssets={setSelectedReferenceIds} onInstruction={setReferenceInstruction} onManageAssets={() => setActiveTab('brand_vault')} onCreate={plan => void handleGenerateStudioDraft('manual_studio',undefined,false,plan)} />
 
-                  <div className="flex flex-wrap items-center justify-between gap-4"><h2 ref={studioCollectionHeading} tabIndex={-1} className="text-xl font-semibold">{t("Koleksi konten")} <span className="ml-1 text-base font-normal text-neutral-400">{businessDrafts.length}</span></h2><div role="group" aria-label={t("Filter konten")} className="flex max-w-full flex-wrap gap-1 rounded-lg border border-neutral-200 bg-white p-1">{([{id:'all',label:'Semua'},{id:'draft',label:'Draf'},{id:'published',label:'Terbit'},{id:'attention',label:'Perlu perhatian'}] as const).map(item => <button type="button" key={item.id} aria-pressed={studioFilter === item.id} onClick={() => setStudioFilter(item.id)} className={`rounded-md px-3 py-2 text-sm ${studioFilter === item.id ? 'bg-neutral-100 font-medium text-neutral-950' : 'text-neutral-500 hover:text-neutral-900'}`}>{t(item.label)}</button>)}</div></div>
-                  {studioDrafts.length === 0 && <div className="veloxa-panel px-6 py-12 text-center"><p className="text-lg font-medium">{businessDrafts.length ? t("Belum ada konten pada filter ini.") : t("Draf pertama Anda dimulai dari sini.")}</p><p className="mt-2 text-base text-neutral-500">{businessDrafts.length ? t("Pilih filter lain untuk melihat koleksi konten.") : t("Pilih format dan tulis ide pada formulir di atas.")}</p></div>}
-
-                  {/* Generated Drafts List */}
-                  <div className="space-y-4">
-                    {studioDrafts.map((draft) => (
-                      <article
-                        key={draft.id}
-                        className="veloxa-panel p-4 sm:p-6"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 pb-4">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="rounded-full border border-pink-200 bg-pink-50/70 px-2.5 py-0.5 text-sm font-semibold text-[#a92e5d]">
-                                {draft.status === 'published' ? t("✓ Sudah Tayang") : draft.status === 'needs_attention' ? t("Perlu diperiksa di Meta") : draft.status === 'partially_published' ? t("Sebagian kanal berhasil") : draft.status === 'publish_failed' ? t("Publikasi gagal") : draft.status === 'publish_queued' ? t("Publikasi siap dilanjutkan") : draft.status === 'publishing' ? t("Sedang mengirim") : t("Draf — tinjau sebelum terbit")}
-                              </span>
-                              <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-sm font-medium text-neutral-700">
-                                {draft.format === 'short_video'
-                                  ? `Video 9:16 (${draft.videoDurationSeconds || 28} dtk)`
-                                  : draft.format === 'carousel'
-                                    ? `Carousel (${draft.renderedSlides?.length || draft.slides?.length || 0} slide)`
-                                    : t("Post Tunggal")}
-                              </span>
-                              {draft.usedRealAssetIds.length > 0 && (
-                                <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-sm font-medium text-neutral-700">{t("Referensi visual:")} {draft.usedRealAssetIds.length} foto
-                                </span>
-                              )}
-                            </div>
-                            <h3 className="mt-2 text-base font-semibold text-neutral-900">{draft.title}</h3>
-                          </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            {draft.status !== 'published' && (
-                              <button
-                                type="button"
-                                disabled={!!publishingDraftId || !draft.qualityReview.passed || ['needs_attention', 'publishing'].includes(draft.status) || (draft.format === 'short_video' ? !draft.renderedVideo : draft.format === 'carousel' ? draft.renderedSlides?.length !== 5 : !draft.renderedMedia)}
-                                onClick={() => handlePublishDraftNow(draft.id)}
-                                className="veloxa-button-primary"
-                              >
-                                <Send className="mr-1.5 inline h-3.5 w-3.5" />
-                                {draft.status === 'publish_queued' ? t("Tinjau & lanjutkan publikasi") : draft.status === 'partially_published' ? t("Tinjau akun yang gagal") : t("Tinjau & terbitkan")}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              data-testid={`download-poster-btn-${draft.id}`}
-                              onClick={() => {
-                                if (draft.format === 'short_video' && draft.renderedVideo) {
-                                  window.open(draft.renderedVideo.url, '_blank', 'noopener,noreferrer');
-                                  setStatusBanner('Video MP4 final dibuka. Gunakan kontrol video untuk memutar atau menyimpan.');
-                                } else if (draft.renderedMedia) {
-                                  window.open(draft.renderedMedia.url, '_blank', 'noopener,noreferrer');
-                                  setStatusBanner('Gambar JPEG final dibuka. Gunakan menu simpan gambar pada perangkat Anda.');
-                                } else {
-                                  downloadDraftPosterSvg(draft, brand);
-                                  setStatusBanner('Template SVG draf lama dibuka untuk diunduh. Buat ulang melalui Studio untuk menyiapkan JPEG publikasi.');
-                                }
-                              }}
-                              className="rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 hover:border-pink-200 hover:text-[#a92e5d]"
-                            >
-                              <Download className="mr-1.5 inline h-3.5 w-3.5 text-[#a92e5d]" />
-                              {draft.format === 'short_video' ? t("Buka Video MP4") : t("Buka gambar")}
-                            </button>
-                            {draft.format !== 'short_video' && (
-                            <button
-                              type="button"
-                              data-testid={`play-voiceover-btn-${draft.id}`}
-                              onClick={() => handlePlayDraftVoiceover(draft)}
-                              className="rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 hover:border-pink-200 hover:text-[#a92e5d]"
-                            >
-                              <Volume2 className="mr-1.5 inline h-3.5 w-3.5 text-[#a92e5d]" />
-                              {playingVoiceoverDraftId === draft.id
-                                ? t("Hentikan pembacaan teks")
-                                : t("Dengarkan caption")}
-                            </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleDesignMetaAdsWithAi(draft)}
-                              className="rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-sm font-medium text-neutral-700 hover:border-pink-200 hover:text-[#a92e5d]"
-                            >
-                              <Megaphone className="mr-1.5 inline h-3.5 w-3.5 text-[#a92e5d]" />{t("Rancang iklan")} </button>
-                          </div>
-                        </div>
-
-                        {/* Live Rendered Visual Poster / Carousel Preview + Quality Gate */}
-                        <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(280px,480px)_minmax(0,1fr)]">
-                          <div className="overflow-hidden rounded-xl border border-neutral-200 bg-neutral-50 p-2">
-                            <StudioMediaPreview draft={draft} fallbackUrl={buildRenderedVisualSvgDataUrl({ brand, draft, slideIndex: 0 })} />
-                          </div>
-                          <div className="space-y-3">
-                            {draft.contentSource?.mode==='offerings'&&<p className="rounded-lg border border-pink-100 bg-pink-50/50 p-3 text-sm text-neutral-700"><strong>{t("Fokus produk:")}</strong> {draft.contentSource.offeringTitles.join(' · ')}</p>}
-                            <details className="rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600"><summary className="cursor-pointer font-medium text-neutral-800">{t("Pemeriksaan kualitas ·")} {draft.qualityReview.score}/100</summary><p className="mt-3 leading-relaxed">{draft.qualityReview.summary}</p><p className="mt-2">{draft.qualityReview.issues.length} {t("masalah ·")} {draft.qualityReview.repairAttempts} perbaikan</p></details>
-
-                            {/* Multi-Channel Distribution Badges */}
-                            <div className="flex flex-wrap items-center gap-2 text-sm">
-                              <span className="font-medium text-neutral-500">{t("Tujuan publikasi:")}</span>
-                              {draft.channelStatuses.map((cs) => (
-                                <span
-                                  key={cs.connectionId||cs.channel}
-                                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${CHANNEL_META[cs.channel].badgeClass}`}
-                                >
-                                  {CHANNEL_META[cs.channel].shortLabel} {cs.channel==='facebook'?cs.accountName||cs.handle||'':cs.handle||cs.accountName||''}:{' '}
-                                  <span className="text-[#a92e5d]">
-                                    {cs.status === 'published' ? t("✓ Sudah Tayang") : cs.status === 'failed' ? t("Gagal dikirim") : cs.status === 'unknown' ? t("Perlu diperiksa") : t("Belum diterbitkan")}
-                                    {cs.permalink && <a href={cs.permalink} target="_blank" rel="noopener noreferrer" className="ml-2 underline">{t("Lihat posting ↗")}</a>}
-                                    {cs.note && <span className="ml-2 text-red-700">{cs.note}</span>}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                            <p className="whitespace-pre-line rounded-xl border border-neutral-100 bg-white p-3 text-sm text-neutral-600">
-                              <strong className="text-neutral-900">{t("Caption:")}</strong> {[draft.caption, draft.hashtags.join(' ')].filter(Boolean).join('\n\n')}
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Storyboard / Slides Preview — Clean White Cards */}
-                        {draft.videoScenes && (
-                          <details className="mt-5 border-t border-neutral-100 pt-4"><summary className="cursor-pointer text-sm font-medium text-neutral-600">{t("Lihat naskah & storyboard")}</summary><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            {draft.videoScenes.map((scene) => (
-                              <div
-                                key={scene.sceneNumber}
-                                className="flex flex-col justify-between rounded-xl border border-neutral-200 bg-white p-4 text-sm text-neutral-900"
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between text-xs font-medium text-[#a92e5d]">
-                                    <span>{t("ADEGAN")} {scene.sceneNumber}</span>
-                                    <span className="rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs text-neutral-600">
-                                      {scene.timeRange}
-                                    </span>
-                                  </div>
-                                  <p className="mt-2 font-semibold text-neutral-900">{scene.textOverlay}</p>
-                                  <p className="mt-2 text-xs text-neutral-600">
-                                    <strong className="text-neutral-800">{t("VO:")}</strong> &ldquo;{scene.voiceover}&rdquo;
-                                  </p>
-                                </div>
-                                <p className="mt-3 border-t border-neutral-100 pt-2 text-xs text-neutral-500">{t("Visual:")} {scene.visualDirection}
-                                </p>
-                              </div>
-                            ))}
-                          </div></details>
-                        )}
-
-                        {draft.slides && (
-                          <details className="mt-5 border-t border-neutral-100 pt-4"><summary className="cursor-pointer text-sm font-medium text-neutral-600">{t("Lihat isi setiap slide")}</summary><div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            {draft.slides.map((slide) => (
-                              <div
-                                key={slide.slideNumber}
-                                className="rounded-xl border border-neutral-200 bg-white p-4 text-sm"
-                              >
-                                <div className="flex items-center justify-between font-medium text-[#a92e5d]">
-                                  <span>{t("SLIDE 0")}{slide.slideNumber}</span>
-                                  <span className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-xs text-neutral-600">
-                                    {slide.badgeText}
-                                  </span>
-                                </div>
-                                <p className="mt-2 font-semibold text-neutral-900">{slide.headline}</p>
-                                <p className="mt-1 text-neutral-600">{slide.body}</p>
-                                <p className="mt-2 border-t border-neutral-100 pt-2 text-xs text-neutral-400">
-                                  {!draft.renderedMedia && slide.visualDirection}
-                                </p>
-                              </div>
-                            ))}
-                          </div></details>
-                        )}
-                      </article>
-                    ))}
-                  </div>
+                  <StudioDraftCollection
+                    brand={brand}
+                    businessDraftsCount={businessDrafts.length}
+                    studioDrafts={studioDrafts}
+                    studioFilter={studioFilter}
+                    onFilterChange={setStudioFilter}
+                    studioCollectionHeading={studioCollectionHeading}
+                    channelMeta={CHANNEL_META}
+                    publishingDraftId={publishingDraftId}
+                    playingVoiceoverDraftId={playingVoiceoverDraftId}
+                    onPublish={draftId => void handlePublishDraftNow(draftId)}
+                    onOpenMedia={handleOpenDraftMedia}
+                    onPlayVoiceover={handlePlayDraftVoiceover}
+                    onDesignAds={handleDesignMetaAdsWithAi}
+                    t={t}
+                  />
                   </>}
                 </div>
               )}
@@ -1086,7 +918,7 @@ export default function VeloxaAiPlatformPage() {
               {/* ====================================================================
                  TAB 5: AI AGENT MARKETING · META ADS ARCHITECT & AUTO-OPTIMIZER
                  ==================================================================== */}
-              {activeTab === 'meta_ads' && <VeloxaBusinessAds key={activeBusinessId+':'+(adsSourceDraft?.id||'new')} business={{...activeBusiness,brand}} accounts={activeConnections} source={adsSourceDraft} drafts={drafts.filter(item=>draftBusiness(item)===activeBusinessId)} onBusyChange={setBusinessSaving} plans={businessAdPlans} ready={businessesReady&&connectionsVerified} onSave={handleSaveBusinessAdPlan}/>}
+              {activeTab === 'meta_ads' && <VeloxaBusinessAds key={activeBusinessId+':'+(adsSourceDraft?.id||'new')} business={{...activeBusiness,brand}} accounts={activeConnections} source={adsSourceDraft} drafts={drafts.filter(item=>draftBusiness(item)===activeBusinessId)} onBusyChange={setBusinessSaving} onDirtyChange={setAdsDirty} plans={businessAdPlans} ready={businessesReady&&connectionsVerified} onSave={handleSaveBusinessAdPlan}/>}
             </VeloxaWorkspaceShell>
           )}
 

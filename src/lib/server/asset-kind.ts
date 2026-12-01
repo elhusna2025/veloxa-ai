@@ -10,6 +10,7 @@ import {resolveBusinessContext} from './business-contexts';
 import {loadContentReferences} from './content-references';
 import {isWorkspacePhoto,publicBrandPhoto} from './brand-assets';
 import {assertNoAutonomyDispatch} from './autonomy-dispatch';
+import {reserveAssistanceAttempt} from './generation-policy';
 import {ApiError,readJson} from './http';
 const target=z.object({workspaceId:z.string().min(1),businessId:z.string(),assetId:z.string().uuid(),expectedRevision:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER-1)}).strict();
 const metadataInput=target.extend({category:z.string(),customCategoryLabel:z.string().max(80).optional()}).strict();
@@ -36,7 +37,7 @@ export async function recognizeAssetImage(bytes:Buffer):Promise<unknown>{
 export async function analyzeAssetKind(request:Request,deps:Deps={}):Promise<AssetKindSuggestion>{
  const input=target.parse(await readJson(request));const id=businessId(input.businessId);const actor=await(deps.authorize||requireWorkspace)(request,input.workspaceId);const db=actor.ref.firestore,now=deps.now||Date.now;const lease=actor.ref.collection('asset_analysis_jobs').doc(input.assetId),leaseId=randomUUID();
  await db.runTransaction(async tx=>{await readAsset(tx,actor,id,input.assetId,input.expectedRevision);const active=(await tx.get(lease)).data();if(active?.expiresAt>now())throw new ApiError(409,'Pengenalan foto ini masih berjalan. Tunggu hasilnya.');tx.set(lease,{leaseId,expiresAt:now()+90000,uid:actor.user.uid,businessId:id});});
- try{const[photo]=await loadContentReferences(actor.ref,actor.workspaceId,[input.assetId],deps.storage,id);let suggestion;try{suggestion=assetRecognitionSchema.parse(await(deps.recognize||recognizeAssetImage)(photo.bytes));}catch(error){if(error instanceof ApiError)throw error;throw new ApiError(502,'Usulan jenis foto belum valid. Foto tetap tersimpan; pilih jenis secara manual.');}
+ try{const[photo]=await loadContentReferences(actor.ref,actor.workspaceId,[input.assetId],deps.storage,id);await reserveAssistanceAttempt(actor.ref,actor.workspaceId);let suggestion;try{suggestion=assetRecognitionSchema.parse(await(deps.recognize||recognizeAssetImage)(photo.bytes));}catch(error){if(error instanceof ApiError)throw error;throw new ApiError(502,'Usulan jenis foto belum valid. Foto tetap tersimpan; pilih jenis secara manual.');}
   await db.runTransaction(async tx=>{await readAsset(tx,actor,id,input.assetId,input.expectedRevision);const current=(await tx.get(lease)).data();if(current?.leaseId!==leaseId||current.expiresAt<=now())throw new ApiError(409,'Analisis sudah berakhir. Kenali foto kembali sebelum memakai usulan.');});return{...suggestion,assetId:input.assetId,businessId:id,metadataRevision:input.expectedRevision};
  }finally{await db.runTransaction(async tx=>{if((await tx.get(lease)).data()?.leaseId===leaseId)tx.delete(lease);}).catch(()=>{});}
 }

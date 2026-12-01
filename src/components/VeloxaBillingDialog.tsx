@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { billingStates, formatBillingDate, formatBillingIdr, invoiceStates, PAID_ACCESS_DAYS, type BillingInvoice, type WorkspaceBilling } from '@/lib/billing';
 import { veloxaApi } from '@/lib/veloxa-api-client';
+import { openExternalVeloxaUrl } from '@/lib/veloxa-mobile-bridge';
 import { SUBSCRIPTION_PLANS } from '@/lib/veloxa-engine';
 import type { SubscriptionPlanId } from '@/lib/veloxa-types';
 
@@ -62,7 +63,9 @@ export function VeloxaBillingDialog({ workspaceId, open, onClose, onPlan, reques
         body: JSON.stringify(invoice ? { workspaceId, invoiceId: invoice.id } : { workspaceId, planId: selection }) });
       setAction({ busy: false });
       setRevision(value => value + 1);
-      if (!invoice && response.invoice.paymentUrl && dialog.current?.open) window.location.assign(response.invoice.paymentUrl);
+      if (!invoice && response.invoice.paymentUrl && dialog.current?.open) {
+        await openExternalVeloxaUrl(response.invoice.paymentUrl);
+      }
     } catch (error) {
       setAction({ busy: false, error: error instanceof Error ? error.message : 'Tagihan belum dapat diperbarui.' });
       setRevision(value => value + 1);

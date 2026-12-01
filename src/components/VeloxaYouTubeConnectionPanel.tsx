@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { VeloxaSelect } from '@/components/VeloxaSelect';
-import { veloxaApi } from '@/lib/veloxa-api-client';
+import { startMobileAwareOAuth, veloxaApi } from '@/lib/veloxa-api-client';
 
 type YouTubeChannel = { channelId: string; title: string; handle: string; url: string };
 type YouTubeConnection = YouTubeChannel & {
@@ -236,15 +236,17 @@ export function VeloxaYouTubeConnectionPanel({ workspaceId, businessId, business
       catch { throw new Error('Browser belum dapat menyimpan dan memverifikasi bisnis tujuan. Izinkan penyimpanan sesi lalu coba lagi. Permintaan izin belum dikirim.'); }
       // Once a start is attempted, only a successful GET can unlock mutations.
       update(expectedEpoch, { needsRefresh: true });
-      const result = await request<{ url: string }>('/api/veloxa/youtube/start', { method: 'POST', body: JSON.stringify({ workspaceId, businessId, startRevision }) }, expectedEpoch);
-      if (!isCurrent(expectedEpoch)) return;
-      let url: URL;
-      try { url = new URL(result.url); }
-      catch { throw new Error('Alamat izin Google belum valid. Muat ulang status sebelum mencoba lagi.'); }
-      if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com') throw new Error('Alamat izin Google belum valid. Muat ulang status sebelum mencoba lagi.');
-      try { if (sessionStorage.getItem(intentKey) !== serializedIntent) throw new Error('Tujuan tidak tersimpan.'); }
-      catch { throw new Error('Bisnis tujuan tidak lagi dapat diverifikasi sebelum membuka Google. Muat ulang status sebelum mencoba lagi.'); }
-      if (isCurrent(expectedEpoch)) window.location.assign(url.href);
+      await startMobileAwareOAuth({ workspaceId, flow: 'youtube', businessId, startRevision }, async () => {
+        const result = await request<{ url: string }>('/api/veloxa/youtube/start', { method: 'POST', body: JSON.stringify({ workspaceId, businessId, startRevision }) }, expectedEpoch);
+        if (!isCurrent(expectedEpoch)) throw new Error('Sesi berubah sebelum membuka Google.');
+        let url: URL;
+        try { url = new URL(result.url); }
+        catch { throw new Error('Alamat izin Google belum valid. Muat ulang status sebelum mencoba lagi.'); }
+        if (url.protocol !== 'https:' || url.hostname !== 'accounts.google.com') throw new Error('Alamat izin Google belum valid. Muat ulang status sebelum mencoba lagi.');
+        try { if (sessionStorage.getItem(intentKey) !== serializedIntent) throw new Error('Tujuan tidak tersimpan.'); }
+        catch { throw new Error('Bisnis tujuan tidak lagi dapat diverifikasi sebelum membuka Google. Muat ulang status sebelum mencoba lagi.'); }
+        return url.href;
+      });
     } catch (error) {
       if (serializedIntent) try { if (sessionStorage.getItem(intentKey) === serializedIntent) sessionStorage.removeItem(intentKey); } catch { /* Session storage can be unavailable. */ }
       throw error;

@@ -11,6 +11,31 @@ if (typeof globalThis.localStorage !== 'undefined' && typeof globalThis.localSto
 import type { NextConfig } from 'next';
 
 const isMobileExport = process.env.NEXT_OUTPUT_EXPORT === 'true';
+const securityHeaders = [
+  { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+  { key: 'Permissions-Policy', value: 'camera=(), geolocation=(), microphone=()' },
+  {
+    key: 'Content-Security-Policy',
+    value: [
+      "default-src 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+      "form-action 'self'",
+      `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV !== 'production' ? " 'unsafe-eval'" : ''} https://apis.google.com`,
+      "style-src 'self' 'unsafe-inline'",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' blob: https:",
+      "font-src 'self' data:",
+      "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebasestorage.app https://veloxa.dafinicode.com",
+      "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+    ].join('; '),
+  },
+];
 const reelsFonts = './src/lib/server/fonts/inter/*';
 const youtubeProbeFiles = [
   `./node_modules/.veloxa-youtube-ffprobe/${process.platform}-${process.arch}/ffprobe`,
@@ -41,6 +66,13 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   reactStrictMode: true,
+  ...(!isMobileExport
+    ? {
+        async headers() {
+          return [{ source: '/:path*', headers: securityHeaders }];
+        },
+      }
+    : {}),
 };
 
 export default nextConfig;

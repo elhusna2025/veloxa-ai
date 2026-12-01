@@ -26,6 +26,8 @@ jobs:
       - name: Check deployed Functions entrypoint exists
         run: node -e "require('fs').accessSync('functions/' + require('./functions/package.json').main)"
       - run: npm run build
+      - run: npm run build:mobile
+      - run: test -f out/index.html
       - run: npm run typecheck
 
 # The application now requires a Next.js server (Firebase App Hosting).

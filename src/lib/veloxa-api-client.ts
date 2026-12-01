@@ -4,12 +4,13 @@ import {readAdPlanningStream,type AdPlanningStage,type AdPlanningSuggestion} fro
 import { ContentGenerationError, readGenerationStream, type GenerationProgress } from './content-generation';
 import {jsonFingerprint} from './profile-fingerprint';
 import {recoverGeneration,type OperationState} from './generation-recovery';
-import {readBrandAnalysisStream,type AnalysisStage,type BrandAnalysis} from './brand-analysis';
+import { readBrandAnalysisStream, type AnalysisStage, type BrandAnalysis } from './brand-analysis';
+import { detectVeloxaRuntimePlatform, openExternalVeloxaUrl, resolveVeloxaApiUrl } from './veloxa-mobile-bridge';
 import { getFirebaseAuthInstance } from './veloxa-auth';
 
 /** Only send Firebase credentials to our own API, never to arbitrary URLs. */
 export async function signedVeloxaFetch(path: string, init: RequestInit = {}, feedback?: { onProgress: (progress: GenerationProgress) => void }): Promise<Response> {
-  if (!path.startsWith('/api/veloxa/')) throw new Error('Alamat layanan Veloxa tidak valid.');
+  const resolvedUrl = resolveVeloxaApiUrl(path);
   const auth = getFirebaseAuthInstance();
   if (!auth) throw new Error('Firebase belum dikonfigurasi.');
   await auth.authStateReady();
@@ -18,7 +19,7 @@ export async function signedVeloxaFetch(path: string, init: RequestInit = {}, fe
   headers.set('Authorization', `Bearer ${await auth.currentUser.getIdToken()}`);
   if (typeof init.body === 'string') headers.set('Content-Type', 'application/json');
   if (feedback) headers.set('Accept', 'application/x-ndjson');
-  return fetch(path, { ...init, headers, cache: 'no-store' });
+  return fetch(resolvedUrl, { ...init, headers, cache: 'no-store' });
 }
 
 export async function veloxaApi<T>(path: string, init: RequestInit = {}, feedback?: { onProgress: (progress: GenerationProgress) => void }): Promise<T> {
@@ -84,6 +85,22 @@ export async function requestCarouselPlan(body: BlendRequest, onProgress: (stage
  }
  const data = await response.json().catch(() => ({}));
  throw new Error(data.error || 'Bantuan rencana carousel belum tersedia.');
+}
+
+export async function startMobileAwareOAuth(
+  ticketPayload: Record<string, unknown>,
+  webStart: () => Promise<string>,
+): Promise<void> {
+  if (detectVeloxaRuntimePlatform() === 'web') {
+    const url = await webStart();
+    window.location.assign(url);
+    return;
+  }
+  const { launchUrl } = await veloxaApi<{ launchUrl: string }>('/api/veloxa/mobile/oauth-ticket', {
+    method: 'POST',
+    body: JSON.stringify(ticketPayload),
+  });
+  await openExternalVeloxaUrl(launchUrl);
 }
 
 /** Private vault previews keep credentials in headers, never image URLs. */

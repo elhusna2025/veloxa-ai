@@ -15,7 +15,7 @@ function fixture() {
   const url = `https://veloxa.example.test/api/veloxa/youtube/productions/?workspaceId=${workspaceId}&businessId=primary`;
   const id = randomUUID();
   const settings = { kind: 'short', minutes: 1, topic: 'Mengenal catatan usaha yang mudah dipahami', voice: 'marin' };
-  const deps = { authorize, models: async () => ({}) };
+  const deps = { authorize, allowWorkspace: () => true, models: async () => ({}) };
   const request = (body?: object) => new Request(url, body ? { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } } : {});
   const create = (patch: object = {}) => youtubeProductionApi(request({ id, settings: { ...settings, ...patch } }), undefined, deps);
   const action = (body: object) => youtubeProductionApi(request(body), id, deps);
@@ -276,4 +276,31 @@ test('new video defaults follow the connected channel and stale channel choices 
   f.store.rows.set(connection.path, { channelId: 'UC' + 'B'.repeat(22), handle: '@another' });
   assert.equal((await post(randomUUID())).status, 409);
   assert.equal((await list()).voice, null);
+});
+
+test('YouTube Studio gates unapproved workspaces, enforces plan duration limits, and advances nextRunAt while leased', async () => {
+  const f = fixture();
+  const blocked = await youtubeProductionApi(f.request(), undefined, { authorize: f.deps.authorize, models: f.deps.models });
+  assert.equal(blocked.status, 403);
+
+  f.store.rows.set(f.workspaceRef.path, {
+    ...f.store.rows.get(f.workspaceRef.path),
+    subscriptionPlanId: 'free_trial',
+  });
+  const longDenied = await f.create({ kind: 'video', minutes: 15, topic: 'Cerita usaha lima belas menit penuh' });
+  assert.equal(longDenied.status, 403);
+  const shortAllowed = await f.create({ kind: 'short', minutes: 1, topic: 'Cerita usaha satu menit singkat' });
+  assert.equal(shortAllowed.status, 200);
+
+  const ref = f.jobRef() as unknown as FirebaseFirestore.DocumentReference;
+  const startedAt = Date.now();
+  await runYouTubeProductionStep(ref, {
+    reserve: async () => ({ mode: 'standard', day: '2026-12-01', used: 1, dailyLimit: 3 }),
+    plan: async () => {
+      const leased = (await f.jobRef().get()).data()!;
+      assert.ok(Number(leased.nextRunAt) >= startedAt + 200_000);
+      assert.ok(leased.lease && typeof leased.lease === 'object');
+      return { title: 'Judul', description: '', chapters: ['Awal'] };
+    },
+  });
 });

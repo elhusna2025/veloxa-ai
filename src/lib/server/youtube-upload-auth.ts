@@ -21,6 +21,7 @@ export type YouTubeUploadDependencies = {
   env?: YouTubeEnv;
   now?: () => number;
   fetcher?: typeof fetch;
+  mobileReturn?: boolean;
 };
 type WorkspaceRef = FirebaseFirestore.DocumentReference;
 type Tx = FirebaseFirestore.Transaction;
