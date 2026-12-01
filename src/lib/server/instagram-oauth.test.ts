@@ -428,3 +428,29 @@ test('owner change rejects add/disconnect without mutating account records',asyn
  const before=JSON.stringify([...f.db.values]);await assert.rejects(disconnectSocialAccount(f.request,f.ref.id,'instagram_202',f.deps));await assert.rejects(selectInstagramAccount(f.request,f.ref.id,'202',f.deps));assert.equal(JSON.stringify([...f.db.values]),before);
  }finally{restore();}
 });
+test('META_ADS_REQUIRE_SEPARATE_APP isolates organic app from ads OAuth when dedicated ads credentials are absent', async () => {
+  const restore = configure();
+  const prevRequire = process.env.META_ADS_REQUIRE_SEPARATE_APP;
+  const prevAdsId = process.env.META_ADS_APP_ID;
+  const prevAdsSecret = process.env.META_ADS_APP_SECRET;
+  process.env.META_ADS_REQUIRE_SEPARATE_APP = 'true';
+  delete process.env.META_ADS_APP_ID;
+  delete process.env.META_ADS_APP_SECRET;
+  try {
+    const f = fixture();
+    await assert.rejects(
+      beginMetaOAuth(f.request, f.ref.id, f.deps, 'ads'),
+      error => error instanceof ApiError && error.code === 'meta_ads_not_configured',
+    );
+    const organic = await beginMetaOAuth(f.request, f.ref.id, f.deps, 'organic');
+    assert.match(organic.url, /client_id=999/);
+  } finally {
+    if (prevRequire === undefined) delete process.env.META_ADS_REQUIRE_SEPARATE_APP;
+    else process.env.META_ADS_REQUIRE_SEPARATE_APP = prevRequire;
+    if (prevAdsId === undefined) delete process.env.META_ADS_APP_ID;
+    else process.env.META_ADS_APP_ID = prevAdsId;
+    if (prevAdsSecret === undefined) delete process.env.META_ADS_APP_SECRET;
+    else process.env.META_ADS_APP_SECRET = prevAdsSecret;
+    restore();
+  }
+});

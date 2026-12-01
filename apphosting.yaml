@@ -33,6 +33,10 @@ env:
     value: https://veloxa.dafinicode.com
     availability:
       - RUNTIME
+  - variable: META_APP_ID
+    value: "1446258207188002"
+    availability:
+      - RUNTIME
   - variable: META_REDIRECT_URI
     value: https://veloxa.dafinicode.com/api/veloxa/meta/callback
     availability:
@@ -43,6 +47,14 @@ env:
       - RUNTIME
   - variable: META_ADS_SANDBOX_ONLY
     value: "true"
+    availability:
+      - RUNTIME
+  - variable: META_ADS_REQUIRE_SEPARATE_APP
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: META_APP_SECRET
+    secret: META_APP_SECRET
     availability:
       - RUNTIME
   - variable: DUITKU_API_KEY

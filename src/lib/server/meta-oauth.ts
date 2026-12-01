@@ -18,6 +18,9 @@ type MetaPurpose = 'organic' | 'ads';
 const scopesFor = (purpose: MetaPurpose) => purpose === 'ads' ? META_ADS_SCOPES : META_SCOPES;
 
 export function metaConfig(purpose: MetaPurpose = 'organic') {
+  if (purpose === 'ads' && process.env.META_ADS_REQUIRE_SEPARATE_APP === 'true' && (!process.env.META_ADS_APP_ID || !process.env.META_ADS_APP_SECRET)) {
+    throw new ApiError(503, 'Aplikasi khusus Meta Ads belum dikonfigurasi. Koneksi konten organik tetap dipisahkan demi keamanan akun.', 'meta_ads_not_configured');
+  }
   const appId = purpose === 'ads'
     ? (process.env.META_ADS_APP_ID || process.env.META_APP_ID || process.env.META_INSTAGRAM_APP_ID || '')
     : (process.env.META_APP_ID || process.env.META_INSTAGRAM_APP_ID || '');
