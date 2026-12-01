@@ -171,3 +171,9 @@ Setelah naskah video YouTube panjang disetujui, Studio menampilkan dua usulan th
 Di Studio YouTube, pemilik memilih bahasa naskah dan audio dengan dropdown bersama. Pilihan mengikuti channel dan bisnis saat produksi disimpan. Saat meninjau naskah, pemilik dapat mendengarkan cuplikan pembuka dan membaca terjemahan Indonesia per menit. Terjemahan ditandai sebagai bahan tinjauan. Produksi berbahasa Inggris menyediakan subtitle terpisah di pratinjau akhir dan unduhan VTT.
 
 Pada tinjauan video YouTube panjang, tampilkan daftar bab siap salin dengan judul dari naskah dan waktu dari adegan yang telah dirender.
+
+## Pemeliharaan terjadwal dan gangguan layanan
+
+- Gunakan komponen bersama ([VeloxaServiceStatusScreen](src/components/VeloxaServiceStatusScreen.tsx)) untuk halaman `/maintenance/`, halaman tidak ditemukan (`404`), dan batas error rute/aplikasi agar pengguna tidak melihat halaman error polos saat pemeliharaan aktif atau terjadi kendala sementara.
+- Pertahankan fondasi visual `#F6F7F9`, kartu `#FFFFFF`, badge rose lembut (`#FAF2F5` / `#A92E5D`), tombol minimal 44 px, pemilih bahasa (termasuk tata letak RTL Arab), dan larangan menampilkan persentase progres palsu, hitung mundur palsu, maupun ID proyek/infrastruktur internal.
+- Selama mode pemeliharaan aktif (`VELOXA_MAINTENANCE_MODE=true`), halaman `/terms/`, `/privacy/`, `/api/veloxa/health/`, dan webhook pembayaran tetap terbuka agar hak informasi pengguna, pemeriksaan crawler kepatuhan, dan rekonsiliasi transaksi tidak terhenti.

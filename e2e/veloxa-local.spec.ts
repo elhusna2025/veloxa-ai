@@ -122,6 +122,31 @@ async function run() {
       const callback = await context.request.post(`${base}/api/veloxa/billing-webhook/`, { form: {} });
       assert.ok([400, 401, 403, 501, 503].includes(callback.status()), `Unexpected callback response ${callback.status()}`);
       assert.equal((await callback.json()).ok, false);
+      const health = await context.request.get(`${base}/api/veloxa/health/`);
+      assert.equal(health.status(), 200);
+      const healthJson = await health.json();
+      assert.equal(healthJson.ok, true);
+      assert.equal(healthJson.maintenance, false);
+    });
+    await check('maintenance screen renders on desktop and mobile 390px with keyboard focus', async () => {
+      await page.setViewportSize({ width: 1440, height: 960 });
+      await page.goto(`${base}/maintenance/`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('veloxa-maintenance-screen').waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
+      await page.screenshot({ path: path.join(artifacts, 'maintenance-desktop.png') });
+      let focusedCheckBtn = false;
+      for (let i = 0; i < 8; i += 1) {
+        await page.keyboard.press('Tab');
+        if ((await page.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'maintenance-check-btn') {
+          focusedCheckBtn = true;
+          break;
+        }
+      }
+      assert.equal(focusedCheckBtn, true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId('veloxa-maintenance-screen').waitFor();
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
+      await page.screenshot({ path: path.join(artifacts, 'maintenance-mobile.png') });
     });
     await check('no unhandled browser exceptions occur', async () => assert.deepEqual(pageErrors, []));
   } finally {

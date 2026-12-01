@@ -9,6 +9,54 @@ runConfig:
   concurrency: 20
 
 env:
+  - variable: FIREBASE_PROJECT_ID
+    value: veloxa-ai-saas
+    availability:
+      - RUNTIME
+  - variable: FIREBASE_STORAGE_BUCKET
+    value: veloxa-ai-saas.firebasestorage.app
+    availability:
+      - RUNTIME
+  - variable: VELOXA_MAINTENANCE_MODE
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: VELOXA_DUITKU_MODE
+    value: production
+    availability:
+      - RUNTIME
+  - variable: DUITKU_MERCHANT_CODE
+    value: D1855
+    availability:
+      - RUNTIME
+  - variable: VELOXA_BILLING_ORIGIN
+    value: https://veloxa.dafinicode.com
+    availability:
+      - RUNTIME
+  - variable: META_REDIRECT_URI
+    value: https://veloxa.dafinicode.com/api/veloxa/meta/callback
+    availability:
+      - RUNTIME
+  - variable: INSTAGRAM_LOGIN_REDIRECT_URI
+    value: https://veloxa.dafinicode.com/api/veloxa/instagram/callback
+    availability:
+      - RUNTIME
+  - variable: META_ADS_SANDBOX_ONLY
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: DUITKU_API_KEY
+    secret: DUITKU_API_KEY
+    availability:
+      - RUNTIME
+  - variable: OPENAI_API_KEY
+    secret: OPENAI_API_KEY
+    availability:
+      - RUNTIME
+  - variable: META_TOKEN_ENCRYPTION_KEY
+    secret: META_TOKEN_ENCRYPTION_KEY
+    availability:
+      - RUNTIME
   - variable: VELOXA_SCHEDULER_EMAIL
     value: firebase-app-hosting-compute@veloxa-ai-saas.iam.gserviceaccount.com
     availability:
