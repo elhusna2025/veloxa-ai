@@ -5,7 +5,7 @@ import { instagramLoginConfig, isInstagramLoginConfigured, INSTAGRAM_LOGIN_SCOPE
 import { ApiError } from './http';
 import { disconnectSocialAccount } from './social-connections';
 import { readSocialAccounts } from './social-accounts';
-import { disconnectMeta, disconnectMetaAds, selectMetaPage, beginMetaOAuth, finishMetaOAuth, META_SCOPES, META_ADS_SCOPES } from './meta-oauth';
+import { disconnectMeta, disconnectMetaAds, metaAccounts, selectMetaPage, beginMetaOAuth, finishMetaOAuth, META_SCOPES, META_ADS_SCOPES } from './meta-oauth';
 
 const keys = ['INSTAGRAM_LOGIN_ENABLED','META_APP_ID','META_APP_SECRET','INSTAGRAM_LOGIN_CONFIG_ID','INSTAGRAM_LOGIN_REDIRECT_URI','META_REDIRECT_URI'] as const;
 const appCredential='unit-app-placeholder'; const credential='unit-business-placeholder';
@@ -451,6 +451,51 @@ test('META_ADS_REQUIRE_SEPARATE_APP isolates organic app from ads OAuth when ded
     else process.env.META_ADS_APP_ID = prevAdsId;
     if (prevAdsSecret === undefined) delete process.env.META_ADS_APP_SECRET;
     else process.env.META_ADS_APP_SECRET = prevAdsSecret;
+    restore();
+  }
+});
+test('META_REQUIRE_EXACT_APP_ID hides and rejects legacy or mismatched meta_authorizations while allowing fresh active-app grants', async () => {
+  const restore = configure();
+  const prevExact = process.env.META_REQUIRE_EXACT_APP_ID;
+  process.env.META_REQUIRE_EXACT_APP_ID = 'true';
+  try {
+    const f = fixture({ hasFacebook: false });
+    f.db.values.set(f.ref.path + '/meta_authorizations/501', {
+      pageName: 'Legacy Without AppId', instagramId: '', instagramHandle: '', authorizedBy: 'owner-test', expiresAt: 0, ['encryptedToken']: 'unit-ciphertext',
+    });
+    f.db.values.set(f.ref.path + '/meta_authorizations/502', {
+      appId: '1038864415197605', pageName: 'Cendekia AI', instagramId: '909', instagramHandle: 'cendekiaai', authorizedBy: 'owner-test', expiresAt: 0, ['encryptedToken']: 'unit-ciphertext',
+    });
+    const beforeAccounts = await metaAccounts(f.request, f.ref.id, f.deps);
+    assert.deepEqual(beforeAccounts.pages, []);
+    await assert.rejects(
+      selectMetaPage(f.request, f.ref.id, '501', f.deps),
+      error => error instanceof ApiError && error.code === 'reconnect_required',
+    );
+    await assert.rejects(
+      selectMetaPage(f.request, f.ref.id, '502', f.deps),
+      error => error instanceof ApiError && error.code === 'reconnect_required',
+    );
+
+    const start = await beginMetaOAuth(f.request, f.ref.id, f.deps);
+    const state = new URL(start.url).searchParams.get('state')!;
+    const fetcher: typeof fetch = async input => {
+      const u = new URL(String(input));
+      if (u.pathname.endsWith('/oauth/access_token')) return Response.json({ ['access_token']: credential, expires_in: 3600 });
+      if (u.pathname.endsWith('/debug_token')) return Response.json({ data: { is_valid: true, app_id: '999', expires_at: Math.floor(Date.now() / 1000) + 3600, data_access_expires_at: 0 } });
+      if (u.pathname.endsWith('/me/permissions')) return Response.json({ data: META_SCOPES.map(permission => ({ permission, status: 'granted' })) });
+      return Response.json({ data: [{ id: '500', name: 'Veloxa Brand Page', ['access_token']: credential, tasks: ['CREATE_CONTENT'], instagram_business_account: { id: '303', username: 'veloxa.brand' } }] });
+    };
+    await finishMetaOAuth(new URL('https://veloxa.example.test/api/veloxa/meta/callback?' + new URLSearchParams({ state, code: 'fresh-code' })), { ...f.deps, fetcher });
+    assert.equal(f.db.values.get(f.ref.path + '/meta_authorizations/500').appId, '999');
+
+    const afterAccounts = await metaAccounts(f.request, f.ref.id, f.deps);
+    assert.deepEqual(afterAccounts.pages, [{ pageId: '500', pageName: 'Veloxa Brand Page', instagramHandle: 'veloxa.brand' }]);
+    const selected = await selectMetaPage(f.request, f.ref.id, '500', f.deps);
+    assert.deepEqual(selected.connections.map(c => c.accountId).sort(), ['303', '500']);
+  } finally {
+    if (prevExact === undefined) delete process.env.META_REQUIRE_EXACT_APP_ID;
+    else process.env.META_REQUIRE_EXACT_APP_ID = prevExact;
     restore();
   }
 });

@@ -53,6 +53,10 @@ env:
     value: "true"
     availability:
       - RUNTIME
+  - variable: META_REQUIRE_EXACT_APP_ID
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: META_APP_SECRET
     secret: META_APP_SECRET
     availability:

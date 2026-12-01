@@ -3,6 +3,7 @@ import { requireWorkspace } from './auth';
 import { adminDb } from './firebase';
 import { ApiError } from './http';
 import { getMetaLoginProvider, type MetaConnection } from './meta-graph';
+import { matchesConfiguredMetaApp } from './meta-app-binding';
 import { assertNotDisconnected, connectionIdSchema, publicSocialAccount, readSocialAccounts, socialConnectionId } from './social-accounts';
 import { instagramLoginConfig } from './instagram-config';
 import { z } from 'zod';
@@ -17,7 +18,7 @@ export async function addFacebookPage(request:Request,workspaceId:unknown,pageId
   const workspace=(await tx.get(ref)).data();
   const authorized=(await tx.get(ref.collection('meta_authorizations').doc(id))).data();
   const existing=readSocialAccounts((await tx.get(ref.collection('private_meta_connections'))).docs);
-  if(workspace?.ownerUid!==user.uid||!authorized||authorized.authorizedBy!==user.uid||(authorized.expiresAt&&authorized.expiresAt<=Date.now()))throw new ApiError(409,'Berikan izin Meta untuk Page ini terlebih dahulu.','reconnect_required');
+  if(workspace?.ownerUid!==user.uid||!authorized||authorized.authorizedBy!==user.uid||(authorized.expiresAt&&authorized.expiresAt<=Date.now())||!matchesConfiguredMetaApp(authorized.appId))throw new ApiError(409,'Berikan izin Meta untuk Page ini terlebih dahulu.','reconnect_required');
   const additions:MetaConnection[]=[{channel:'facebook',loginProvider:'facebook',accountId:id,pageId:id,accountName:authorized.pageName,handle:id,encryptedToken:authorized.encryptedToken,expiresAt:authorized.expiresAt}];
   if(authorized.instagramId){
    const independent=existing.find(item=>item.channel==='instagram'&&item.accountId===authorized.instagramId&&getMetaLoginProvider(item.loginProvider)!=='facebook');
