@@ -1125,7 +1125,7 @@ export default function VeloxaAiPlatformPage() {
 
         <p className="mt-4 text-base text-neutral-600">{t("Kelola koneksi workspace di sini. Setelah menambah akun, tautkan ke bisnis yang sesuai melalui Kelola bisnis.")}</p>
 
-        {authUser && <VeloxaMetaConnections key={brand.workspaceId} accountBusinessLabels={Object.fromEntries(connections.filter(account=>account.connectionId).map(account=>[account.connectionId!,businesses.find(item=>item.connectionIds.includes(account.connectionId!))?.brand.businessName||'Belum ditautkan ke bisnis']))} workspaceId={brand.workspaceId} initialChannel={editingChannel} reviewAccounts={reviewOAuthAccounts} startAdding={startAddingSocialAccount} onConnections={verified => {
+        {authUser && <VeloxaMetaConnections key={brand.workspaceId} accountBusinessLabels={Object.fromEntries(connections.filter(account=>account.connectionId).map(account=>[account.connectionId!,businesses.find(item=>item.connectionIds.includes(account.connectionId!))?.brand.businessName||'Belum ditautkan ke bisnis']))} workspaceId={brand.workspaceId} initialChannel={editingChannel} reviewAccounts={reviewOAuthAccounts} startAdding={startAddingSocialAccount} onOpenBusinessAssignment={() => { oauthDialogRef.current?.close(); setManagingBusiness(true); }} onConnections={verified => {
           setConnectionsVerified(true);
           setConnections(withConnectionPlaceholders(verified,INITIAL_CHANNEL_CONNECTIONS));
         }} />}

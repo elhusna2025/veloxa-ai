@@ -499,3 +499,27 @@ test('META_REQUIRE_EXACT_APP_ID hides and rejects legacy or mismatched meta_auth
     restore();
   }
 });
+test('metaAccounts filters instagram_authorizations by active INSTAGRAM_LOGIN_CONFIG_ID and returns empty when disabled', async () => {
+  const restore = configure();
+  try {
+    const f = fixture({ hasFacebook: false });
+    f.db.values.set(f.ref.path + '/instagram_authorizations/legacy_biz', {
+      authorizedBy: 'owner-test', configId: '1684203439971212', expiresAt: 0, authorizedAt: 100,
+      accounts: [{ id: '111', username: 'cendekiaai' }, { id: '112', username: 'berezerp' }],
+    });
+    f.db.values.set(f.ref.path + '/instagram_authorizations/active_biz', {
+      authorizedBy: 'owner-test', configId: '888', expiresAt: 0, authorizedAt: 200,
+      accounts: [{ id: '222', username: 'veloxa.active' }],
+    });
+    const enabled = await metaAccounts(f.request, f.ref.id, f.deps);
+    assert.equal(enabled.instagramLoginAvailable, true);
+    assert.deepEqual(enabled.instagramAccounts, [{ accountId: '222', username: 'veloxa.active' }]);
+
+    process.env.INSTAGRAM_LOGIN_ENABLED = 'false';
+    const disabled = await metaAccounts(f.request, f.ref.id, f.deps);
+    assert.equal(disabled.instagramLoginAvailable, false);
+    assert.deepEqual(disabled.instagramAccounts, []);
+  } finally {
+    restore();
+  }
+});

@@ -5,7 +5,7 @@ import { requireWorkspace } from './auth';
 import { encryptMetaToken } from './meta-crypto';
 import { graphRequest, graphVersion, type MetaConnection } from './meta-graph';
 import { discoverMetaPages } from './meta-pages';
-import { isInstagramLoginConfigured } from './instagram-config';
+import { instagramLoginConfig, isInstagramLoginConfigured } from './instagram-config';
 import { ApiError } from './http';
 import { disconnectAllSocial } from './social-disconnect-all';
 import { addFacebookPage } from './social-connections';
@@ -158,9 +158,11 @@ export const publicConnection = publicSocialAccount;
 export async function metaAccounts(request: Request, workspaceId: unknown, deps: Pick<OAuthDeps, 'authorize'> = {}) {
   const { ref, user } = await (deps.authorize || requireWorkspace)(request, workspaceId, true);
   const [pages, connections, instagram] = await Promise.all([ref.collection('meta_authorizations').get(), ref.collection('private_meta_connections').get(), ref.collection('instagram_authorizations').get()]);
+  const instagramConfigured = isInstagramLoginConfigured();
+  const activeConfigId = instagramConfigured ? instagramLoginConfig().configId : '';
   return {
-    instagramLoginAvailable: isInstagramLoginConfigured(),
-    instagramAccounts: [...new Map(instagram.docs.map(doc=>doc.data()).filter(grant=>grant.authorizedBy===user.uid&&(!grant.expiresAt||grant.expiresAt>Date.now())).sort((a,b)=>(a.authorizedAt||0)-(b.authorizedAt||0)).flatMap(grant=>(grant.accounts||[]).map((account:{id:string;username:string})=>[account.id,{accountId:account.id,username:account.username}] as const))).values()],
+    instagramLoginAvailable: instagramConfigured,
+    instagramAccounts: !instagramConfigured ? [] : [...new Map(instagram.docs.map(doc=>doc.data()).filter(grant=>grant.authorizedBy===user.uid&&grant.configId===activeConfigId&&(!grant.expiresAt||grant.expiresAt>Date.now())).sort((a,b)=>(a.authorizedAt||0)-(b.authorizedAt||0)).flatMap(grant=>(grant.accounts||[]).map((account:{id:string;username:string})=>[account.id,{accountId:account.id,username:account.username}] as const))).values()],
     pages: pages.docs.filter(doc => (!doc.data().expiresAt || doc.data().expiresAt > Date.now()) && matchesConfiguredMetaApp(doc.data().appId)).map(doc => ({ pageId: doc.id, pageName: doc.data().pageName, instagramHandle: doc.data().instagramHandle })),
     connections: readSocialAccounts(connections.docs).map(publicConnection),
   };

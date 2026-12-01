@@ -45,6 +45,14 @@ env:
     value: https://veloxa.dafinicode.com/api/veloxa/instagram/callback
     availability:
       - RUNTIME
+  - variable: INSTAGRAM_LOGIN_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: INSTAGRAM_LOGIN_CONFIG_ID
+    value: "2363872747723479"
+    availability:
+      - RUNTIME
   - variable: META_ADS_SANDBOX_ONLY
     value: "true"
     availability:
