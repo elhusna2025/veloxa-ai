@@ -226,3 +226,53 @@ test('hybrid Hero Motion composites AI scene-0 MP4 under fixed title overlay and
     await rm(sampleDir, { recursive: true, force: true });
   }
 });
+
+test('contrast shield protects upper copy contrast when moving video background darkens behind dark text', { timeout: 120_000 }, async () => {
+  const width = 720;
+  const height = 1280;
+  const sampleDir = await mkdtemp(path.join(tmpdir(), 'veloxa-reels-contrast-shield-'));
+  try {
+    const heroRawPath = path.join(sampleDir, 'intruding-hero.mp4');
+    // Video starts light sky (#e8f0fa) then turns completely dark maroon (#4a101b) after 1.5s.
+    execFileSync(ffmpegBinary, [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', `color=c=#e8f0fa:s=${width}x${height}:r=25:d=1.5`,
+      '-f', 'lavfi', '-i', `color=c=#4a101b:s=${width}x${height}:r=25:d=2.5`,
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]',
+      '-map', '[v]', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', heroRawPath,
+    ]);
+    const { readFile } = await import('node:fs/promises');
+    const heroClip = await readFile(heroRawPath);
+    const photos = await Promise.all(['#e8f0fa', '#35c634', '#3232dc', '#dcca32'].map(background =>
+      sharp({ create: { width, height, channels: 4, background } }).jpeg().toBuffer()));
+    // Dark ink block at top-left y=180..260 (luminance low -> needs light sky from photo[0]).
+    const darkBlock = await sharp({ create: { width: 120, height: 80, channels: 3, background: '#163a59' } }).png().toBuffer();
+    const darkTitle = await sharp({ create: { width, height, channels: 4, background: '#00000000' } })
+      .composite([{ input: darkBlock, left: 70, top: 180 }]).png().toBuffer();
+    const emptyFixed = await sharp({ create: { width, height, channels: 4, background: '#00000000' } }).png().toBuffer();
+    const pcm = Buffer.alloc(24_000 * 2 * 20);
+
+    const result = await renderReelsVideo({
+      images: photos, pcm, sampleRate: 24000, sceneWeights: [4, 5, 6, 5], useReviewedFrames: true,
+      motionLayers: photos.map((photo, index) => ({ photo, overlay: darkTitle, ...(index === 0 ? { video: heroClip } : {}) })),
+      fixedOverlay: emptyFixed,
+    });
+    const outPath = path.join(sampleDir, 'shielded-out.mp4');
+    await writeFile(outPath, result.mp4);
+    const lateFrame = execFileSync(ffmpegBinary, [
+      '-hide_banner', '-loglevel', 'error', '-ss', '3.0', '-i', outPath,
+      '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+    ], { maxBuffer: 4 * 1024 * 1024 });
+    const rgb = (x: number, y: number) => {
+      const offset = (y * width + x) * 3;
+      return [...lateFrame.subarray(offset, offset + 3)];
+    };
+    // Adjacent to dark ink (x=230, y=210) stays light sky (#e8f0fa), while lower scene (x=400, y=900) keeps dark maroon video motion (#4a101b).
+    const upperBg = rgb(230, 210);
+    const lowerVideo = rgb(400, 900);
+    assert.ok(upperBg.every(v => v > 190), `Expected light shielded sky near upper copy, got ${upperBg}`);
+    assert.ok(lowerVideo[0] < 120 && lowerVideo[1] < 50 && lowerVideo[2] < 60, `Expected moving maroon video preserved in lower scene, got ${lowerVideo}`);
+  } finally {
+    await rm(sampleDir, { recursive: true, force: true });
+  }
+});

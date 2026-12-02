@@ -4,6 +4,7 @@ import {createManagedAgentTransport,type ContentAgentCheckpoint} from './content
 import type { CarouselPlan } from '../carousel-plan';
 import { CONTENT_COPY_INSTRUCTION } from '../content-typography';
 import { forbiddenContentMatches } from '../content-policy';
+import { cleanGeneratedSocialCopy, cleanReelsSceneVisualDirection, stripProfileAuditMetaNotes } from '../meta-copy-guard';
 import { businessCategoryLabel } from '../business-categories';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
 import { z } from 'zod';
@@ -96,17 +97,20 @@ export function createContentAgentGenerator(client: AgentsClient, agentId: strin
         }));
       const brief = {
         businessName: params.brand.businessName,
-        businessDescription: params.brand.businessDescription,
+        businessDescription: stripProfileAuditMetaNotes(params.brand.businessDescription),
         referenceBrief: params.referenceBrief,
         category: params.brand.category,
         categoryLabel: businessCategoryLabel(params.brand.category),
         serviceArea: params.brand.city.trim(),
         websiteUrl: params.brand.websiteUrl,
-        targetAudience: params.brand.targetAudience,
+        targetAudience: stripProfileAuditMetaNotes(params.brand.targetAudience) ?? params.brand.targetAudience,
         brandTone: params.brand.brandTone,
         defaultCta: params.brand.defaultCta,
         forbiddenWords: params.brand.forbiddenWords,
-        offerings: params.brand.offerings,
+        offerings: params.brand.offerings.map(item => ({
+          ...item,
+          highlight: stripProfileAuditMetaNotes(item.highlight) ?? item.highlight,
+        })),
         ...(targetAccounts.length ? { targetAccounts } : {}),
         ...(params.offeringFocus?{offeringFocus:params.offeringFocus}:{}),
         format: params.format,
@@ -121,6 +125,7 @@ export function createContentAgentGenerator(client: AgentsClient, agentId: strin
       if (params.format === 'short_video') {
         brief.extraInstructions += ' Tulis title yang langsung menyebut topik atau manfaat konkret Reels ini, maksimum 7 kata dan 48 karakter. Gunakan title yang sama persis sebagai textOverlay adegan pertama. Sebut topiknya secara alami pada kalimat pembuka voiceover dan tunjukkan konteksnya pada visual pembuka. Pakai angka, contoh, atau langkah sebagai poin pendukung pada adegan berikutnya. Setiap adegan lanjutan menerangkan topik yang sama, dengan satu frasa visual yang singkat. Tulis voiceover tiap adegan dalam 1–2 kalimat singkat dengan sasaran 10–20 kata. Kalimat yang sama tampil sebagai teks pendukung di bawah judul, jadi buat setiap kalimat mudah dibaca dan nyaman diucapkan.';
         brief.extraInstructions += ' Isi textOverlay hanya dengan judul adegan dalam satu baris, maksimum 7 kata dan 48 karakter. Teks pendukung cukup ditulis di voiceover karena aplikasi menampilkannya sendiri.';
+        brief.extraInstructions += ' Sapa audiens secara langsung dan natural dari sudut pandang brand atau acara; jangan pernah memakai frasa catatan riset seperti "dalam materi", "materi acara menyebut", "unggahan menyebut", atau "disebut sebagai bagian". Tulis visual tiap adegan sebagai satu adegan utuh dari satu sudut kamera yang stabil tanpa kolase beberapa potongan kotak, split-screen, maupun kamera bergeser jauh pindah lokasi, serta jaga bagian atas frame tetap tenang untuk teks.';
       }
       brief.extraInstructions = [
         brief.extraInstructions,
@@ -159,7 +164,12 @@ export function createContentAgentGenerator(client: AgentsClient, agentId: strin
       }
       // The saved agent returns all schema fields. Ignore unused format fields,
       // which legitimately contain empty strings/arrays for posts and carousels.
-      const ai = { ...contentOutput.parse(parsed),
+      const parsedContent = contentOutput.parse(parsed);
+      const ai = {
+        ...parsedContent,
+        title: cleanGeneratedSocialCopy(parsedContent.title),
+        hook: parsedContent.hook ? cleanGeneratedSocialCopy(parsedContent.hook) : parsedContent.hook,
+        caption: cleanGeneratedSocialCopy(parsedContent.caption),
         slides: params.format === 'carousel' ? params.carouselPlan ?? carouselOutput.parse(parsed).slides : undefined,
         videoScript: params.format === 'short_video' ? reelsOutput.parse(parsed).videoScript : undefined,
       };
@@ -182,6 +192,14 @@ export function createContentAgentGenerator(client: AgentsClient, agentId: strin
         if (script.opening !== script.scenes[0].voiceover || script.closing !== script.scenes[3].voiceover) {
           throw new ApiError(502, 'Agen konten menghasilkan respons yang tidak valid.', 'invalid_content_agent_response');
         }
+        script.scenes = script.scenes.map(scene => ({
+          ...scene,
+          voiceover: cleanGeneratedSocialCopy(scene.voiceover),
+          textOverlay: cleanGeneratedSocialCopy(scene.textOverlay),
+          visual: cleanReelsSceneVisualDirection(scene.visual),
+        }));
+        script.opening = script.scenes[0].voiceover;
+        script.closing = script.scenes[3].voiceover;
         const narration = script.scenes.map(scene => scene.voiceover).join(' ');
         const spokenWordCount = reelsWordCount(narration);
         if (spokenWordCount < REELS_SPEC.minVoiceWords || spokenWordCount > REELS_SPEC.maxVoiceWords || narration.length > REELS_SPEC.maxScriptChars) {

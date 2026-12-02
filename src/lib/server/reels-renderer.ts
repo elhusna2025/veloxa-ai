@@ -95,12 +95,178 @@ function photoMotion(index: number, input: number, start: number, frames: number
   return `[${input}:v]scale=iw:ih:in_range=pc:out_range=tv,format=yuv420p,zoompan=z='${interpolate(motion.zoom)}':x='(iw-iw/zoom)*(${interpolate(motion.horizontal)})':y='(ih-ih/zoom)*${REELS_PHOTO_VERTICAL_ANCHOR}':d=${frames}:s=${WIDTH}x${HEIGHT}:fps=${FPS},setsar=1[${output}]`;
 }
 
+function srgbLuminance(r: number, g: number, b: number): number {
+  const linear = (channel: number) => {
+    const s = channel / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function wcagContrast(lumA: number, lumB: number): number {
+  const hi = Math.max(lumA, lumB);
+  const lo = Math.min(lumA, lumB);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function measureBoxPatchContrast(
+  rgb: Buffer,
+  box: { minX: number; maxX: number; minY: number; maxY: number },
+  inkLum: number,
+): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  const tile = 8;
+  for (let y = box.minY; y <= box.maxY; y += tile) {
+    for (let x = box.minX; x <= box.maxX; x += tile) {
+      const endY = Math.min(HEIGHT, y + tile);
+      const endX = Math.min(WIDTH, x + tile);
+      let lumSum = 0;
+      let count = 0;
+      for (let py = y; py < endY; py += 2) {
+        for (let px = x; px < endX; px += 2) {
+          const offset = (py * WIDTH + px) * 3;
+          lumSum += srgbLuminance(rgb[offset], rgb[offset + 1], rgb[offset + 2]);
+          count += 1;
+        }
+      }
+      if (count > 0) {
+        lowest = Math.min(lowest, wcagContrast(inkLum, lumSum / count));
+      }
+    }
+  }
+  return Number.isFinite(lowest) ? lowest : 21;
+}
+
+async function protectSceneVideoCopyContrast(
+  directory: string,
+  index: number,
+  normalizedPath: string,
+  photoPath: string,
+  overlayPath: string,
+  targetFrames: number,
+  targetSeconds: number,
+  deadline: number,
+): Promise<string> {
+  if (!ffmpegBinary) return normalizedPath;
+  try {
+    const { data: overlayRgba, info } = await sharp(overlayPath, { limitInputPixels: WIDTH * HEIGHT })
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    if (info.width !== WIDTH || info.height !== HEIGHT || info.channels !== 4) return normalizedPath;
+
+    let minX = WIDTH;
+    let maxX = -1;
+    let minY = HEIGHT;
+    let maxY = -1;
+    let lumSum = 0;
+    let glyphCount = 0;
+    const upperScanMaxY = 690;
+    for (let y = 0; y < upperScanMaxY; y += 2) {
+      for (let x = 0; x < WIDTH; x += 2) {
+        const offset = (y * WIDTH + x) * 4;
+        if (overlayRgba[offset + 3] >= 160) {
+          minX = Math.min(minX, x);
+          maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y);
+          maxY = Math.max(maxY, y);
+          lumSum += srgbLuminance(overlayRgba[offset], overlayRgba[offset + 1], overlayRgba[offset + 2]);
+          glyphCount += 1;
+        }
+      }
+    }
+    if (glyphCount < 8 || maxX <= minX || maxY <= minY) return normalizedPath;
+
+    const inkLum = lumSum / glyphCount;
+    const box = {
+      minX: Math.max(0, minX - 4),
+      maxX: Math.min(WIDTH - 1, maxX + 4),
+      minY: Math.max(0, minY - 4),
+      maxY: Math.min(HEIGHT - 1, maxY + 4),
+    };
+
+    const photoRgb = await sharp(photoPath, { limitInputPixels: WIDTH * HEIGHT * 4 })
+      .resize(WIDTH, HEIGHT, { fit: 'cover', position: 'centre' })
+      .removeAlpha()
+      .raw()
+      .toBuffer();
+    const photoMinContrast = measureBoxPatchContrast(photoRgb, box, inkLum);
+
+    const probeTimes = [0.35, 0.68, 0.92].map(fraction => Math.max(0.05, targetSeconds * fraction));
+    let worstVideoContrast = Number.POSITIVE_INFINITY;
+    for (const seconds of probeTimes) {
+      const remaining = deadline - Date.now();
+      if (remaining < 4_000) return normalizedPath;
+      const frame = await execFileAsync(
+        ffmpegBinary,
+        [
+          '-hide_banner', '-loglevel', 'error', '-ss', seconds.toFixed(2),
+          '-i', normalizedPath, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+        ],
+        { timeout: Math.min(5_000, remaining), maxBuffer: WIDTH * HEIGHT * 3 + 65536, windowsHide: true, encoding: 'buffer' },
+      );
+      if (Buffer.isBuffer(frame.stdout) && frame.stdout.length >= WIDTH * HEIGHT * 3) {
+        worstVideoContrast = Math.min(worstVideoContrast, measureBoxPatchContrast(frame.stdout, box, inkLum));
+      }
+    }
+
+    if (worstVideoContrast >= 3.6 || photoMinContrast < worstVideoContrast + 0.8) {
+      return normalizedPath;
+    }
+
+    const solidBottom = Math.min(HEIGHT - 1, maxY + 16);
+    const fadeBottom = Math.min(HEIGHT - 1, solidBottom + 96);
+    const shieldRgba = Buffer.alloc(WIDTH * HEIGHT * 4);
+    for (let y = 0; y < HEIGHT; y += 1) {
+      let alpha = 0;
+      if (y <= solidBottom) alpha = 255;
+      else if (y < fadeBottom) {
+        const t = (y - solidBottom) / (fadeBottom - solidBottom);
+        alpha = Math.round(255 * 0.5 * (1 + Math.cos(Math.PI * t)));
+      }
+      if (alpha === 0) continue;
+      for (let x = 0; x < WIDTH; x += 1) {
+        const src = (y * WIDTH + x) * 3;
+        const dst = (y * WIDTH + x) * 4;
+        shieldRgba[dst] = photoRgb[src];
+        shieldRgba[dst + 1] = photoRgb[src + 1];
+        shieldRgba[dst + 2] = photoRgb[src + 2];
+        shieldRgba[dst + 3] = alpha;
+      }
+    }
+
+    const shieldPath = path.join(directory, `sky-shield-${index}.png`);
+    const shieldedPath = path.join(directory, `shielded-scene-${index}.mp4`);
+    await sharp(shieldRgba, { raw: { width: WIDTH, height: HEIGHT, channels: 4 } }).png().toFile(shieldPath);
+
+    const remaining = deadline - Date.now();
+    if (remaining < 2_000) return normalizedPath;
+    await runBinary(
+      ffmpegBinary,
+      [
+        '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+        '-i', normalizedPath, '-i', shieldPath,
+        '-filter_complex', `[0:v][1:v]overlay=0:0:format=yuv420[v]`,
+        '-map', '[v]', '-an', '-frames:v', String(targetFrames),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '2', '-bf', '0',
+        '-pix_fmt', 'yuv420p', '-r', String(FPS), shieldedPath,
+      ],
+      remaining,
+    );
+    return shieldedPath;
+  } catch {
+    return normalizedPath;
+  }
+}
+
 async function normalizeSceneVideo(
   directory: string,
   index: number,
   videoBytes: Buffer,
   targetFrames: number,
   deadline: number,
+  photoPath: string,
+  overlayPath: string,
 ): Promise<string> {
   if (!ffmpegBinary || !ffprobeBinary) throw SAFE_RENDER_ERROR;
   const rawPath = path.join(directory, `raw-scene-video-${index}.mp4`);
@@ -145,7 +311,7 @@ async function normalizeSceneVideo(
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '2', '-bf', '0',
     '-pix_fmt', 'yuv420p', '-r', String(FPS), normalizedPath,
   ], deadlineRemaining);
-  return normalizedPath;
+  return protectSceneVideoCopyContrast(directory, index, normalizedPath, photoPath, overlayPath, targetFrames, targetSeconds, deadline);
 }
 
 async function renderMotionClips(
@@ -162,7 +328,7 @@ async function renderMotionClips(
   const durations = frameCounts.map((nominal, index) =>
     nominal + ((overlaps[index - 1] ?? 0) + (overlaps[index] ?? 0)) / 2);
   const videoSources: Array<string | undefined> = await Promise.all(
-    images.map((item, index) => item.video ? normalizeSceneVideo(directory, index, item.video, durations[index], deadline) : Promise.resolve(undefined)),
+    images.map((item, index) => item.video ? normalizeSceneVideo(directory, index, item.video, durations[index], deadline, item.photo, item.overlay) : Promise.resolve(undefined)),
   );
   const files: string[] = [];
   const clipOutput = fixedOverlay ? 'withTitleOrBlend' : 'visual';

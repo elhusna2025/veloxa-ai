@@ -10,7 +10,7 @@ const HEIGHT = 1280;
 const DEFAULT_LOCATION = 'us-central1';
 const DEFAULT_PROJECT_ID = 'veloxa-ai-saas';
 const DEFAULT_TIMEOUT_MS = 110_000;
-const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_POLL_INTERVAL_MS = 3_000;
 const MAX_INPUT_PIXELS = 30_000_000;
 const MIN_VIDEO_BYTES = 256;
 const MAX_VIDEO_BYTES = 30 * 1024 * 1024;
@@ -80,9 +80,9 @@ export function buildHeroMotionPrompt(params: GenerateReelsHeroMotionParams): st
     'Animate this exact 9:16 vertical editorial photograph smoothly from the starting frame without cutting scenes.',
     `Scene action and mood: ${direction}.`,
     'Preserve the exact product appearance, packaging details, colors, people, and subject geometry from the reference photograph.',
-    'Use subtle, realistic commercial video motion: gentle forward camera push or subtle parallax, soft natural light drift, natural environmental motion such as warm rising steam, breeze, or surface shimmer.',
+    'Keep the camera anchored on a steady tripod with minimal micro-parallax and zero upward tilt or wide horizontal pan across locations; animate the people, gestures, and natural environmental motion smoothly in place.',
     ...(region ? [
-      `Keep the overlay copy background region calm, evenly lit, and unobstructed across every frame (roughly x ${region.left}–${region.right}%, y ${region.top}–${region.bottom}%).`,
+      `Keep the overlay copy background region calm, evenly lit, and unobstructed across every frame (roughly x ${region.left}–${region.right}%, y ${region.top}–${region.bottom}%), never allowing canopies, tent roofs, trees, heads, or dark background objects to drift into the upper copy zone.`,
     ] : []),
     'Do not render any added text, letters, numbers, captions, watermarks, logos, or sudden camera jumps.',
   ].join(' ');
