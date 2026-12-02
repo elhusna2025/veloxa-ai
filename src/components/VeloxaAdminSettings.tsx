@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { History, Save, X } from 'lucide-react';
-import type {
-  AdminModelOverrides, AdminPlanSettings, AdminQuotaOverrides, AdminSettingsUpdate, AdminSettingsView,
+import {
+  MAX_YOUTUBE_VIDEO_MINUTES, type AdminModelOverrides, type AdminPlanSettings,
+  type AdminQuotaOverrides, type AdminSettingsUpdate, type AdminSettingsView,
 } from '@/lib/admin-settings';
 import { formatBillingIdr } from '@/lib/billing';
 import { SUBSCRIPTION_PLANS } from '@/lib/veloxa-engine';
@@ -13,7 +14,12 @@ import settings from './VeloxaAdminSettings.module.css';
 
 type RequestSettings = <T>(url: string, init?: RequestInit) => Promise<T>;
 type Change = Omit<AdminSettingsUpdate, 'workspaceId' | 'expectedRevision' | 'reason'>;
-type LimitKey = 'dailyDraftLimit' | 'dailyPublicationLimit' | 'monthlyPublicationLimit' | 'monthlyVideoMotionLimit';
+type LimitKey =
+  | 'dailyDraftLimit'
+  | 'dailyPublicationLimit'
+  | 'monthlyPublicationLimit'
+  | 'monthlyVideoMotionLimit'
+  | 'maxYoutubeMinutes';
 type LimitFields = Record<LimitKey, string>;
 type PlanFormFields = LimitFields & { priceMonthlyIdr: string };
 type UnlimitedFields = Record<LimitKey, boolean>;
@@ -25,12 +31,13 @@ const modelFields = [
   { key: 'voiceModel', label: 'Model narasi suara' },
   { key: 'videoModel', label: 'Model gerak video AI' },
 ] as const;
-const limitFields = [
+const limitFields: ReadonlyArray<{ key: LimitKey; label: string; hint?: string }> = [
   { key: 'dailyDraftLimit', label: 'Pembuatan draf per hari' },
   { key: 'dailyPublicationLimit', label: 'Publikasi per hari' },
   { key: 'monthlyPublicationLimit', label: 'Publikasi per bulan' },
   { key: 'monthlyVideoMotionLimit', label: 'Hero Motion AI per bulan' },
-] as const;
+  { key: 'maxYoutubeMinutes', label: 'Durasi maks. video YouTube (menit)', hint: `1–${MAX_YOUTUBE_VIDEO_MINUTES} menit` },
+];
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 const number = new Intl.NumberFormat('id-ID');
 const savedLimits = (limits: Partial<Record<LimitKey, number | null>>): LimitFields => ({
@@ -38,6 +45,7 @@ const savedLimits = (limits: Partial<Record<LimitKey, number | null>>): LimitFie
   dailyPublicationLimit: String(limits.dailyPublicationLimit ?? ''),
   monthlyPublicationLimit: String(limits.monthlyPublicationLimit ?? ''),
   monthlyVideoMotionLimit: String(limits.monthlyVideoMotionLimit ?? ''),
+  maxYoutubeMinutes: String(limits.maxYoutubeMinutes ?? ''),
 });
 const defaultPlanPrice = (plan: AdminPlanSettings) =>
   plan.id === 'free_trial' ? 0 : (plan.priceMonthlyIdr ?? SUBSCRIPTION_PLANS[plan.id].priceMonthlyIdr);
@@ -53,15 +61,27 @@ const savedUnlimited = (limits: AdminQuotaOverrides): UnlimitedFields => ({
   dailyPublicationLimit: limits.dailyPublicationLimit === null,
   monthlyPublicationLimit: limits.monthlyPublicationLimit === null,
   monthlyVideoMotionLimit: limits.monthlyVideoMotionLimit === null,
+  maxYoutubeMinutes: limits.maxYoutubeMinutes === null,
 });
 const unlimitedLabels: Record<LimitKey, string> = {
   dailyDraftLimit: 'Tanpa batas pembuatan draf',
   dailyPublicationLimit: 'Tanpa batas publikasi harian',
   monthlyPublicationLimit: 'Tanpa batas publikasi bulanan',
   monthlyVideoMotionLimit: 'Tanpa batas Hero Motion bulanan',
+  maxYoutubeMinutes: `Tanpa batas paket (maks. ${MAX_YOUTUBE_VIDEO_MINUTES} menit)`,
 };
-const validLimit = (key: LimitKey, value: string) => /^\d+$/.test(value) && Number(value) <= (key === 'monthlyPublicationLimit' ? 1_000_000 : key === 'monthlyVideoMotionLimit' ? 100_000 : 10_000);
-const displayLimit = (value: number | null) => value === null ? 'Tanpa batas' : number.format(value);
+const validLimit = (key: LimitKey, value: string) => {
+  if (!/^\d+$/.test(value)) return false;
+  const parsed = Number(value);
+  if (key === 'maxYoutubeMinutes') return parsed >= 1 && parsed <= MAX_YOUTUBE_VIDEO_MINUTES;
+  return parsed <= (key === 'monthlyPublicationLimit' ? 1_000_000 : key === 'monthlyVideoMotionLimit' ? 100_000 : 10_000);
+};
+const displayLimit = (value: number | null, key?: LimitKey) => {
+  if (value === null) {
+    return key === 'maxYoutubeMinutes' ? `Tanpa batas paket (maks. ${MAX_YOUTUBE_VIDEO_MINUTES} menit)` : 'Tanpa batas';
+  }
+  return key === 'maxYoutubeMinutes' ? `${number.format(value)} menit` : number.format(value);
+};
 
 function LimitInputs({ values, workspace, unlimitedLimits, onUnlimited, onChange }: {
   values: LimitFields;
@@ -71,15 +91,23 @@ function LimitInputs({ values, workspace, unlimitedLimits, onUnlimited, onChange
   onChange: (key: LimitKey, value: string) => void;
 }) {
   const id = useId();
+  const [touched, setTouched] = useState<Partial<Record<LimitKey, boolean>>>({});
   return <div className={settings.limitFields}>
-    {limitFields.map(({ key, label }) => {
+    {limitFields.map(({ key, label, hint }) => {
       const unlimited = workspace && unlimitedLimits?.[key];
       const placeholder = workspace ? 'Ikuti paket' : key === 'dailyPublicationLimit' ? 'Tanpa batas' : 'Isi batas paket';
+      const optionalEmpty = workspace || key === 'dailyPublicationLimit';
+      const fieldInvalid = !unlimited && (values[key] ? !validLimit(key, values[key]) : !optionalEmpty);
+      const hintId = hint ? `${id}${key}-hint` : undefined;
       return <div key={key} className={settings.field}>
         <label htmlFor={id + key}>{label}</label>
-        <input id={id + key} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={12}
-          value={unlimited ? '' : values[key]} disabled={unlimited} placeholder={unlimited ? 'Tanpa batas' : placeholder}
-          required={!workspace && key !== 'dailyPublicationLimit'} onChange={event => onChange(key, event.target.value)} />
+        {hint && <p id={hintId} className={styles.meta}>{hint}</p>}
+        <input id={id + key} name={key} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={key === 'maxYoutubeMinutes' ? 3 : 12}
+          enterKeyHint="done" aria-describedby={hintId} aria-invalid={touched[key] && fieldInvalid ? 'true' : 'false'}
+          value={unlimited ? '' : values[key]} disabled={unlimited} placeholder={unlimited ? (key === 'maxYoutubeMinutes' ? `Maks. ${MAX_YOUTUBE_VIDEO_MINUTES} menit` : 'Tanpa batas') : placeholder}
+          required={!optionalEmpty}
+          onBlur={() => setTouched(current => ({ ...current, [key]: true }))}
+          onChange={event => onChange(key, event.target.value)} />
         {workspace && <label className={settings.checkbox}>
           <input type="checkbox" checked={!!unlimitedLimits?.[key]} onChange={event => onUnlimited?.(key, event.target.checked)} /> {unlimitedLabels[key]}
         </label>}
@@ -222,12 +250,20 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
       ...(values.monthlyVideoMotionLimit !== saved.monthlyVideoMotionLimit
         ? { monthlyVideoMotionLimit: Number(values.monthlyVideoMotionLimit) }
         : {}),
+      ...(values.maxYoutubeMinutes !== saved.maxYoutubeMinutes
+        ? { maxYoutubeMinutes: Number(values.maxYoutubeMinutes) }
+        : {}),
     };
+  };
+  const formatLimitSummary = (key: LimitKey, value: string, forWorkspace: boolean, unlimited = false) => {
+    if (unlimited) return key === 'maxYoutubeMinutes' ? `Tanpa batas paket (maks. ${MAX_YOUTUBE_VIDEO_MINUTES} menit)` : 'Tanpa batas';
+    if (!value) return forWorkspace ? 'Ikuti paket' : 'Tanpa batas';
+    return key === 'maxYoutubeMinutes' ? `${value} menit` : value;
   };
   const summary = [
     ...changedModelFields.map(({ key, label }) => `${label} · ${models[key] ?? data.defaultModels[key]}`),
     ...(workspaceChanged ? limitFields.filter(({ key }) => workspaceLimits[key] !== originalWorkspaceLimits[key] || unlimitedLimits[key] !== originalUnlimited[key]).map(({ key, label }) =>
-      `${label} · ${unlimitedLimits[key] ? 'Tanpa batas' : workspaceLimits[key] || 'Ikuti paket'}`) : []),
+      `${label} · ${formatLimitSummary(key, workspaceLimits[key], true, unlimitedLimits[key])}`) : []),
     ...changedPlans.flatMap(plan => {
       const edited = editedPlans[plan.id];
       const saved = savedPlanFields(plan);
@@ -237,7 +273,7 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
       }
       for (const { key, label } of limitFields) {
         if (edited[key] !== saved[key]) {
-          items.push(`${plan.label} · ${label} · ${edited[key] || 'Tanpa batas'}`);
+          items.push(`${plan.label} · ${label} · ${formatLimitSummary(key, edited[key], false)}`);
         }
       }
       return items;
@@ -286,7 +322,7 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
         <h2 id="admin-limit-settings-title">{global ? 'Harga dan kuota per paket' : 'Kuota khusus workspace'}</h2>
         <p className={styles.meta}>Batas 0 menahan pembuatan draf atau publikasi baru sesuai jenis kuota.</p>
         {global ? <>
-          <p className={styles.description}>Atur harga langganan per 30 hari serta batas draf harian dan publikasi. Batas publikasi harian boleh dikosongkan.</p>
+          <p className={styles.description}>Atur harga langganan per 30 hari, batas draf harian, publikasi, Hero Motion AI, dan durasi maksimal video YouTube (1–{MAX_YOUTUBE_VIDEO_MINUTES} menit). Batas publikasi harian boleh dikosongkan.</p>
           <div className={settings.planPicker}>
             <label htmlFor="admin-settings-plan">Pilih paket</label>
             <VeloxaSelect id="admin-settings-plan" value={selectedPlanId} onValueChange={id => {
@@ -334,14 +370,14 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
               }))} />
           </>}
           {invalidPlanPrice && <p role="status" className={styles.error}>Periksa harga untuk {invalidPlanPrice.label}. Gunakan angka bulat Rp 10.000 hingga Rp 100.000.000.</p>}
-          {invalidPlan && <p role="status" className={styles.error}>Periksa angka kuota untuk {invalidPlan.label}. Maksimal 10.000 per hari dan 1.000.000 per bulan.</p>}
+          {invalidPlan && <p role="status" className={styles.error}>Periksa angka kuota untuk {invalidPlan.label}. Durasi YouTube 1–{MAX_YOUTUBE_VIDEO_MINUTES} menit; kuota lain maksimal 10.000 per hari dan 1.000.000 per bulan.</p>}
         </> : <>
           <p className={styles.description}>Batas ini berlaku untuk seluruh bisnis di workspace. Kosongkan kolom untuk mengikuti paket.</p>
           <dl className={settings.effective}>{limitFields.map(({ key, label }) => <div key={key}>
-            <dt>{label} saat ini</dt><dd>{displayLimit(data.effectiveQuota[key])}</dd>
+            <dt>{label} saat ini</dt><dd>{displayLimit(data.effectiveQuota[key], key)}</dd>
           </div>)}</dl>
           <LimitInputs values={workspaceLimits} workspace unlimitedLimits={unlimitedLimits} onUnlimited={(key,value) => setUnlimitedLimits(current=>({...current,[key]:value}))} onChange={(key, value) => setWorkspaceLimits(current => ({ ...current, [key]: value }))} />
-          {invalidWorkspace && <p role="status" className={styles.error}>Gunakan angka bulat hingga 10.000 per hari dan 1.000.000 per bulan.</p>}
+          {invalidWorkspace && <p role="status" className={styles.error}>Durasi YouTube harus 1–{MAX_YOUTUBE_VIDEO_MINUTES} menit; kuota lain maksimal 10.000 per hari dan 1.000.000 per bulan.</p>}
         </>}
       </section>
       <div className={settings.actions}>

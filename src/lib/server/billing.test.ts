@@ -217,6 +217,7 @@ test('billing uses Super Admin overridden plan pricing for checkout, dialog, adm
   const adminView = await readAdminBilling(new Request(url), deps);
   assert.ok('plans' in adminView && Array.isArray(adminView.plans));
   assert.equal(adminView.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, overridePrice);
+  assert.equal(adminView.plans.find(p => p.id === 'starter_500k')?.maxYoutubeMinutes, 15);
 
   const created = await beginWorkspaceInvoice(new Request(url, { method: 'POST', body: JSON.stringify({ workspaceId, planId: 'starter_500k' }) }), deps);
   assert.equal(requestedAmount, overridePrice);

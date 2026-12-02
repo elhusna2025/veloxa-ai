@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
-  DEFAULT_CONTENT_MODELS, DEFAULT_VIDEO_MOTION_LIMITS, type AdminModelKey, type AdminModelOverrides,
+  DEFAULT_CONTENT_MODELS, DEFAULT_VIDEO_MOTION_LIMITS, DEFAULT_YOUTUBE_MAX_MINUTES,
+  MAX_YOUTUBE_VIDEO_MINUTES, type AdminModelKey, type AdminModelOverrides,
   type AdminPlanSettings, type AdminQuotaOverrides, type AdminSettingsAudit, type AdminSettingsView,
 } from '../admin-settings';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
@@ -18,12 +19,14 @@ const modelsSchema = z.object({
 }).strict();
 const dayLimit = z.number().int().min(0).max(10_000);
 const monthLimit = z.number().int().min(0).max(1_000_000);
+const youtubeMinutesLimit = z.number().int().min(1).max(MAX_YOUTUBE_VIDEO_MINUTES);
 const paidPriceIdr = z.number().int().min(10_000).max(100_000_000);
 const workspaceQuotaSchema = z.object({
   dailyDraftLimit: dayLimit.nullable().optional(),
   dailyPublicationLimit: dayLimit.nullable().optional(),
   monthlyPublicationLimit: monthLimit.nullable().optional(),
   monthlyVideoMotionLimit: monthLimit.nullable().optional(),
+  maxYoutubeMinutes: youtubeMinutesLimit.nullable().optional(),
 }).strict();
 const planIdSchema = z.enum(['free_trial', 'starter_500k', 'growth_1000k', 'pro_1500k']);
 const planQuotaSchema = z.object({
@@ -32,6 +35,7 @@ const planQuotaSchema = z.object({
   monthlyPublicationLimit: monthLimit,
   priceMonthlyIdr: z.number().int().min(0).max(100_000_000).optional(),
   monthlyVideoMotionLimit: monthLimit.optional(),
+  maxYoutubeMinutes: youtubeMinutesLimit.optional(),
 }).strict();
 const planSchema = planQuotaSchema.extend({ id: planIdSchema }).superRefine((value, ctx) => {
   if (value.priceMonthlyIdr === undefined) return;
@@ -99,6 +103,10 @@ export function resolveAdminPlanPriceIdr(id: SubscriptionPlanId, planData?: Data
   return parsePlanQuota(planData?.plans, id)?.priceMonthlyIdr ?? SUBSCRIPTION_PLANS[id].priceMonthlyIdr;
 }
 
+export function resolveAdminPlanYoutubeMaxMinutes(id: SubscriptionPlanId, planData?: Data): number {
+  return parsePlanQuota(planData?.plans, id)?.maxYoutubeMinutes ?? DEFAULT_YOUTUBE_MAX_MINUTES[id];
+}
+
 export interface PublicPlanPricing {
   id: SubscriptionPlanId;
   priceMonthlyIdr: number;
@@ -126,6 +134,7 @@ export function resolveAdminQuota(id: SubscriptionPlanId, planData?: Data, works
     ...(plan && { dailyDraftLimit: plan.dailyDraftLimit, monthlyPublicationLimit: plan.monthlyPublicationLimit }),
     ...(plan?.dailyPublicationLimit != null && { dailyPublicationLimit: plan.dailyPublicationLimit }),
     ...(plan?.monthlyVideoMotionLimit !== undefined && { monthlyVideoMotionLimit: plan.monthlyVideoMotionLimit }),
+    ...(plan?.maxYoutubeMinutes !== undefined && { maxYoutubeMinutes: plan.maxYoutubeMinutes }),
     ...parseWorkspaceQuota(workspaceData?.quota),
   };
 }
@@ -178,6 +187,7 @@ function planSettings(id: SubscriptionPlanId, stored?: PlanQuota): AdminPlanSett
     dailyPublicationLimit: stored?.dailyPublicationLimit ?? null,
     monthlyPublicationLimit: stored?.monthlyPublicationLimit ?? plan.monthlyPostQuota,
     monthlyVideoMotionLimit: stored?.monthlyVideoMotionLimit ?? DEFAULT_VIDEO_MOTION_LIMITS[id],
+    maxYoutubeMinutes: stored?.maxYoutubeMinutes ?? DEFAULT_YOUTUBE_MAX_MINUTES[id],
   };
 }
 
@@ -193,6 +203,7 @@ function describeChanges(before: SettingsState, after: SettingsState, workspace:
   const quotaLabels = {
     dailyDraftLimit: 'Draf harian', dailyPublicationLimit: 'Publikasi harian',
     monthlyPublicationLimit: 'Publikasi bulanan', monthlyVideoMotionLimit: 'Hero Motion bulanan',
+    maxYoutubeMinutes: 'Durasi maks. YouTube (menit)',
   };
   const format = (value: number | null | undefined) => value === undefined ? 'Ikuti paket' : value === null ? 'Tanpa batas' : String(value);
   const inherited = workspace ? 'Ikuti platform' : 'Bawaan';
@@ -259,6 +270,7 @@ export async function getAdminSettings(request: Request, deps: Dependencies = {}
       monthlyPublicationLimit: state.quota.monthlyPublicationLimit !== undefined ? state.quota.monthlyPublicationLimit : plan.monthlyPublicationLimit,
       dailyPublicationLimit: state.quota.dailyPublicationLimit !== undefined ? state.quota.dailyPublicationLimit : plan.dailyPublicationLimit,
       monthlyVideoMotionLimit: state.quota.monthlyVideoMotionLimit !== undefined ? state.quota.monthlyVideoMotionLimit : legacyUnlimited ? null : plan.monthlyVideoMotionLimit,
+      maxYoutubeMinutes: state.quota.maxYoutubeMinutes !== undefined ? state.quota.maxYoutubeMinutes : legacyUnlimited ? null : plan.maxYoutubeMinutes,
     },
   };
 }
@@ -281,13 +293,15 @@ export async function updateAdminSettings(request: Request, deps: Dependencies =
     let next = { ...before, models: input.models ?? before.models, quota: input.quota ?? before.quota };
     if (input.plans) {
       next.plans = { ...before.plans };
-      for (const { id, priceMonthlyIdr, monthlyVideoMotionLimit, ...quota } of input.plans) {
+      for (const { id, priceMonthlyIdr, monthlyVideoMotionLimit, maxYoutubeMinutes, ...quota } of input.plans) {
         const resolvedPrice = id === 'free_trial' ? undefined : (priceMonthlyIdr ?? before.plans[id]?.priceMonthlyIdr);
         const resolvedMotion = monthlyVideoMotionLimit ?? before.plans[id]?.monthlyVideoMotionLimit;
+        const resolvedYoutubeMinutes = maxYoutubeMinutes ?? before.plans[id]?.maxYoutubeMinutes;
         next.plans[id] = {
           ...quota,
           ...(resolvedPrice !== undefined ? { priceMonthlyIdr: resolvedPrice } : {}),
           ...(resolvedMotion !== undefined ? { monthlyVideoMotionLimit: resolvedMotion } : {}),
+          ...(resolvedYoutubeMinutes !== undefined ? { maxYoutubeMinutes: resolvedYoutubeMinutes } : {}),
         };
       }
     }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react';
+import { DEFAULT_YOUTUBE_MAX_MINUTES } from '@/lib/admin-settings';
 import { billingStates, formatBillingDate, formatBillingIdr, invoiceStates, type AdminBillingDetail, type AdminBillingList, type BillingInvoice } from '@/lib/billing';
 import { veloxaApi } from '@/lib/veloxa-api-client';
 import { SUBSCRIPTION_PLANS } from '@/lib/veloxa-engine';
@@ -74,12 +75,14 @@ export function VeloxaAdminBilling({ request = veloxaApi, onOpenPlanSettings }: 
         <dl className={styles.quota}>
           {(list.plans ?? Object.values(SUBSCRIPTION_PLANS).map(plan => ({
             id: plan.id, priceMonthlyIdr: plan.priceMonthlyIdr, publicationLimit: plan.monthlyPostQuota,
+            maxYoutubeMinutes: DEFAULT_YOUTUBE_MAX_MINUTES[plan.id],
           }))).map(item => {
             const spec = SUBSCRIPTION_PLANS[item.id];
+            const maxMinutes = item.maxYoutubeMinutes ?? DEFAULT_YOUTUBE_MAX_MINUTES[item.id];
             return <div key={item.id}>
               <dt>{spec.name}</dt>
               <dd>{item.priceMonthlyIdr === 0 ? 'Gratis' : formatBillingIdr(item.priceMonthlyIdr)}</dd>
-              <small>{item.publicationLimit} publikasi / {item.id === 'free_trial' ? '7 hari' : '30 hari'}</small>
+              <small>{item.publicationLimit} publikasi / {item.id === 'free_trial' ? '7 hari' : '30 hari'} · YouTube maks. {maxMinutes} menit</small>
             </div>;
           })}
         </dl>

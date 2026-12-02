@@ -1,5 +1,5 @@
 import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
-import { DEFAULT_VIDEO_MOTION_LIMITS } from '../admin-settings';
+import { DEFAULT_VIDEO_MOTION_LIMITS, DEFAULT_YOUTUBE_MAX_MINUTES } from '../admin-settings';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import type { SubscriptionPlanId } from '../veloxa-types';
@@ -123,6 +123,33 @@ async function videoMotionPolicy(
   catch { /* An unverified legacy record never grants an exemption. */ }
   if (legacy?.workspaceId === workspaceId && legacy.mode === 'development' && legacy.enabled === true) return null;
   return resolveAdminQuota(planId, plan, undefined).monthlyVideoMotionLimit ?? DEFAULT_VIDEO_MOTION_LIMITS[planId];
+}
+
+export async function youtubeMaxMinutesPolicy(
+  ref: DocumentReference,
+  workspaceId: string,
+  planId: SubscriptionPlanId,
+  tx?: Transaction,
+): Promise<{ maxMinutes: number | null; source: 'workspace' | 'plan' | 'legacy' }> {
+  const read = (document: DocumentReference) => tx ? tx.get(document) : document.get();
+  const policy = adminQuotaRefs(ref.firestore, workspaceId, planId);
+  const [planSnap, workspaceSnap] = await Promise.all([read(policy.plan), read(policy.workspace)]);
+  const plan = planSnap.data();
+  const workspace = workspaceSnap.data();
+  const override = resolveAdminQuota(planId, undefined, workspace).maxYoutubeMinutes;
+  if (override === null) return { maxMinutes: null, source: 'workspace' };
+  if (override !== undefined) return { maxMinutes: override, source: 'workspace' };
+
+  let legacy;
+  try { legacy = (await read(ref.firestore.collection('platform_configs').doc(`generation_${workspaceId}`))).data(); }
+  catch { /* An unverified legacy record never grants an exemption. */ }
+  if (legacy?.workspaceId === workspaceId && legacy.mode === 'development' && legacy.enabled === true) {
+    return { maxMinutes: null, source: 'legacy' };
+  }
+  return {
+    maxMinutes: resolveAdminQuota(planId, plan, undefined).maxYoutubeMinutes ?? DEFAULT_YOUTUBE_MAX_MINUTES[planId],
+    source: 'plan',
+  };
 }
 
 export async function videoMotionQuotaStatus(

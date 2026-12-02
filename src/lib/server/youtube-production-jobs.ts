@@ -6,9 +6,9 @@ import { adminBucket, adminDb } from './firebase';
 import { requireWorkspace, workspaceIdSchema } from './auth';
 import { resolveBusinessContext } from './business-contexts';
 import { resolveAdminModels } from './admin-settings';
-import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
+import { DEFAULT_CONTENT_MODELS, MAX_YOUTUBE_VIDEO_MINUTES } from '../admin-settings';
 import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
-import { generationPolicy, reserveGenerationAttempt } from './generation-policy';
+import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
 import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
@@ -143,9 +143,17 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       if (rawId) { const { ref, job } = await owned(request, rawId, deps); return noStoreJson({ production: await dto(ref, job) }); }
       const context = await access(request, deps);
       const prefix = digest([context.workspaceId, context.businessId, context.actor.user.uid]) + ':';
-      const docs = await context.actor.ref.firestore.collection(collection).orderBy('listKey').startAt(prefix).endAt(prefix + '\uf8ff').limit(8).get();
+      const planId = effectiveWorkspacePlan(context.actor.workspace);
+      const [docs, defaults, ytPolicy] = await Promise.all([
+        context.actor.ref.firestore.collection(collection).orderBy('listKey').startAt(prefix).endAt(prefix + '\uf8ff').limit(8).get(),
+        studioLanguage(context),
+        youtubeMaxMinutesPolicy(context.actor.ref, context.workspaceId, planId),
+      ]);
       const items = docs.docs.map(doc => ({ ref: doc.ref, job: doc.data() as Job })).sort((a, b) => b.job.createdAt - a.job.createdAt).slice(0, 8);
-      return noStoreJson({ defaults: await studioLanguage(context), productions: await Promise.all(items.map(({ ref, job }) => dto(ref, job))) });
+      const maxMinutes = ytPolicy.source === 'plan' && context.actor.workspace.subscriptionPlanId === undefined
+        ? MAX_YOUTUBE_VIDEO_MINUTES
+        : (ytPolicy.maxMinutes ?? MAX_YOUTUBE_VIDEO_MINUTES);
+      return noStoreJson({ defaults, maxMinutes, productions: await Promise.all(items.map(({ ref, job }) => dto(ref, job))) });
     }
     if (!rawId) {
       const context = await access(request, deps);
@@ -160,18 +168,21 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       const { context: business } = await resolveBusinessContext(context.actor.ref, context.actor.workspace, context.businessId);
       if (!business.brand.businessName) throw new ApiError(409, 'Simpan profil bisnis sebelum membuat video.');
       const planId = effectiveWorkspacePlan(context.actor.workspace);
-      const policy = await generationPolicy(context.actor.ref, context.workspaceId, planId);
-      if (policy.mode !== 'development' && policy.dailyLimit !== null) {
-        if (isFreeTrialExpired(context.actor.workspace)) {
-          throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
-        }
-        if (context.actor.workspace.subscriptionPlanId !== undefined) {
-          const maxMinutesByPlan = { free_trial: 1, starter_500k: 15, growth_1000k: 30, pro_1500k: 60 } as const;
-          const maxMinutes = maxMinutesByPlan[planId];
-          if (input.settings.minutes > maxMinutes) {
-            throw new ApiError(403, `Durasi maksimal paket saat ini adalah ${maxMinutes} menit.`, 'youtube_duration_exceeds_plan');
-          }
-        }
+      const [policy, ytPolicy] = await Promise.all([
+        generationPolicy(context.actor.ref, context.workspaceId, planId),
+        youtubeMaxMinutesPolicy(context.actor.ref, context.workspaceId, planId),
+      ]);
+      if (policy.mode !== 'development' && policy.dailyLimit !== null && isFreeTrialExpired(context.actor.workspace)) {
+        throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
+      }
+      const effectiveMaxMinutes = ytPolicy.source === 'plan' && context.actor.workspace.subscriptionPlanId === undefined
+        ? null
+        : ytPolicy.maxMinutes;
+      if (effectiveMaxMinutes !== null && input.settings.minutes > effectiveMaxMinutes) {
+        const message = ytPolicy.source === 'workspace'
+          ? `Durasi maksimal video YouTube untuk workspace ini adalah ${effectiveMaxMinutes} menit.`
+          : `Durasi maksimal paket saat ini adalah ${effectiveMaxMinutes} menit.`;
+        throw new ApiError(403, message, 'youtube_duration_exceeds_plan');
       }
       const ref = context.actor.ref.firestore.collection(collection).doc(key(context, context.actor.user.uid, input.id));
       const fingerprint = digest(input);

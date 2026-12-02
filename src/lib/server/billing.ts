@@ -5,7 +5,7 @@ import { PAID_ACCESS_DAYS, type AdminBillingDetail, type AdminBillingList, type 
 import { effectiveWorkspacePlan, storedWorkspacePlan } from '../subscription';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import type { SubscriptionPlanId } from '../veloxa-types';
-import { adminQuotaRefs, resolveAdminPlanPriceIdr, resolveAdminQuota } from './admin-settings';
+import { adminQuotaRefs, resolveAdminPlanPriceIdr, resolveAdminPlanYoutubeMaxMinutes, resolveAdminQuota } from './admin-settings';
 import { resolveDraftCost } from '../content-cost';
 import type { ContentDraft } from '../veloxa-types';
 import { requirePlatformOperator, requireUser, requireWorkspace, workspaceIdSchema } from './auth';
@@ -100,11 +100,12 @@ async function workspaceBilling(ref: DocumentReference, workspace: Record<string
       return invoice.success && invoice.data.workspaceId === ref.id ? [projectInvoice(doc.id, invoice.data, canPay || !actorUid ? config : null, now, canPay)] : [];
     }),
     plans: planIds.map(id => {
-      const override = resolveAdminQuota(id, globalPolicy.data(), workspacePolicy.data()).monthlyPublicationLimit;
+      const overrides = resolveAdminQuota(id, globalPolicy.data(), workspacePolicy.data());
       return {
         id,
         priceMonthlyIdr: resolveAdminPlanPriceIdr(id, globalPolicy.data()),
-        publicationLimit: override !== undefined ? override : SUBSCRIPTION_PLANS[id].monthlyPostQuota,
+        publicationLimit: overrides.monthlyPublicationLimit !== undefined ? overrides.monthlyPublicationLimit : SUBSCRIPTION_PLANS[id].monthlyPostQuota,
+        maxYoutubeMinutes: overrides.maxYoutubeMinutes !== undefined ? overrides.maxYoutubeMinutes : resolveAdminPlanYoutubeMaxMinutes(id, globalPolicy.data()),
       };
     }),
   };
@@ -139,6 +140,7 @@ export async function readAdminBilling(request: Request, deps: Dependencies = {}
         id,
         priceMonthlyIdr: resolveAdminPlanPriceIdr(id, globalPolicy.data()),
         publicationLimit: resolvePlanPublicationLimit(id, globalPolicy.data()),
+        maxYoutubeMinutes: resolveAdminPlanYoutubeMaxMinutes(id, globalPolicy.data()),
       })),
     };
   }

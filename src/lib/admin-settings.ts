@@ -14,6 +14,15 @@ export const DEFAULT_VIDEO_MOTION_LIMITS: Record<SubscriptionPlanId, number> = {
   pro_1500k: 35,
 };
 
+export const MAX_YOUTUBE_VIDEO_MINUTES = 120;
+
+export const DEFAULT_YOUTUBE_MAX_MINUTES: Record<SubscriptionPlanId, number> = {
+  free_trial: 1,
+  starter_500k: 15,
+  growth_1000k: 30,
+  pro_1500k: 60,
+};
+
 export type AdminModelKey = keyof typeof DEFAULT_CONTENT_MODELS;
 export type AdminModelOverrides = Partial<Record<AdminModelKey, string>>;
 export type AdminQuotaOverrides = {
@@ -21,6 +30,7 @@ export type AdminQuotaOverrides = {
   monthlyPublicationLimit?: number | null;
   dailyPublicationLimit?: number | null;
   monthlyVideoMotionLimit?: number | null;
+  maxYoutubeMinutes?: number | null;
 };
 
 export type AdminPlanSettings = {
@@ -31,6 +41,7 @@ export type AdminPlanSettings = {
   monthlyPublicationLimit: number;
   dailyPublicationLimit: number | null;
   monthlyVideoMotionLimit: number;
+  maxYoutubeMinutes: number;
 };
 
 export type AdminSettingsAudit = {
@@ -71,9 +82,10 @@ export type AdminSettingsUpdate = {
   models?: AdminModelOverrides;
   quota?: AdminQuotaOverrides;
   plans?: Array<
-    Omit<AdminPlanSettings, 'label' | 'priceMonthlyIdr' | 'monthlyVideoMotionLimit'> & {
+    Omit<AdminPlanSettings, 'label' | 'priceMonthlyIdr' | 'monthlyVideoMotionLimit' | 'maxYoutubeMinutes'> & {
       priceMonthlyIdr?: number;
       monthlyVideoMotionLimit?: number;
+      maxYoutubeMinutes?: number;
     }
   >;
   restoreRevision?: number;

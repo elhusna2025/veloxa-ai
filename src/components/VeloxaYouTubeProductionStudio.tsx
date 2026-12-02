@@ -7,6 +7,7 @@ import { VeloxaYouTubeChapters } from './VeloxaYouTubeChapters';
 import { VeloxaYouTubeUsage } from './VeloxaYouTubeUsage';
 import { VeloxaYouTubeProgress } from './VeloxaYouTubeProgress';
 import { VeloxaYouTubeSceneGallery } from './VeloxaYouTubeSceneGallery';
+import { MAX_YOUTUBE_VIDEO_MINUTES } from '@/lib/admin-settings';
 import { veloxaApi } from '@/lib/veloxa-api-client';
 import { importExample, importPacingIssue, parseYouTubeScript } from '@/lib/youtube-script-import';
 import { youtubeLanguages, youtubeLanguageLabels, youtubeDeliveryDefaults, type YouTubeLanguage, productionResources, productionStageLabel, segmentYouTubeNarration, youtubeProductionSettings, youtubeVoices, youtubeStoryGenres, youtubeGenreLabels, type YouTubeStoryGenre, type YouTubeProduction, type YouTubeProductionSettings, type YouTubeScriptBlock } from '@/lib/youtube-production';
@@ -26,6 +27,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   const [settings, setSettings] = useState<YouTubeProductionSettings>(defaults);
   const [formDefaults, setFormDefaults] = useState(defaults);
   const [channelId, setChannelId] = useState<string | null>(null);
+  const [maxMinutes, setMaxMinutes] = useState<number>(MAX_YOUTUBE_VIDEO_MINUTES);
   const [sample, setSample] = useState('');
   const [translations, setTranslations] = useState<Record<number, string[]>>({});
   const [ownScript, setOwnScript] = useState(false);
@@ -70,10 +72,10 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   useEffect(() => {
     const controller = new AbortController(); if (!props.ready) return;
     setLoading(true);
-    void veloxaApi<{ productions: YouTubeProduction[]; defaults?: { channelId: string | null; language: YouTubeLanguage; voice: YouTubeProductionSettings['voice'] | null } }>(endpoint(), { signal: controller.signal, redirect: 'error' })
+    void veloxaApi<{ productions: YouTubeProduction[]; maxMinutes?: number; defaults?: { channelId: string | null; language: YouTubeLanguage; voice: YouTubeProductionSettings['voice'] | null } }>(endpoint(), { signal: controller.signal, redirect: 'error' })
       .then(result => { if (!controller.signal.aborted) { setScriptText(''); setOwnScript(false); setProductions(result.productions); setSelected(result.productions[0]?.id ?? null); const language = result.defaults?.language ?? 'id-ID';
         const initial = { ...defaults, language, delivery: youtubeDeliveryDefaults[language], voice: result.defaults?.voice ?? (language === 'en-US' ? 'achird' : result.productions[0]?.settings.voice ?? defaults.voice) };
-        setChannelId(result.defaults?.channelId ?? null); setFormDefaults(initial); setSettings(initial); } })
+        setChannelId(result.defaults?.channelId ?? null); setMaxMinutes(typeof result.maxMinutes === 'number' && result.maxMinutes >= 1 ? result.maxMinutes : MAX_YOUTUBE_VIDEO_MINUTES); setFormDefaults(initial); setSettings(initial); } })
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [endpoint, props.ready]);
@@ -188,13 +190,13 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-base text-red-800">{error}</p>}
     {loading ? <p role="status" className={panel}>Memuat produksi tersimpan…</p> : !current ? <section className={panel}>
       <div className="space-y-2"><h3 ref={newVideoHeading} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-[#a92e5d]">Buat video baru</h3><p className="text-base text-neutral-600">Pilih format video dan sumber naskah Anda.</p></div>
-      <div role="group" aria-label="Jenis video" className="grid gap-3 sm:grid-cols-2">{(['short', 'video'] as const).map(kind => <button type="button" key={kind} aria-pressed={settings.kind === kind} onClick={() => setSettings(value => ({ ...value, kind, minutes: kind === 'short' ? 1 : 15 }))} className={`${secondary} text-start ${settings.kind === kind ? 'border-[#bd416e] bg-[#faf2f5] text-[#682943]' : ''}`}>{kind === 'short' ? 'YouTube Shorts · 9:16' : 'Video YouTube · 16:9'}</button>)}</div>
+      <div role="group" aria-label="Jenis video" className="grid gap-3 sm:grid-cols-2">{(['short', 'video'] as const).map(kind => <button type="button" key={kind} aria-pressed={settings.kind === kind} onClick={() => setSettings(value => ({ ...value, kind, minutes: kind === 'short' ? 1 : Math.min(15, maxMinutes) }))} className={`${secondary} text-start ${settings.kind === kind ? 'border-[#bd416e] bg-[#faf2f5] text-[#682943]' : ''}`}>{kind === 'short' ? 'YouTube Shorts · 9:16' : 'Video YouTube · 16:9'}</button>)}</div>
       <fieldset className="space-y-2"><legend className="text-sm font-medium">Sumber naskah</legend>
         <div className="grid gap-3 sm:grid-cols-2">{['Susun dari topik', 'Tempel naskah sendiri'].map((label, index) =>
           <button key={label} type="button" aria-pressed={ownScript === Boolean(index)} onClick={() => setOwnScript(Boolean(index))}
             className={secondary + (ownScript === Boolean(index) ? ' border-[#bd416e] bg-[#faf2f5]' : '')}>{label}</button>)}</div>
       </fieldset>
-      <div className="grid gap-5 sm:grid-cols-2"><Label title="Target durasi">{ownScript ? <p className={field}>{preview.minutes ? preview.minutes + ' menit dari naskah' : 'Mengikuti penanda menit'}</p> : settings.kind === 'short' ? <p className={field}>1 menit</p> : <><VeloxaSelect aria-label="Target durasi" value={[15, 30, 60].includes(settings.minutes) ? settings.minutes : 'custom'} onValueChange={value => setSettings(item => ({ ...item, minutes: value === 'custom' ? 90 : Number(value) }))}><option value="15">15 menit</option><option value="30">30 menit</option><option value="60">60 menit</option><option value="custom">Durasi lain</option></VeloxaSelect>{![15, 30, 60].includes(settings.minutes) && <input aria-label="Durasi dalam menit (1–120)" type="number" min={1} max={120} value={settings.minutes} onChange={event => setSettings(value => ({ ...value, minutes: Number(event.target.value) }))} className={field} />}</>}</Label><Label title="Suara narator">{voiceSelect(settings.voice, voice => setSettings(value => ({ ...value, voice })), 'Suara narator')}</Label></div>
+      <div className="grid gap-5 sm:grid-cols-2"><Label title="Target durasi">{ownScript ? <p className={field}>{preview.minutes ? preview.minutes + ' menit dari naskah' : 'Mengikuti penanda menit'}</p> : settings.kind === 'short' ? <p className={field}>1 menit</p> : <><VeloxaSelect aria-label="Target durasi" value={[15, 30, 60].includes(settings.minutes) ? settings.minutes : 'custom'} onValueChange={value => setSettings(item => ({ ...item, minutes: value === 'custom' ? Math.min(90, maxMinutes) : Number(value) }))}><option value="15">15 menit</option><option value="30">30 menit</option><option value="60">60 menit</option><option value="custom">Durasi lain</option></VeloxaSelect>{![15, 30, 60].includes(settings.minutes) && <input aria-label={`Durasi dalam menit (1–${maxMinutes})`} type="number" min={1} max={maxMinutes} value={settings.minutes} onChange={event => setSettings(value => ({ ...value, minutes: Number(event.target.value) }))} className={field} />}</>}<span className={`block text-xs ${formSettings.minutes > maxMinutes ? 'font-medium text-red-700' : 'text-neutral-500'}`}>{formSettings.minutes > maxMinutes ? `Durasi ${formSettings.minutes} menit melebihi batas saat ini (${maxMinutes} menit).` : `Batas durasi saat ini: maksimal ${maxMinutes} menit.`}</span></Label><Label title="Suara narator">{voiceSelect(settings.voice, voice => setSettings(value => ({ ...value, voice })), 'Suara narator')}</Label></div>
       <Label title="Bahasa naskah dan audio"><VeloxaSelect aria-label="Bahasa naskah dan audio" value={settings.language ?? 'id-ID'} onValueChange={value => {
         const language = value as YouTubeLanguage;
         setSettings(item => ({ ...item, language, delivery: item.delivery === youtubeDeliveryDefaults[item.language ?? 'id-ID'] ? youtubeDeliveryDefaults[language] : item.delivery }));

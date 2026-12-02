@@ -304,3 +304,49 @@ test('YouTube Studio gates unapproved workspaces, enforces plan duration limits,
     },
   });
 });
+
+test('YouTube Studio honors Super Admin global plan and workspace maxYoutubeMinutes overrides', async () => {
+  const f = fixture();
+  f.store.rows.set(f.workspaceRef.path, {
+    ...f.store.rows.get(f.workspaceRef.path),
+    subscriptionPlanId: 'starter_500k',
+  });
+  const readMax = async () => (await (await youtubeProductionApi(f.request(), undefined, f.deps)).json()).maxMinutes;
+  const createWithId = (minutes: number) => youtubeProductionApi(
+    f.request({ id: randomUUID(), settings: { kind: 'video', minutes, topic: `Cerita usaha berdurasi ${minutes} menit penuh`, voice: 'marin' } }),
+    undefined,
+    f.deps,
+  );
+
+  // Default Starter cap is 15 minutes.
+  assert.equal(await readMax(), 15);
+  const deniedDefault = await createWithId(26);
+  assert.equal(deniedDefault.status, 403);
+  assert.match((await deniedDefault.json()).error, /15 menit/);
+
+  // Global Super Admin plan override expands Starter to 30 minutes.
+  f.store.rows.set('private_admin_settings/global', {
+    plans: { starter_500k: { dailyDraftLimit: 3, monthlyPublicationLimit: 20, dailyPublicationLimit: null, maxYoutubeMinutes: 30 } },
+  });
+  assert.equal(await readMax(), 30);
+  const deniedOverPlan = await createWithId(31);
+  assert.equal(deniedOverPlan.status, 403);
+  assert.match((await deniedOverPlan.json()).error, /30 menit/);
+
+  // Explicit workspace override takes precedence even when dailyDraftLimit is unlimited.
+  f.store.rows.set(`private_admin_settings/workspace_${f.workspaceRef.id}`, {
+    quota: { dailyDraftLimit: null, maxYoutubeMinutes: 45 },
+  });
+  assert.equal(await readMax(), 45);
+  const deniedWorkspace = await createWithId(46);
+  assert.equal(deniedWorkspace.status, 403);
+  assert.match((await deniedWorkspace.json()).error, /workspace ini adalah 45 menit/);
+
+  // Workspace unlimited override (null) unlocks up to technical max (120 minutes).
+  f.store.rows.set(`private_admin_settings/workspace_${f.workspaceRef.id}`, {
+    quota: { maxYoutubeMinutes: null },
+  });
+  assert.equal(await readMax(), 120);
+  const allowedLong = await createWithId(120);
+  assert.equal(allowedLong.status, 200);
+});
