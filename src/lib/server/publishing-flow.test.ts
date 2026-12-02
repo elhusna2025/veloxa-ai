@@ -2129,3 +2129,43 @@ test('Meta Ads allows the same paused ad setup after Meta lifts its authenticati
   assert.equal(f.writes.filter(item => item.path === 'act_55/campaigns').length, 1);
   assert.equal(f.writes.some(item => item.values.status === 'ACTIVE'), false);
 });
+
+test('publish review can add another same-business destination and rejects foreign-business targets', async () => {
+  const f = fixture();
+  await seedBusinessContexts(f);
+  f.database.values.set(`${f.ref.path}/business_contexts/primary`, { revision: 1, connectionIds: ['facebook_100', 'instagram_200'] });
+  const secondary = f.database.values.get(`${f.ref.path}/business_contexts/${secondaryBusinessId}`)!;
+  secondary.connectionIds = ['instagram_201'];
+  f.database.values.set(`${f.ref.path}/private_meta_connections/instagram_201`, {
+    channel: 'instagram', accountId: '201', pageId: '100', accountName: 'Secondary IG', handle: '@sec_ig', encryptedToken: 'test-ciphertext', expiresAt: 0,
+  });
+
+  const { draft } = await f.create({ businessId: 'primary', selectedConnectionIds: ['instagram_200'] });
+  const sent: string[] = [];
+  const publisher = async (params: { channel: string; accountId: string }) => {
+    sent.push(`${params.channel}_${params.accountId}`);
+    return { externalPostId: `remote-${params.channel}-${params.accountId}` };
+  };
+
+  // Foreign business connection cannot be added during publish review.
+  await assert.rejects(
+    publishSocialContent(
+      new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: f.ref.id, draftId: draft.id, selectedConnectionIds: ['facebook_100', 'instagram_201'] }) }),
+      { ...f.dependencies, publisher },
+    ),
+    (error: any) => error.code === 'business_target_mismatch',
+  );
+  assert.equal(sent.length, 0);
+  assert.equal(f.count(), 0);
+
+  // Adding same-business Facebook alongside Instagram publishes both in one quota unit.
+  const published = await publishSocialContent(
+    new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: f.ref.id, draftId: draft.id, selectedConnectionIds: ['facebook_100', 'instagram_200'] }) }),
+    { ...f.dependencies, publisher },
+  );
+  assert.equal(published.draft.status, 'published');
+  assert.deepEqual(sent.sort(), ['facebook_100', 'instagram_200']);
+  assert.equal(published.draft.channelStatuses.length, 2);
+  assert.equal(published.draft.channelStatuses.every(item => item.status === 'published'), true);
+  assert.equal(f.count(), 1);
+});

@@ -124,7 +124,7 @@ Bisnis aktif ditampilkan dengan nama, identitas singkat, dan akun yang terkait. 
 ## Pratinjau dan status proses
 
 - Post tunggal menggunakan pratinjau besar dengan rasio utuh. Carousel dapat digeser dan memiliki panah, nomor slide, serta thumbnail. Reels memiliki video/audio controls.
-- Pratinjau Reels memutar MP4 akhir agar pengguna dapat menilai judul, kesesuaian teks pendukung dengan narasi, foto, gerak, dan penerapan palet DNA Visual. Gunakan [panduan desain konten](CONTENT_DESIGN_SYSTEM.md) untuk komposisi serta narasi.
+- Pratinjau Reels memutar MP4 akhir agar pengguna dapat menilai judul, kesesuaian teks pendukung dengan narasi, foto, gerak, dan penerapan palet DNA Visual. Gunakan [panduan desain konten](CONTENT_DESIGN_SYSTEM.md) untuk komposisi serta narasi. Di dialog **Tinjau sebelum terbit**, pengguna dapat menambah atau menyesuaikan centang akun sosial terhubung milik bisnis yang sama sebelum menerbitkan, sementara akun yang sudah terbit tetap terkunci.
 - Sediakan tindakan buka/unduh; jangan menampilkan thumbnail kecil sebagai satu-satunya cara meninjau hasil.
 - Operasi jaringan memiliki indikator tahap dan tombol sibuk/disabled. Kegagalan menyebut tahap, status hasil yang diketahui, dan langkah berikutnya.
 - Pratinjau unggah YouTube merangkum channel, file, metadata, deklarasi, dan pilihan privasi sebelum konfirmasi. Tampilkan progres byte aktual dan status operasi tersimpan; jangan menyamakan izin upload dengan video yang sudah terbit.

@@ -4,16 +4,28 @@ import { workspaceCatalog } from '@/lib/workspace-catalog';
 
 import { useEffect, useRef } from 'react';
 import {ContentMediaGallery} from './ContentMediaGallery';
-import type { ContentDraft } from '@/lib/veloxa-types';
+import { connectionKey } from '@/lib/social-account-identity';
+import type { ChannelConnectionState, ContentDraft } from '@/lib/veloxa-types';
 
 interface PublishReviewDialogProps {
   draft: ContentDraft | null;
   brandName: string;
+  accounts?: ChannelConnectionState[];
+  selectedConnectionIds?: string[];
+  onChangeSelected?: (ids: string[]) => void;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (selectedConnectionIds?: string[]) => void;
 }
 
-export default function PublishReviewDialog({ draft, brandName, onCancel, onConfirm }: PublishReviewDialogProps) {
+export default function PublishReviewDialog({
+  draft,
+  brandName,
+  accounts,
+  selectedConnectionIds,
+  onChangeSelected,
+  onCancel,
+  onConfirm,
+}: PublishReviewDialogProps) {
  const {t}=useWorkspaceCopy(workspaceCatalog);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -41,6 +53,20 @@ export default function PublishReviewDialog({ draft, brandName, onCancel, onConf
     ? (draft.renderedSlides?.length === 5 ? draft.renderedSlides : [])
     : (draft.renderedMedia ? [draft.renderedMedia] : []);
   const captionWithHashtags = [draft.caption, draft.hashtags.join(' ')].filter(Boolean).join('\n\n');
+  const connectedAccounts = (accounts || []).filter(account => account.connected);
+  const canAdjustTargets = Boolean(
+    connectedAccounts.length &&
+    onChangeSelected &&
+    draft.status !== 'publish_queued' &&
+    draft.status !== 'published',
+  );
+  const effectiveSelected = selectedConnectionIds ?? [];
+  const publishedConnectionSet = new Set(
+    draft.channelStatuses
+      .filter(status => status.status === 'published')
+      .map(status => status.connectionId || (status.accountId ? `${status.channel}_${status.accountId}` : status.channel)),
+  );
+  const hasDestinations = canAdjustTargets ? effectiveSelected.length > 0 : Boolean(draft.publishTargets?.length);
 
   return (
     <dialog
@@ -62,7 +88,46 @@ export default function PublishReviewDialog({ draft, brandName, onCancel, onConf
 
         <section aria-label={t("Akun tujuan publikasi")} className="space-y-2">
           <h3 className="text-base font-medium text-neutral-900">{t("Akun tujuan")}</h3>
-          {draft.publishTargets?.length ? (
+          {canAdjustTargets ? (
+            <div className="space-y-2">
+              {connectedAccounts.map(account => {
+                const key = connectionKey(account);
+                const alreadyPublished = publishedConnectionSet.has(key) || publishedConnectionSet.has(account.channel);
+                const checked = alreadyPublished || effectiveSelected.includes(key);
+                return (
+                  <label
+                    key={key}
+                    className={`flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-base ${checked ? 'border-[#ad6685] bg-[#faf2f5]' : 'border-neutral-200 bg-neutral-50 hover:border-neutral-400'}`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={alreadyPublished}
+                        onChange={event => {
+                          if (!onChangeSelected || alreadyPublished) return;
+                          onChangeSelected(
+                            event.target.checked
+                              ? [...new Set([...effectiveSelected, key])]
+                              : effectiveSelected.filter(id => id !== key),
+                          );
+                        }}
+                        className="h-5 w-5 rounded border-neutral-300 accent-[#bd416e]"
+                      />
+                      <span className="font-semibold capitalize">{account.channel}</span>
+                    </span>
+                    <span className="min-w-0 break-words text-right text-neutral-600">
+                      {account.accountName} <span className="text-neutral-500">({account.handle})</span>
+                      {alreadyPublished && <span className="mt-1 block text-sm text-emerald-700">{t("Sudah terbit · tidak dikirim ulang")}</span>}
+                    </span>
+                  </label>
+                );
+              })}
+              {!effectiveSelected.length && (
+                <p role="status" className="text-sm font-medium text-amber-800">{t("Pilih minimal satu akun tujuan sebelum menerbitkan.")}</p>
+              )}
+            </div>
+          ) : draft.publishTargets?.length ? (
             <ul className="space-y-2">
               {draft.publishTargets.map((target) => (
                 <li key={`${target.channel}-${target.accountId}`} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-base">
@@ -108,8 +173,8 @@ export default function PublishReviewDialog({ draft, brandName, onCancel, onConf
           >{t("Batal")} </button>
           <button
             type="button"
-            disabled={!draft.publishTargets?.length || !draft.qualityReview.passed || (draft.format === 'short_video' ? !draft.renderedVideo : previewImages.length !== (draft.format === 'carousel' ? 5 : 1))}
-            onClick={onConfirm}
+            disabled={!hasDestinations || !draft.qualityReview.passed || (draft.format === 'short_video' ? !draft.renderedVideo : previewImages.length !== (draft.format === 'carousel' ? 5 : 1))}
+            onClick={() => onConfirm(canAdjustTargets ? effectiveSelected : undefined)}
             className="rounded-xl bg-[#D85A88] px-4 py-3 text-base font-medium text-white shadow-sm transition hover:bg-[#C44B78] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-[#D85A88]"
           >
             {draft.status==='publish_queued'?t("Lanjutkan publikasi"):t("Terbitkan sekarang")}

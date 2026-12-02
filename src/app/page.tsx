@@ -11,7 +11,7 @@ import { PRIMARY_BUSINESS, BUSINESS_DAYS, assetBusiness, draftBusiness, business
 import type { ContentReferenceRoles } from '@/lib/content-reference-roles';
 import { profileFingerprint } from '@/lib/profile-fingerprint';
 import { normalizeBrandProfile } from '@/lib/veloxa-brand-profile';
-import { withConnectionPlaceholders } from '@/lib/social-account-identity';
+import { socialConnectionId, withConnectionPlaceholders } from '@/lib/social-account-identity';
 import type { CarouselPlan } from '@/lib/carousel-plan';
 import { VeloxaStudioModePicker } from '@/components/VeloxaStudioModePicker';
 import { consumeYouTubeUploadReturnIntent } from '@/lib/youtube-upload-client';
@@ -191,6 +191,7 @@ export default function VeloxaAiPlatformPage() {
   const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(false);
   const [publishingDraftId, setPublishingDraftId] = useState<string | null>(null);
   const [publishReviewDraftId, setPublishReviewDraftId] = useState<string | null>(null);
+  const [publishReviewConnectionIds, setPublishReviewConnectionIds] = useState<string[]>([]);
   const [reviewOAuthAccounts, setReviewOAuthAccounts] = useState(false);
   const [startAddingSocialAccount, setStartAddingSocialAccount] = useState(false);
   const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([]);
@@ -724,9 +725,16 @@ export default function VeloxaAiPlatformPage() {
     } finally { if (generationAttempt.current === attempt) { if (!current()) setGenerationFeedback(null); generationAttempt.current = null; setIsCreatingContent(false); } }
   };
   const handlePublishDraftNow = async (draftId: string) => {
-    if (!publishingDraftId && drafts.some(draft => draft.id === draftId)) setPublishReviewDraftId(draftId);
+    const targetDraft = drafts.find(draft => draft.id === draftId);
+    if (!publishingDraftId && targetDraft) {
+      const existingIds = (targetDraft.publishTargets || [])
+        .map(target => target.connectionId || (target.accountId ? socialConnectionId(target.channel, target.accountId) : ''))
+        .filter(Boolean);
+      setPublishReviewConnectionIds(existingIds);
+      setPublishReviewDraftId(draftId);
+    }
   };
-  const confirmPublishDraftNow = async (draftId: string) => {
+  const confirmPublishDraftNow = async (draftId: string, selectedIds?: string[]) => {
     const draft = drafts.find(item => item.id === draftId);
     if (!draft || publishingDraftId) return;
     const publishEpoch=hydrationEpoch.current;
@@ -736,7 +744,7 @@ export default function VeloxaAiPlatformPage() {
       setGenerationFeedback(null);
       for(let batch=0;batch<50;batch++){
         if(hydrationEpoch.current!==publishEpoch)return;
-        const result = await veloxaApi<{ draft: ContentDraft; receipts: { channel:string; handle?:string; accountName?:string; status:string; error?:string }[]; quotaUsed?:number; publicationQuota?:PublicationQuota; hasMore?:boolean; pendingAccounts?:number }>('/api/veloxa/publish',{method:'POST',body:JSON.stringify({workspaceId:brand.workspaceId,draftId})});
+        const result = await veloxaApi<{ draft: ContentDraft; receipts: { channel:string; handle?:string; accountName?:string; status:string; error?:string }[]; quotaUsed?:number; publicationQuota?:PublicationQuota; hasMore?:boolean; pendingAccounts?:number }>('/api/veloxa/publish',{method:'POST',body:JSON.stringify({workspaceId:brand.workspaceId,draftId,...(batch===0&&draft.status!=='publish_queued'&&selectedIds?.length?{selectedConnectionIds:selectedIds}:{})})});
         if(hydrationEpoch.current!==publishEpoch)return;
         setDrafts(previous=>previous.map(item=>item.id===draftId?result.draft:item));
         if(result.quotaUsed!==undefined)setPostsUsedThisMonth(result.quotaUsed);
@@ -1190,7 +1198,26 @@ export default function VeloxaAiPlatformPage() {
         <div className="mt-5 space-y-5">{authUser ? <><div className="space-y-1"><p className="text-lg font-semibold">{authUser.displayName || brand.businessName}</p><p className="break-words text-base text-neutral-500">{authUser.email}</p></div><dl className="space-y-4 rounded-lg border border-neutral-200 bg-neutral-50 p-4"><div><dt className="text-sm text-neutral-500">Workspace</dt><dd className="mt-1 break-words text-base font-medium">{brand.businessName}</dd></div><div><dt className="text-sm text-neutral-500">Paket saat ini</dt><dd className="mt-1 text-base font-medium">{currentPlan.name}</dd></div></dl><div className="flex flex-wrap gap-3"><button type="button" onClick={() => { authDialogRef.current?.close(); navigateWorkspace('brand_vault'); }} className="veloxa-button-secondary">Edit profil bisnis</button><button type="button" onClick={() => { authDialogRef.current?.close(); setBillingOpen(true); }} className="veloxa-button-secondary">Lihat paket</button><button type="button" onClick={() => { authDialogRef.current?.close(); handleRequestSignOutClick(); }} className="veloxa-button-secondary">Keluar akun</button></div></> : <><p className="text-base text-neutral-500">Masuk untuk melanjutkan ke workspace Anda.</p><button type="button" data-testid="google-signin-btn" onClick={() => void handleGoogleSignInClick()} className="veloxa-button-secondary w-full">Lanjutkan dengan Google</button><form onSubmit={event => void handleEmailSignInSubmit(event)} className="space-y-4"><label className="block text-sm font-medium" htmlFor="auth-email-input">Email<input id="auth-email-input" data-testid="auth-email-input" type="email" required value={authEmailInput} onChange={event => setAuthEmailInput(event.target.value)} className="mt-2 w-full rounded-lg border border-neutral-200 p-3 text-base"/></label><label className="block text-sm font-medium" htmlFor="auth-password-input">Password<input id="auth-password-input" data-testid="auth-password-input" type="password" required minLength={6} value={authPasswordInput} onChange={event => setAuthPasswordInput(event.target.value)} className="mt-2 w-full rounded-lg border border-neutral-200 p-3 text-base"/></label><button type="submit" data-testid="email-signin-submit-btn" className="veloxa-button-primary w-full">Masuk</button></form></>}</div>
       </dialog>
 
-      <PublishReviewDialog draft={drafts.find(draft => draft.id === publishReviewDraftId) || null} brandName={brand.businessName} onCancel={() => setPublishReviewDraftId(null)} onConfirm={() => { if (publishReviewDraftId) void confirmPublishDraftNow(publishReviewDraftId); }} />
+      {(() => {
+        const reviewedDraft = drafts.find(draft => draft.id === publishReviewDraftId) || null;
+        const reviewedBusiness = reviewedDraft
+          ? businesses.find(item => item.id === (reviewedDraft.businessId || PRIMARY_BUSINESS)) || activeBusiness
+          : activeBusiness;
+        const reviewedAccounts = reviewedDraft ? businessAccounts(reviewedBusiness, connections) : [];
+        return (
+          <PublishReviewDialog
+            draft={reviewedDraft}
+            brandName={reviewedBusiness.brand.businessName || brand.businessName}
+            accounts={reviewedAccounts}
+            selectedConnectionIds={publishReviewConnectionIds}
+            onChangeSelected={setPublishReviewConnectionIds}
+            onCancel={() => setPublishReviewDraftId(null)}
+            onConfirm={selectedIds => {
+              if (publishReviewDraftId) void confirmPublishDraftNow(publishReviewDraftId, selectedIds);
+            }}
+          />
+        );
+      })()}
 
       {/* ========================================================================
          MODAL 5: LOGOUT CONFIRMATION DIALOG (modern-web-guidance: dialog)

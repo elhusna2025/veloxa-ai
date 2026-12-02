@@ -16,13 +16,18 @@ import { publishMetaReel } from './meta-reels';
 import { REELS_VOICE_DISCLOSURE } from './reels-voice';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
-import { readSocialAccounts, type StoredAccount } from './social-accounts';
-import { storedAccountTargets, assertTargetBinding, type AccountTarget } from './social-targets';
+import { readSocialAccounts, connectionIdSchema, type StoredAccount } from './social-accounts';
+import { MAX_PUBLISH_ACCOUNTS } from '../social-account-identity';
+import { storedAccountTargets, assertTargetBinding, selectDraftAccounts, toAccountTarget, type AccountTarget } from './social-targets';
 import type { ContentDraft } from '../veloxa-types';
 import { confirmedReceiptAt, type PublishReceipt } from './publication-receipt';
 export type { PublishReceipt } from './publication-receipt';
 const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-const publishInput = z.object({ workspaceId: z.string(), draftId: z.string().regex(/^draft_[a-zA-Z0-9_-]+$/) }).strict();
+const publishInput = z.object({
+  workspaceId: z.string(),
+  draftId: z.string().regex(/^draft_[a-zA-Z0-9_-]+$/),
+  selectedConnectionIds: z.array(connectionIdSchema).min(1).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(),
+}).strict();
 
 export function publicationState(receipts: PublishReceipt[]): ContentDraft['status'] {
   if (receipts.length && receipts.every(receipt => receipt.status === 'published')) return 'published';
@@ -84,7 +89,8 @@ export async function publishSocialContent(request: Request, dependencies: {
   if (!draft.qualityReview.passed) throw new ApiError(409, 'Konten belum lolos pemeriksaan teks. Perbaiki draf terlebih dahulu.');
   const caption = [draft.caption, draft.hashtags.join(' ')].filter(Boolean).join('\n\n');
   if ([...caption].length > 2200) throw new ApiError(400, 'Caption dan hashtag melebihi 2.200 karakter.');
-  const targets=storedAccountTargets(stored,draft);
+  let targets = storedAccountTargets(stored, draft);
+  let activeDraft: ContentDraft = draft;
 
   const nowFn = dependencies.now || Date.now;
   const claim = await db.runTransaction(async tx => {
@@ -102,11 +108,50 @@ export async function publishSocialContent(request: Request, dependencies: {
       return {...receipt,connectionId:matches[0].connectionId,accountId:matches[0].accountId,accountName:matches[0].accountName,handle:matches[0].handle};
     });
     if (job?.state === 'published') return { alreadyPublished: true, receipts, planId };
-    const {contexts,context}=await resolveBusinessContext(ref,workspace,draftBusiness(draft),tx);
+    const {contexts,context}=await resolveBusinessContext(ref,workspace,draftBusiness(activeDraft),tx);
     const currentWords:unknown=context.brand.forbiddenWords;
     const generatedWords=stored.forbiddenWordsAtGeneration??[];
     if(!Array.isArray(currentWords)||!Array.isArray(generatedWords)||[...currentWords,...generatedWords].some(word=>typeof word!=='string'))throw new ApiError(409,'Daftar kata yang dihindari belum valid. Periksa profil bisnis.');
-    if(forbiddenContentMatches(draft,[...currentWords,...generatedWords]).length)throw new ApiError(409,'Konten memuat kata yang dihindari dalam profil bisnis. Perbaiki atau buat draf baru sebelum menerbitkan.','content_policy_violation');
+    if(forbiddenContentMatches(activeDraft,[...currentWords,...generatedWords]).length)throw new ApiError(409,'Konten memuat kata yang dihindari dalam profil bisnis. Perbaiki atau buat draf baru sebelum menerbitkan.','content_policy_violation');
+    let targetsChanged = false;
+    if (input.selectedConnectionIds && !dependencies.retryTransientFailures && job?.state !== 'queued') {
+      const chosen = selectDraftAccounts(accounts, input.selectedConnectionIds, planId);
+      try {
+        assertBusinessTargets(
+          contexts,
+          context.id,
+          chosen.map(account => account.connectionId),
+          !activeDraft.businessId && contexts.length === 1 && context.revision === 0,
+        );
+      } catch (error) {
+        throw new ApiError(409, error instanceof Error ? error.message : 'Akun tidak sesuai bisnis.', 'business_target_mismatch');
+      }
+      const nextTargets: AccountTarget[] = [];
+      for (const receipt of receipts) {
+        if (receipt.status === 'published') {
+          const existingTarget = targets.find(item => item.connectionId === receipt.connectionId);
+          if (existingTarget) nextTargets.push(existingTarget);
+        }
+      }
+      for (const account of chosen) {
+        if (!nextTargets.some(item => item.connectionId === account.connectionId)) {
+          nextTargets.push(toAccountTarget(account));
+        }
+      }
+      targets = nextTargets;
+      targetsChanged = true;
+      activeDraft = {
+        ...activeDraft,
+        publishTargets: nextTargets,
+        targetChannels: [...new Set(nextTargets.map(item => item.channel))],
+        channelStatuses: nextTargets.map(target => {
+          const existing = receipts.find(item => item.connectionId === target.connectionId);
+          return existing
+            ? { ...target, status: existing.status, permalink: existing.permalink, publishedAt: existing.publishedAt, note: existing.error }
+            : { ...target, status: 'pending' };
+        }),
+      };
+    }
     const remainingTargets:string[]=job?.state==='queued'
       ? z.array(z.string()).max(50).parse(job.remainingTargets)
       : targets.filter(target=>dependencies.retryTransientFailures
@@ -121,7 +166,7 @@ export async function publishSocialContent(request: Request, dependencies: {
       if(!remainingTargets.includes(target.connectionId))continue;
       if(receipts.some(receipt=>receipt.connectionId===target.connectionId&&receipt.status==='published'))continue;
       assertTargetBinding(accounts.find(account=>account.connectionId===target.connectionId),target);
-      try{assertBusinessTargets(contexts,context.id,[target.connectionId],!draft.businessId&&contexts.length===1&&context.revision===0);}catch(error){throw new ApiError(409,error instanceof Error?error.message:'Akun tidak sesuai bisnis.','business_target_mismatch');}
+      try{assertBusinessTargets(contexts,context.id,[target.connectionId],!activeDraft.businessId&&contexts.length===1&&context.revision===0);}catch(error){throw new ApiError(409,error instanceof Error?error.message:'Akun tidak sesuai bisnis.','business_target_mismatch');}
     }
     const plan = SUBSCRIPTION_PLANS[planId];
     if (targets.some(target => !plan.allowedChannels.includes(target.channel))) throw new ApiError(403, 'Kanal tidak termasuk dalam paket workspace.');
@@ -138,7 +183,15 @@ export async function publishSocialContent(request: Request, dependencies: {
       reservedDay = quota.day;
     }
     tx.set(jobRef, { state: 'processing', phase: 'preparing', receipts, remainingTargets, quotaReserved: true, reservedMonth, reservedDay, startedAt: nowFn(), requestedBy: user.uid, autonomyRun:dependencies.autonomyRun??null }, { merge: true });
-    tx.update(draftRef, { 'draft.status': 'publishing' });
+    if (targetsChanged) {
+      tx.update(draftRef, {
+        targetBindings: targets,
+        targetAccounts: Object.fromEntries(targets.map(target => [target.channel, target.accountId])),
+        draft: clean({ ...activeDraft, status: 'publishing' }),
+      });
+    } else {
+      tx.update(draftRef, { 'draft.status': 'publishing' });
+    }
     return { alreadyPublished: false, receipts, remainingTargets, planId };
   });
   const quotaStatus = async () => {
@@ -149,8 +202,8 @@ export async function publishSocialContent(request: Request, dependencies: {
     const used = fallback?.data()?.count;
     return typeof used === 'number' && Number.isSafeInteger(used) && used >= 0 ? { quotaUsed: used } : {};
   };
-  if (claim.alreadyPublished) return { draft: { ...draft, status: 'published' as const }, receipts: claim.receipts, hasMore:false, pendingAccounts:0, ...await quotaStatus() };
-  if (claim.nothingToRetry) return { draft:{...draft,status:publicationState(claim.receipts)}, receipts:claim.receipts, hasMore:false, pendingAccounts:0, ...await quotaStatus() };
+  if (claim.alreadyPublished) return { draft: { ...activeDraft, status: 'published' as const }, receipts: claim.receipts, hasMore:false, pendingAccounts:0, ...await quotaStatus() };
+  if (claim.nothingToRetry) return { draft:{...activeDraft,status:publicationState(claim.receipts)}, receipts:claim.receipts, hasMore:false, pendingAccounts:0, ...await quotaStatus() };
 
   const receipts:PublishReceipt[] = [...claim.receipts];
   const remainingTargets=[...(claim.remainingTargets||[])];
@@ -223,7 +276,7 @@ export async function publishSocialContent(request: Request, dependencies: {
   }
   const hasMore=remainingTargets.length>0&&!receipts.some(receipt=>receipt.status==='unknown');
   const state:ContentDraft['status']=receipts.some(receipt=>receipt.status==='unknown')?'needs_attention':hasMore?'publish_queued':publicationState(receipts);
-  const updated=draftPublicationResult(draft,targets,receipts,state);
+  const updated=draftPublicationResult(activeDraft,targets,receipts,state);
   await db.runTransaction(async tx => {
     const job = (await tx.get(jobRef)).data()!;
     if(dependencies.autonomyRun&&(job?.state!=='processing'||job.autonomyRun!==dependencies.autonomyRun))throw new ApiError(409,'Proses publikasi sudah berpindah.','delivery_unknown');
