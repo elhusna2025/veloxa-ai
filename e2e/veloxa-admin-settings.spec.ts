@@ -32,7 +32,10 @@ async function run() {
     const availableModels = { scriptModel: ['gpt-6-luna', 'gpt-6.1-sol'], imageModel: [defaults.imageModel], voiceModel: [defaults.voiceModel] };
     const initialGlobal = {
       scope: 'global' as const, revision: 1, defaultModels: defaults, effectiveModels: defaults, models: {}, availableModels,
-      plans: [{ id: 'free_trial' as const, label: 'Veloxa Free Trial', dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20 }],
+      plans: [
+        { id: 'free_trial' as const, label: 'Veloxa Free Trial', priceMonthlyIdr: 0, dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20 },
+        { id: 'starter_500k' as const, label: 'Veloxa Starter', priceMonthlyIdr: 500_000, dailyDraftLimit: 3, dailyPublicationLimit: null, monthlyPublicationLimit: 20 },
+      ],
       audit: [{ id: 'rev-1', actor: 'Operator QA', action: 'update' as const, reason: 'Setelan uji awal.', at: now, revision: 1,
         changes: ['Veloxa Free Trial · Publikasi per bulan: 10 → 20'] }],
     };
@@ -70,13 +73,27 @@ async function run() {
             quota: body.quota ?? workspace.quota, audit: [record, ...workspace.audit],
             effectiveQuota: { ...workspace.effectiveQuota, ...body.quota } };
         } else {
-          const updatedPlan = body.plans?.[0];
-          const plan = body.restoreRevision !== undefined ? initialGlobal.plans[0] :
-            updatedPlan ? { ...updatedPlan, label: initialGlobal.plans[0].label } : global.plans[0];
+          const updatedPlans = body.plans ?? [];
+          const plans = body.restoreRevision !== undefined
+            ? initialGlobal.plans
+            : global.plans.map(existing => {
+              const incoming = updatedPlans.find(item => item.id === existing.id);
+              return incoming ? { ...existing, ...incoming } : existing;
+            });
           const models = body.restoreRevision !== undefined ? initialGlobal.models : body.models ?? global.models;
-          global = { ...global, revision, plans: [plan], models, effectiveModels: { ...defaults, ...models }, audit: [record, ...global.audit] };
+          global = { ...global, revision, plans, models, effectiveModels: { ...defaults, ...models }, audit: [record, ...global.audit] };
         }
         return route.fulfill({ json: { revision } });
+      }
+      if (url.pathname === '/api/veloxa/admin/billing/') {
+        return route.fulfill({
+          json: {
+            mode: 'production',
+            workspaces: [{ id: ws.id, name: ws.name, planId: 'starter_500k', state: 'active', paidUntil: now + 86_400_000 }],
+            nextCursor: null,
+            plans: global.plans.map(p => ({ id: p.id, priceMonthlyIdr: p.priceMonthlyIdr, publicationLimit: p.monthlyPublicationLimit })),
+          },
+        });
       }
       if (url.pathname === '/api/veloxa/admin/') {
         const view = url.searchParams.get('view');
@@ -181,6 +198,35 @@ async function run() {
     assert.deepEqual(writes[2], { expectedRevision: 2, reason: 'Kembali ke paket awal.', restoreRevision: 1 });
     await page.getByText('Revisi 3 · Pemulihan dari revisi 1', { exact: true }).waitFor();
 
+    // Verify Langganan & biaya active plan pricing summary + 1-click shortcut to Pengaturan AI & kuota and paid plan price editing.
+    await openMenu.click();
+    await nav.getByRole('button', { name: 'Langganan & biaya', exact: true }).click();
+    await sidebar.waitFor({ state: 'hidden' });
+    await page.getByRole('heading', { name: 'Harga paket aktif' }).waitFor();
+    assert.equal(await overflow(), false);
+    await page.getByRole('button', { name: 'Ubah harga & kuota paket', exact: true }).waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'billing-admin-390.png'), fullPage: true });
+    await page.getByRole('button', { name: 'Ubah harga & kuota paket', exact: true }).click();
+    await page.getByRole('heading', { name: 'Harga dan kuota per paket' }).waitFor();
+    const planSelect = page.getByRole('combobox', { name: 'Pilih paket' });
+    await planSelect.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.getByRole('listbox').waitFor();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    const priceInput = page.getByLabel('Harga per 30 hari (IDR)', { exact: true });
+    assert.equal(await priceInput.isEnabled(), true);
+    await priceInput.fill('5000');
+    assert.equal(await page.getByRole('button', { name: 'Tinjau perubahan' }).isDisabled(), true);
+    await priceInput.fill('399000');
+    await page.getByRole('button', { name: 'Tinjau perubahan' }).click();
+    await confirmation.waitFor();
+    await confirmation.getByLabel('Alasan perubahan').fill('Promo harga Starter.');
+    await commit.click();
+    await page.getByText('Revisi 4 tersimpan', { exact: true }).waitFor();
+    assert.equal(writes[3].plans?.[0]?.id, 'starter_500k');
+    assert.equal(writes[3].plans?.[0]?.priceMonthlyIdr, 399_000);
+
     await openMenu.click();
     await nav.getByRole('button', { name: 'Workspace', exact: true }).click();
     await sidebar.waitFor({ state: 'hidden' });
@@ -202,14 +248,14 @@ async function run() {
     await discard.getByRole('button', { name: 'Buang perubahan', exact: true }).click();
     await page.getByText('Revisi 0 tersimpan', { exact: true }).waitFor();
     assert.equal(await monthly.inputValue(), '');
-    assert.equal(writes.length, 3);
+    assert.equal(writes.length, 4);
     await page.getByLabel('Tanpa batas pembuatan draf').check();
     await page.getByLabel('Publikasi per hari', { exact: true }).fill('0');
     await page.getByRole('button', { name: 'Tinjau perubahan' }).click();
     await confirmation.getByLabel('Alasan perubahan').fill('Pengujian kuota Berez.');
     await commit.click();
     await page.getByText('Revisi 1 tersimpan', { exact: true }).waitFor();
-    assert.deepEqual(writes[3], { workspaceId: ws.id, expectedRevision: 0, reason: 'Pengujian kuota Berez.',
+    assert.deepEqual(writes[4], { workspaceId: ws.id, expectedRevision: 0, reason: 'Pengujian kuota Berez.',
       quota: { dailyDraftLimit: null, dailyPublicationLimit: 0 } });
     assert.equal(await overflow(), false);
     await page.screenshot({ path: path.join(artifacts, 'pengaturan-workspace-390.png'), fullPage: true });

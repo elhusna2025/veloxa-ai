@@ -147,6 +147,93 @@ test('Duitku POP not_found releases failed creating locks and expired pending lo
   assert.equal(rows.has(lockPath), false);
 });
 
+test('billing uses Super Admin overridden plan pricing for checkout, dialog, admin list, and locks pending invoice amounts', async () => {
+  const overridePrice = 399_000;
+  const laterPrice = 449_000;
+  const rows = new Map<string, Record<string, unknown>>([
+    [`workspaces/${workspaceId}`, { ownerUid: owner.uid, name: 'Promo Cafe', subscriptionPlanId: 'free_trial' }],
+    ['private_admin_settings/global', {
+      plans: { starter_500k: { dailyDraftLimit: 4, monthlyPublicationLimit: 25, dailyPublicationLimit: null, priceMonthlyIdr: overridePrice } },
+    }],
+  ]);
+  const snapshot = (path: string) => ({
+    id: path.split('/').at(-1), exists: rows.has(path),
+    get: (k: string) => rows.get(path)?.[k],
+    data: () => rows.get(path) ? structuredClone(rows.get(path)) : undefined,
+  });
+  const docRef = (path: string): any => ({
+    path, id: path.split('/').at(-1), firestore: db,
+    collection: (name: string) => colRef(`${path}/${name}`),
+    get: async () => snapshot(path),
+  });
+  const colRef = (path: string): any => ({
+    doc: (id: string) => docRef(`${path}/${id}`),
+    orderBy: () => ({
+      limit: () => ({ get: async () => ({ docs: [] }) }),
+      select: () => ({ limit: () => ({ get: async () => ({ docs: [snapshot(`workspaces/${workspaceId}`)], size: 1 }) }) }),
+    }),
+    where: () => ({ count: () => ({ get: async () => ({ data: () => ({ count: 0 }) }) }) }),
+  });
+  const db: any = {
+    collection: (name: string) => colRef(name),
+    runTransaction: async (fn: (tx: any) => Promise<unknown>) => {
+      const ops: (() => void)[] = [];
+      const tx = {
+        get: (r: any) => r.get(),
+        getAll: (...refs: any[]) => Promise.all(refs.map(r => r.get())),
+        create: (r: any, d: Record<string, unknown>) => ops.push(() => { if (rows.has(r.path)) throw new Error('exists'); rows.set(r.path, structuredClone(d)); }),
+        set: (r: any, d: Record<string, unknown>) => ops.push(() => { rows.set(r.path, structuredClone(d)); }),
+        update: (r: any, d: Record<string, unknown>) => ops.push(() => { rows.set(r.path, { ...(rows.get(r.path) || {}), ...structuredClone(d) }); }),
+        delete: (r: any) => ops.push(() => { rows.delete(r.path); }),
+      };
+      const out = await fn(tx);
+      ops.forEach(op => op());
+      return out;
+    },
+  };
+  let requestedAmount = 0;
+  let confirmAmount = overridePrice;
+  const fetcher: typeof fetch = async (target, init) => {
+    const payload = JSON.parse(String(init?.body || '{}'));
+    if (String(target).endsWith('/createInvoice')) {
+      requestedAmount = payload.paymentAmount;
+      return json({
+        merchantCode: sandbox.merchantCode, reference: providerReference, statusCode: '00',
+        paymentUrl: `https://app-sandbox.duitku.com/redirect_checkout?reference=${providerReference}`,
+      });
+    }
+    return json({ merchantOrderId: payload.merchantOrderId, reference: providerReference, statusCode: '00', amount: String(confirmAmount) });
+  };
+  const wsRef = docRef(`workspaces/${workspaceId}`);
+  const deps = {
+    database: db, config: sandbox, now: () => now, fetcher,
+    authorize: async () => ({ ...owner, role: 'admin' }) as DecodedIdToken,
+    authorizeWorkspace: async () => ({ user: owner, ref: wsRef, workspace: rows.get(wsRef.path)!, workspaceId }),
+  };
+
+  const wsView = await readWorkspaceBilling(new Request(`${url}?workspaceId=${workspaceId}`), deps);
+  assert.equal(wsView.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, overridePrice);
+
+  const adminView = await readAdminBilling(new Request(url), deps);
+  assert.ok('plans' in adminView && Array.isArray(adminView.plans));
+  assert.equal(adminView.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, overridePrice);
+
+  const created = await beginWorkspaceInvoice(new Request(url, { method: 'POST', body: JSON.stringify({ workspaceId, planId: 'starter_500k' }) }), deps);
+  assert.equal(requestedAmount, overridePrice);
+  assert.equal(created.invoice.amountIdr, overridePrice);
+
+  // Changing global plan price while invoice is pending must not break reconciliation of that pending invoice.
+  rows.set('private_admin_settings/global', {
+    plans: { starter_500k: { dailyDraftLimit: 4, monthlyPublicationLimit: 25, dailyPublicationLimit: null, priceMonthlyIdr: laterPrice } },
+  });
+  confirmAmount = overridePrice;
+  await confirmDuitkuPayment(callback(created.invoice.id, {
+    amount: String(overridePrice),
+    signature: duitkuCallbackSignature(sandbox.merchantCode, String(overridePrice), created.invoice.id, sandbox.key),
+  }), deps);
+  assert.equal(rows.get(`${wsRef.path}/private_billing_invoices/${created.invoice.id}`)?.state, 'paid');
+});
+
 test('emulator billing preserves checkout locks, validates confirmations and applies paid days exactly once', {
   skip: !process.env.FIRESTORE_EMULATOR_HOST,
 }, async () => {

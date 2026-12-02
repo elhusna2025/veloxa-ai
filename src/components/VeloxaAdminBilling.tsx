@@ -10,7 +10,10 @@ import styles from './VeloxaSuperAdmin.module.css';
 const endpoint = '/api/veloxa/admin/billing/';
 const modeLabel = { disabled: 'Pembayaran belum tersedia', sandbox: 'Uji coba Duitku', production: 'Pembayaran Duitku' };
 
-export function VeloxaAdminBilling({ request = veloxaApi }: { request?: typeof veloxaApi }) {
+export function VeloxaAdminBilling({ request = veloxaApi, onOpenPlanSettings }: {
+  request?: typeof veloxaApi;
+  onOpenPlanSettings?: () => void;
+}) {
   const [cursors, setCursors] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -59,7 +62,29 @@ export function VeloxaAdminBilling({ request = veloxaApi }: { request?: typeof v
     </header>
     {!current && <p role="status" className={styles.note}>Memuat data langganan…</p>}
     {current?.error && <p className={styles.error} role="alert">{current.error}</p>}
-    {list && <div className={styles.panel}>
+    {list && <>
+      <section className={styles.panel} aria-labelledby="admin-active-plan-prices-title">
+        <div className={styles.heading}>
+          <div>
+            <h2 id="admin-active-plan-prices-title">Harga paket aktif</h2>
+            <p className={styles.meta}>Berlaku otomatis untuk tagihan Duitku baru, dialog langganan workspace, dan halaman publik.</p>
+          </div>
+          {onOpenPlanSettings && <button type="button" className={styles.button} onClick={onOpenPlanSettings}>Ubah harga &amp; kuota paket</button>}
+        </div>
+        <dl className={styles.quota}>
+          {(list.plans ?? Object.values(SUBSCRIPTION_PLANS).map(plan => ({
+            id: plan.id, priceMonthlyIdr: plan.priceMonthlyIdr, publicationLimit: plan.monthlyPostQuota,
+          }))).map(item => {
+            const spec = SUBSCRIPTION_PLANS[item.id];
+            return <div key={item.id}>
+              <dt>{spec.name}</dt>
+              <dd>{item.priceMonthlyIdr === 0 ? 'Gratis' : formatBillingIdr(item.priceMonthlyIdr)}</dd>
+              <small>{item.publicationLimit} publikasi / {item.id === 'free_trial' ? '7 hari' : '30 hari'}</small>
+            </div>;
+          })}
+        </dl>
+      </section>
+      <div className={styles.panel}>
       <p className={styles.meta}>{modeLabel[list.mode]}</p>
       {list.workspaces.length ? <ul className={styles.list}>
         {list.workspaces.map(item => <li key={item.id}>
@@ -71,7 +96,7 @@ export function VeloxaAdminBilling({ request = veloxaApi }: { request?: typeof v
         <button type="button" className={styles.button} disabled={!cursor} onClick={() => setCursors(value => value.slice(0, -1))}><ArrowLeft size={16} /> Sebelumnya</button>
         <button type="button" className={styles.button} disabled={!list.nextCursor} onClick={() => { if (list.nextCursor) setCursors(value => [...value, list.nextCursor!]); }}>Berikutnya <ArrowRight size={16} /></button>
       </div>}
-    </div>}
+    </div></>}
     {detail && <>
       <div className={styles.panel}>
         <h2>{SUBSCRIPTION_PLANS[detail.workspace.planId].name}</h2>

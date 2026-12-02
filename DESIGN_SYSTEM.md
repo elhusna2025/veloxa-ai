@@ -163,6 +163,8 @@ Layar harus berfungsi pada lebar 390 px dan desktop tanpa overflow halaman. Kart
 - Gunakan kartu ringkas dan daftar yang dapat dibuka untuk hasil per akun; susun satu kolom di ponsel. Status selalu memiliki label teks. Kuota publikasi bulanan dipisahkan dari percobaan pembuatan draf harian.
 - Menjeda satu aturan meminta alasan, membedakan proses yang masih berjalan, dan tidak menjadi tindakan untuk mengirim ulang konten. Simpan jejak tindakan di server.
 - Pengaturan model dan kuota selalu menampilkan cakupannya, seluruh platform atau workspace tertentu. Tampilkan nilai yang diwariskan, kuota efektif, serta perubahan yang belum disimpan.
+- Pengaturan global paket di **Pengaturan AI & kuota** (panel *Harga dan kuota per paket*) mencakup harga langganan 30 hari per paket berbayar (`Rp 10.000 – Rp 100.000.000`, sementara Free Trial tetap `Gratis`) dengan petunjuk format di atas input, validasi sebelum konfirmasi, alasan perubahan wajib, log audit, dan pemulihan revisi 1-klik. Perubahan harga aktif langsung tersinkronisasi ke pembuatan tagihan Duitku baru (tanpa mengubah nominal invoice tertunda yang sudah terbit), dialog langganan workspace, serta kartu & kalkulator halaman publik.
+- Pada **Langganan & biaya**, tampilkan ringkasan **Harga paket aktif** beserta tombol pintas **Ubah harga & kuota paket** yang langsung membuka **Pengaturan AI & kuota** di sidebar Super Admin.
 - Kuota khusus workspace dapat memakai Tanpa batas untuk publikasi harian dan bulanan. Tampilkan status tersebut di workspace tanpa angka sisa atau progress bar kuota; riwayat pemakaian tetap tercatat.
 - Tinjau perubahan beserta cakupan dan alasan sebelum menyimpan. Pemulihan memakai revisi baru dan dicatat bersama waktu, pelaku, dan revisi sumber.
 

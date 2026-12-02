@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowDown, ArrowRight, ArrowUpRight, CalendarDays, Check, Facebook, Instagram, Layers, Palette, Sparkles } from 'lucide-react';
@@ -8,8 +8,10 @@ import { VeloxaSelect } from './VeloxaSelect';
 import { VeloxaWorkflowDemo } from './VeloxaWorkflowDemo';
 import { SUBSCRIPTION_PLANS } from '@/lib/veloxa-engine';
 import { getPlanLocalizedPrice, VELOXA_LOCALES, type VeloxaLocale } from '@/lib/veloxa-i18n';
+import { resolveVeloxaApiUrl } from '@/lib/veloxa-mobile-bridge';
 import { landingCopy } from '@/lib/veloxa-public-copy';
 import { workflowCopy } from '@/lib/veloxa-public-workflow-copy';
+import type { SubscriptionPlanId } from '@/lib/veloxa-types';
 import styles from './VeloxaPublicLanding.module.css';
 
 const images = {
@@ -31,12 +33,14 @@ const initialCosts = {
 const costFields = ['design', 'copy', 'video'] as const;
 const featureIcons = [Palette, Sparkles, CalendarDays] as const;
 
-function CostCalculator({ locale, currency }: { locale: VeloxaLocale; currency: keyof typeof initialCosts }) {
+type LivePlanMap = Partial<Record<SubscriptionPlanId, { priceMonthlyIdr: number; monthlyPublicationLimit: number }>>;
+
+function CostCalculator({ locale, currency, livePlans }: { locale: VeloxaLocale; currency: keyof typeof initialCosts; livePlans: LivePlanMap }) {
   const copy = landingCopy[locale];
   const [costs, setCosts] = useState(initialCosts[currency]);
   const [planId, setPlanId] = useState<(typeof paidPlans)[number]['id']>('starter_500k');
   const currentCost = costFields.reduce((total, field) => total + Number(costs[field]), 0);
-  const planCost = getPlanLocalizedPrice(planId, locale).amount;
+  const planCost = getPlanLocalizedPrice(planId, locale, livePlans[planId]?.priceMonthlyIdr).amount;
   const difference = currentCost - planCost;
   const percent = difference > 0 ? Math.floor(difference * 100 / currentCost) : 0;
   const largestCost = Math.max(currentCost, planCost);
@@ -81,7 +85,7 @@ function CostCalculator({ locale, currency }: { locale: VeloxaLocale; currency: 
           const plan = paidPlans.find(option => option.id === value);
           if (plan) setPlanId(plan.id);
         }}>
-          {paidPlans.map(plan => <option key={plan.id} value={plan.id}>{`${plan.name} · ${format.format(getPlanLocalizedPrice(plan.id, locale).amount)}`}</option>)}
+          {paidPlans.map(plan => <option key={plan.id} value={plan.id}>{`${plan.name} · ${format.format(getPlanLocalizedPrice(plan.id, locale, livePlans[plan.id]?.priceMonthlyIdr).amount)}`}</option>)}
         </VeloxaSelect>
       </div>
       <div className={styles.costResult}>
@@ -111,7 +115,26 @@ export function VeloxaPublicLanding({ locale }: { locale: VeloxaLocale }) {
   const workflow = workflowCopy[locale];
   const localeInfo = VELOXA_LOCALES.find(item => item.code === locale) ?? VELOXA_LOCALES[0];
   const [campaign, setCampaign] = useState(0);
+  const [livePlans, setLivePlans] = useState<LivePlanMap>({});
   const [name, campaignTitle, brief, slides] = copy.campaigns[campaign];
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(resolveVeloxaApiUrl('/api/veloxa/public/pricing/'), { signal: controller.signal, cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null)
+      .then((payload: { ok?: boolean; plans?: Array<{ id: SubscriptionPlanId; priceMonthlyIdr: number; monthlyPublicationLimit: number }> } | null) => {
+        if (controller.signal.aborted || !payload?.ok || !Array.isArray(payload.plans)) return;
+        const mapped: LivePlanMap = {};
+        for (const plan of payload.plans) {
+          if (plan?.id && typeof plan.priceMonthlyIdr === 'number' && typeof plan.monthlyPublicationLimit === 'number') {
+            mapped[plan.id] = { priceMonthlyIdr: plan.priceMonthlyIdr, monthlyPublicationLimit: plan.monthlyPublicationLimit };
+          }
+        }
+        setLivePlans(mapped);
+      })
+      .catch(() => { /* Keep default pricing fallback when offline or unreachable. */ });
+    return () => controller.abort();
+  }, []);
 
   return (
     <div id="veloxa-landing-top" data-testid="veloxa-sales-landing-page" lang={locale} dir={localeInfo.dir} className={styles.landing}>
@@ -131,7 +154,7 @@ export function VeloxaPublicLanding({ locale }: { locale: VeloxaLocale }) {
                 <Link className={`veloxa-button-primary ${styles.roseButton}`} href="/register/">{copy.start}<ArrowRight size={18} aria-hidden="true" /></Link>
                 <a className={styles.textLink} href="/#contoh">{copy.examplesLink}<ArrowDown size={16} aria-hidden="true" /></a>
               </div>
-              <p className={styles.trialNote}><Check size={16} aria-hidden="true" />{copy.trial(new Intl.NumberFormat(locale).format(SUBSCRIPTION_PLANS.free_trial.monthlyPostQuota))}</p>
+              <p className={styles.trialNote}><Check size={16} aria-hidden="true" />{copy.trial(new Intl.NumberFormat(locale).format(livePlans.free_trial?.monthlyPublicationLimit ?? SUBSCRIPTION_PLANS.free_trial.monthlyPostQuota))}</p>
             </div>
             <figure className={styles.heroVisual}>
               <div className={styles.visualOrbit} aria-hidden="true" />
@@ -228,7 +251,7 @@ export function VeloxaPublicLanding({ locale }: { locale: VeloxaLocale }) {
           <div className={`${styles.container} ${styles.section}`}>
             <h2 id="veloxa-savings">{copy.calculator}</h2>
             <p className={styles.lead}>{copy.calculatorLead}</p>
-            <CostCalculator key={localeInfo.currencyCode} locale={locale} currency={localeInfo.currencyCode} />
+            <CostCalculator key={localeInfo.currencyCode} locale={locale} currency={localeInfo.currencyCode} livePlans={livePlans} />
           </div>
         </section>
 
@@ -237,13 +260,14 @@ export function VeloxaPublicLanding({ locale }: { locale: VeloxaLocale }) {
           <div className={styles.pricingGrid}>
             {Object.values(SUBSCRIPTION_PLANS).map((plan, index) => {
               const trial = plan.id === 'free_trial';
-              const price = getPlanLocalizedPrice(plan.id, locale);
+              const price = getPlanLocalizedPrice(plan.id, locale, livePlans[plan.id]?.priceMonthlyIdr);
+              const postQuota = livePlans[plan.id]?.monthlyPublicationLimit ?? plan.monthlyPostQuota;
               return <article key={plan.id} className={trial ? styles.trialPlan : undefined}>
                 <h3>{copy.plans[index]}</h3>
                 <p className={styles.planPrice}>{trial ? copy.free : <bdi>{price.amountFormatted}</bdi>}</p>
                 <p className={styles.pricePeriod}>{price.periodLabel}</p>
                 <p>{copy.planDescriptions[index]}</p>
-                <p className={styles.planQuota}><Check size={17} aria-hidden="true" />{plan.monthlyPostQuota} {copy.publication} {trial ? copy.trialPeriod : copy.monthly}</p>
+                <p className={styles.planQuota}><Check size={17} aria-hidden="true" />{postQuota} {copy.publication} {trial ? copy.trialPeriod : copy.monthly}</p>
                 {trial && <Link className={`veloxa-button-primary ${styles.roseButton}`} href="/register/">{copy.start}<ArrowRight size={17} aria-hidden="true" /></Link>}
               </article>;
             })}

@@ -5,6 +5,8 @@ import { History, Save, X } from 'lucide-react';
 import type {
   AdminModelOverrides, AdminPlanSettings, AdminQuotaOverrides, AdminSettingsUpdate, AdminSettingsView,
 } from '@/lib/admin-settings';
+import { formatBillingIdr } from '@/lib/billing';
+import { SUBSCRIPTION_PLANS } from '@/lib/veloxa-engine';
 import { VeloxaSelect } from './VeloxaSelect';
 import styles from './VeloxaSuperAdmin.module.css';
 import settings from './VeloxaAdminSettings.module.css';
@@ -13,7 +15,10 @@ type RequestSettings = <T>(url: string, init?: RequestInit) => Promise<T>;
 type Change = Omit<AdminSettingsUpdate, 'workspaceId' | 'expectedRevision' | 'reason'>;
 type LimitKey = 'dailyDraftLimit' | 'dailyPublicationLimit' | 'monthlyPublicationLimit';
 type LimitFields = Record<LimitKey, string>;
+type PlanFormFields = LimitFields & { priceMonthlyIdr: string };
 type UnlimitedFields = Record<LimitKey, boolean>;
+const MIN_PAID_PRICE_IDR = 10_000;
+const MAX_PAID_PRICE_IDR = 100_000_000;
 const modelFields = [
   { key: 'scriptModel', label: 'Model naskah & caption' },
   { key: 'imageModel', label: 'Model gambar' },
@@ -31,7 +36,15 @@ const savedLimits = (limits: Partial<Record<LimitKey, number | null>>): LimitFie
   dailyPublicationLimit: String(limits.dailyPublicationLimit ?? ''),
   monthlyPublicationLimit: String(limits.monthlyPublicationLimit ?? ''),
 });
+const defaultPlanPrice = (plan: AdminPlanSettings) =>
+  plan.id === 'free_trial' ? 0 : (plan.priceMonthlyIdr ?? SUBSCRIPTION_PLANS[plan.id].priceMonthlyIdr);
+const savedPlanFields = (plan: AdminPlanSettings): PlanFormFields => ({
+  ...savedLimits(plan),
+  priceMonthlyIdr: String(defaultPlanPrice(plan)),
+});
 const sameLimits = (a: LimitFields, b: LimitFields) => limitFields.every(({ key }) => a[key] === b[key]);
+const validPaidPrice = (value: string) =>
+  /^\d+$/.test(value) && Number(value) >= MIN_PAID_PRICE_IDR && Number(value) <= MAX_PAID_PRICE_IDR;
 const savedUnlimited = (limits: AdminQuotaOverrides): UnlimitedFields => ({
   dailyDraftLimit: limits.dailyDraftLimit === null,
   dailyPublicationLimit: limits.dailyPublicationLimit === null,
@@ -142,7 +155,8 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
   const [models, setModels] = useState<AdminModelOverrides>(data.models);
   const [workspaceLimits, setWorkspaceLimits] = useState<LimitFields>(() => savedLimits(data.scope === 'workspace' ? data.quota : {}));
   const [unlimitedLimits, setUnlimitedLimits] = useState(() => savedUnlimited(data.scope === 'workspace' ? data.quota : {}));
-  const [editedPlans, setEditedPlans] = useState<Record<string, LimitFields>>({});
+  const [editedPlans, setEditedPlans] = useState<Record<string, PlanFormFields>>({});
+  const [priceTouched, setPriceTouched] = useState<Record<string, boolean>>({});
   const [selectedPlanId, setSelectedPlanId] = useState(data.scope === 'global' ? data.plans[0]?.id ?? '' : '');
   const [confirmation, setConfirmation] = useState<Change | null>(null);
   const global = data.scope === 'global';
@@ -156,14 +170,20 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
   const originalWorkspaceLimits = savedLimits(global ? {} : data.quota);
   const originalUnlimited = savedUnlimited(global ? {} : data.quota);
   const workspaceChanged = !global && (!sameLimits(originalWorkspaceLimits, workspaceLimits) || limitFields.some(({key}) => unlimitedLimits[key] !== originalUnlimited[key]));
-  const changedPlans = plans.filter(plan => editedPlans[plan.id] && !sameLimits(savedLimits(plan), editedPlans[plan.id]));
+  const changedPlans = plans.filter(plan => {
+    const edited = editedPlans[plan.id];
+    if (!edited) return false;
+    const saved = savedPlanFields(plan);
+    return !sameLimits(saved, edited) || (plan.id !== 'free_trial' && edited.priceMonthlyIdr !== saved.priceMonthlyIdr);
+  });
   const dirty = modelChanged || workspaceChanged || changedPlans.length > 0;
   const invalidWorkspace = !global && limitFields.some(({ key }) => !unlimitedLimits[key] && !!workspaceLimits[key] && !validLimit(key, workspaceLimits[key]));
+  const invalidPlanPrice = changedPlans.find(plan => plan.id !== 'free_trial' && !validPaidPrice(editedPlans[plan.id].priceMonthlyIdr));
   const invalidPlan = changedPlans.find(plan => limitFields.some(({ key }) => {
     const value = editedPlans[plan.id][key];
     return key === 'dailyPublicationLimit' ? !!value && !validLimit(key, value) : !validLimit(key, value);
   }));
-  const invalid = unavailableSelection || invalidWorkspace || !!invalidPlan;
+  const invalid = unavailableSelection || invalidWorkspace || !!invalidPlanPrice || !!invalidPlan;
   useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
 
@@ -185,8 +205,12 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
   };
   const planUpdate = (plan: AdminPlanSettings) => {
     const values = editedPlans[plan.id];
+    const saved = savedPlanFields(plan);
     return {
       id: plan.id,
+      ...(plan.id !== 'free_trial' && values.priceMonthlyIdr !== saved.priceMonthlyIdr
+        ? { priceMonthlyIdr: Number(values.priceMonthlyIdr) }
+        : {}),
       dailyDraftLimit: Number(values.dailyDraftLimit),
       dailyPublicationLimit: values.dailyPublicationLimit ? Number(values.dailyPublicationLimit) : null,
       monthlyPublicationLimit: Number(values.monthlyPublicationLimit),
@@ -196,8 +220,20 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
     ...changedModelFields.map(({ key, label }) => `${label} · ${models[key] ?? data.defaultModels[key]}`),
     ...(workspaceChanged ? limitFields.filter(({ key }) => workspaceLimits[key] !== originalWorkspaceLimits[key] || unlimitedLimits[key] !== originalUnlimited[key]).map(({ key, label }) =>
       `${label} · ${unlimitedLimits[key] ? 'Tanpa batas' : workspaceLimits[key] || 'Ikuti paket'}`) : []),
-    ...changedPlans.flatMap(plan => limitFields.filter(({ key }) => editedPlans[plan.id][key] !== savedLimits(plan)[key]).map(({ key, label }) =>
-      `${plan.label} · ${label} · ${editedPlans[plan.id][key] || 'Tanpa batas'}`)),
+    ...changedPlans.flatMap(plan => {
+      const edited = editedPlans[plan.id];
+      const saved = savedPlanFields(plan);
+      const items: string[] = [];
+      if (plan.id !== 'free_trial' && edited.priceMonthlyIdr !== saved.priceMonthlyIdr && validPaidPrice(edited.priceMonthlyIdr)) {
+        items.push(`${plan.label} · Harga per 30 hari · ${formatBillingIdr(Number(edited.priceMonthlyIdr))}`);
+      }
+      for (const { key, label } of limitFields) {
+        if (edited[key] !== saved[key]) {
+          items.push(`${plan.label} · ${label} · ${edited[key] || 'Tanpa batas'}`);
+        }
+      }
+      return items;
+    }),
   ];
 
   return <>
@@ -239,21 +275,57 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
         {unavailableSelection && <p role="status" className={styles.note}>Ganti model yang sudah tidak tersedia atau pilih model bawaan sebelum menyimpan pengaturan model.</p>}
       </section>
       <section className={styles.panel} aria-labelledby="admin-limit-settings-title">
-        <h2 id="admin-limit-settings-title">{global ? 'Kuota per paket' : 'Kuota khusus workspace'}</h2>
+        <h2 id="admin-limit-settings-title">{global ? 'Harga dan kuota per paket' : 'Kuota khusus workspace'}</h2>
         <p className={styles.meta}>Batas 0 menahan pembuatan draf atau publikasi baru sesuai jenis kuota.</p>
         {global ? <>
-          <p className={styles.description}>Isi batas draf harian dan publikasi bulanan. Batas publikasi harian boleh dikosongkan.</p>
+          <p className={styles.description}>Atur harga langganan per 30 hari serta batas draf harian dan publikasi. Batas publikasi harian boleh dikosongkan.</p>
           <div className={settings.planPicker}>
             <label htmlFor="admin-settings-plan">Pilih paket</label>
             <VeloxaSelect id="admin-settings-plan" value={selectedPlanId} onValueChange={id => {
               const plan = plans.find(item => item.id === id);
               if (plan) setSelectedPlanId(plan.id);
             }}>
-              {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.label}</option>)}
+              {plans.map(plan => {
+                const price = defaultPlanPrice(plan);
+                return <option key={plan.id} value={plan.id}>{`${plan.label} · ${price === 0 ? 'Gratis' : formatBillingIdr(price)}`}</option>;
+              })}
             </VeloxaSelect>
           </div>
-          {selectedPlan && <LimitInputs values={editedPlans[selectedPlan.id] ?? savedLimits(selectedPlan)}
-            onChange={(key, value) => setEditedPlans(current => ({ ...current, [selectedPlan.id]: { ...(current[selectedPlan.id] ?? savedLimits(selectedPlan)), [key]: value } }))} />}
+          {selectedPlan && <>
+            <div className={`${settings.field} mt-4 max-w-[24rem]`}>
+              <label htmlFor="admin-plan-price">Harga per 30 hari (IDR)</label>
+              <p id="admin-plan-price-hint" className={styles.meta}>
+                {selectedPlan.id === 'free_trial'
+                  ? 'Paket uji coba selalu gratis (Rp 0).'
+                  : 'Angka bulat Rupiah tanpa titik (Rp 10.000 – Rp 100.000.000).'}
+              </p>
+              <input
+                id="admin-plan-price"
+                aria-describedby="admin-plan-price-hint"
+                aria-invalid={selectedPlan.id !== 'free_trial' && !!priceTouched[selectedPlan.id] && !validPaidPrice((editedPlans[selectedPlan.id] ?? savedPlanFields(selectedPlan)).priceMonthlyIdr) || undefined}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={9}
+                disabled={selectedPlan.id === 'free_trial'}
+                value={selectedPlan.id === 'free_trial' ? '0' : (editedPlans[selectedPlan.id] ?? savedPlanFields(selectedPlan)).priceMonthlyIdr}
+                onBlur={() => setPriceTouched(current => ({ ...current, [selectedPlan.id]: true }))}
+                onChange={event => setEditedPlans(current => ({
+                  ...current,
+                  [selectedPlan.id]: {
+                    ...(current[selectedPlan.id] ?? savedPlanFields(selectedPlan)),
+                    priceMonthlyIdr: event.target.value,
+                  },
+                }))}
+              />
+            </div>
+            <LimitInputs values={editedPlans[selectedPlan.id] ?? savedPlanFields(selectedPlan)}
+              onChange={(key, value) => setEditedPlans(current => ({
+                ...current,
+                [selectedPlan.id]: { ...(current[selectedPlan.id] ?? savedPlanFields(selectedPlan)), [key]: value },
+              }))} />
+          </>}
+          {invalidPlanPrice && <p role="status" className={styles.error}>Periksa harga untuk {invalidPlanPrice.label}. Gunakan angka bulat Rp 10.000 hingga Rp 100.000.000.</p>}
           {invalidPlan && <p role="status" className={styles.error}>Periksa angka kuota untuk {invalidPlan.label}. Maksimal 10.000 per hari dan 1.000.000 per bulan.</p>}
         </> : <>
           <p className={styles.description}>Batas ini berlaku untuk seluruh bisnis di workspace. Kosongkan kolom untuk mengikuti paket.</p>

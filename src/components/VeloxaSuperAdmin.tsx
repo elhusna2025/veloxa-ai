@@ -304,7 +304,7 @@ export function VeloxaSuperAdmin({ onWorkspace, onSignOut, request = veloxaApi }
     settings: 'Pengaturan AI & kuota', workspaceSettings: 'Pengaturan workspace', billing: 'Langganan & biaya', integrations: 'Integrasi' };
   const sub = { overview: 'Lihat kesehatan platform dan pekerjaan yang perlu ditangani.', workspaces: 'Temukan workspace, paket, dan bisnis yang dikelola.',
     workspace: 'Periksa kuota, koneksi bisnis, dan hasil Otonom.', operations: 'Periksa status slot, hasil per akun, dan jadwal percobaan ulang.',
-    settings: 'Atur model bawaan, batas paket, dan riwayat perubahan platform.',
+    settings: 'Atur model bawaan, harga & batas paket, serta riwayat perubahan platform.',
     workspaceSettings: 'Atur model dan kuota khusus untuk workspace ini.',
     integrations: 'Periksa akun Meta dan kampanye untuk setiap workspace.' };
   const data = result?.data;
@@ -406,7 +406,7 @@ export function VeloxaSuperAdmin({ onWorkspace, onSignOut, request = veloxaApi }
         setNotice(restored ? 'Pengaturan dipulihkan sebagai revisi baru.' : 'Pengaturan tersimpan.');
         load();
       }} />}
-    {view === 'billing' && <VeloxaAdminBilling request={request} />}
+    {view === 'billing' && <VeloxaAdminBilling request={request} onOpenPlanSettings={() => navigate('settings')} />}
     {view === 'integrations' && <VeloxaAdminIntegrations request={request} />}
     {view === 'operations' && <VeloxaAdminIncidents request={request} open={open} refresh={refresh} />}
     {ops && <div className={styles.split}>

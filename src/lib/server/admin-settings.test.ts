@@ -4,7 +4,10 @@ import { deleteApp, initializeApp } from 'firebase-admin/app';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
-import { adminQuotaRefs, getAdminSettings, resolveAdminModels, resolveAdminQuota, updateAdminSettings } from './admin-settings';
+import {
+  adminQuotaRefs, getAdminSettings, readPublicPlanPricing, resolveAdminModels,
+  resolveAdminPlanPriceIdr, resolveAdminQuota, updateAdminSettings,
+} from './admin-settings';
 import { ApiError } from './http';
 
 const url = 'http://localhost/api/veloxa/admin/settings/';
@@ -90,6 +93,67 @@ test('workspace publication null is returned as unlimited, scoped and audited wi
   assert.equal(values.get('workspaces/ws/publish_usage/2026-11')?.count, 50);
   assert.equal(values.get('workspaces/ws/publish_daily_usage/2026-11-20')?.count, 10);
   assert.deepEqual(values.get('private_admin_settings/global'), globalBefore);
+});
+
+test('global plan prices validate bounds, preserve omitted prices on quota edits, audit changes, and restore cleanly', async () => {
+  const values = new Map<string, Record<string, any>>();
+  const snapshot = (path: string) => ({ id: path.split('/').at(-1), exists: values.has(path), data: () => values.get(path), get: (key: string) => values.get(path)?.[key] });
+  const collection = (path: string): any => ({
+    doc: (id: string) => document(`${path}/${id}`),
+    orderBy: () => ({ startAt: () => ({ limit: () => ({ get: async () => ({ docs: [...values.keys()]
+      .filter(key => key.startsWith(path + '/') && !key.slice(path.length + 1).includes('/')).map(snapshot) }) }) }) }),
+  });
+  const document = (path: string): any => ({ path, get: async () => snapshot(path), collection: (name: string) => collection(`${path}/${name}`) });
+  const database = {
+    collection,
+    runTransaction: async (action: (tx: any) => Promise<unknown>) => action({
+      get: (ref: any) => ref.get(),
+      set: (ref: any, data: any) => values.set(ref.path, structuredClone(data)),
+      create: (ref: any, data: any) => { assert.equal(values.has(ref.path), false); values.set(ref.path, structuredClone(data)); },
+    }),
+  };
+  const deps = { authorize, database: database as never, now: () => 1_794_600_000_000 };
+
+  assert.equal(resolveAdminPlanPriceIdr('free_trial', { plans: { free_trial: { dailyDraftLimit: 6, monthlyPublicationLimit: 20, dailyPublicationLimit: null, priceMonthlyIdr: 99_000 } } }), 0);
+  assert.equal(resolveAdminPlanPriceIdr('starter_500k', { plans: { starter_500k: { dailyDraftLimit: 3, monthlyPublicationLimit: 20, dailyPublicationLimit: null, priceMonthlyIdr: 399_000 } } }), 399_000);
+
+  await assert.rejects(updateAdminSettings(patch({
+    expectedRevision: 0,
+    plans: [{ id: 'free_trial', priceMonthlyIdr: 50_000, dailyDraftLimit: 6, monthlyPublicationLimit: 20, dailyPublicationLimit: null }],
+  }), deps), { name: 'ZodError' });
+  await assert.rejects(updateAdminSettings(patch({
+    expectedRevision: 0,
+    plans: [{ id: 'starter_500k', priceMonthlyIdr: 9_999, dailyDraftLimit: 3, monthlyPublicationLimit: 20, dailyPublicationLimit: null }],
+  }), deps), { name: 'ZodError' });
+  await assert.rejects(updateAdminSettings(patch({
+    expectedRevision: 0,
+    plans: [{ id: 'pro_1500k', priceMonthlyIdr: 100_000_001, dailyDraftLimit: 12, monthlyPublicationLimit: 90, dailyPublicationLimit: null }],
+  }), deps), { name: 'ZodError' });
+
+  assert.deepEqual(await updateAdminSettings(patch({
+    expectedRevision: 0,
+    plans: [{ id: 'starter_500k', priceMonthlyIdr: 399_000, dailyDraftLimit: 3, monthlyPublicationLimit: 25, dailyPublicationLimit: null }],
+  }), deps), { revision: 1 });
+
+  const afterPrice = await getAdminSettings(new Request(url), deps);
+  assert.equal(afterPrice.scope, 'global');
+  assert.equal(afterPrice.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, 399_000);
+  assert.ok(afterPrice.audit[0]?.changes?.some(entry => /Veloxa Starter · Harga per 30 hari: Rp\s?500\.000 → Rp\s?399\.000/.test(entry)));
+  const publicPlans = await readPublicPlanPricing(database as never);
+  assert.deepEqual(publicPlans.find(p => p.id === 'starter_500k'), { id: 'starter_500k', priceMonthlyIdr: 399_000, monthlyPublicationLimit: 25 });
+
+  assert.deepEqual(await updateAdminSettings(patch({
+    expectedRevision: 1,
+    plans: [{ id: 'starter_500k', dailyDraftLimit: 4, monthlyPublicationLimit: 30, dailyPublicationLimit: null }],
+  }), deps), { revision: 2 });
+  const afterQuotaOnly = await getAdminSettings(new Request(url), deps);
+  assert.equal(afterQuotaOnly.scope, 'global');
+  assert.equal(afterQuotaOnly.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, 399_000);
+
+  assert.deepEqual(await updateAdminSettings(patch({ expectedRevision: 2, restoreRevision: 0 }), deps), { revision: 3 });
+  const restored = await getAdminSettings(new Request(url), deps);
+  assert.equal(restored.scope, 'global');
+  assert.equal(restored.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, 500_000);
 });
 
 test('settings revisions are scoped, audited, concurrency-safe and restorable without changing usage', {

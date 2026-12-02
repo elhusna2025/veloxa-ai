@@ -127,6 +127,12 @@ async function run() {
       const healthJson = await health.json();
       assert.equal(healthJson.ok, true);
       assert.equal(healthJson.maintenance, false);
+      const pricing = await context.request.get(`${base}/api/veloxa/public/pricing/`);
+      assert.equal(pricing.status(), 200);
+      const pricingJson = await pricing.json();
+      assert.equal(pricingJson.ok, true);
+      assert.equal(pricingJson.plans.length, 4);
+      assert.equal(pricingJson.plans.find((p: { id: string }) => p.id === 'free_trial')?.priceMonthlyIdr, 0);
     });
     await check('maintenance screen renders on desktop and mobile 390px with keyboard focus', async () => {
       await page.setViewportSize({ width: 1440, height: 960 });

@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_PLANS } from './veloxa-engine';
 import type { SubscriptionPlanId } from './veloxa-types';
 
 export type VeloxaLocale = 'id' | 'en' | 'es' | 'ar' | 'ja' | 'ko';
@@ -96,6 +97,7 @@ export function saveVeloxaLocale(locale: VeloxaLocale): void {
 export function getPlanLocalizedPrice(
   planId: SubscriptionPlanId,
   locale: VeloxaLocale,
+  overrideIdr?: number,
 ): { amount: number; amountFormatted: string; periodLabel: string } {
   const prices: Record<
     SubscriptionPlanId,
@@ -134,7 +136,37 @@ export function getPlanLocalizedPrice(
       ko: { amount: 139000, amountFormatted: '₩139,000', periodLabel: '/월' },
     },
   };
-  return prices[planId][locale];
+  const base = prices[planId][locale];
+  const baseIdr = SUBSCRIPTION_PLANS[planId].priceMonthlyIdr;
+  if (
+    planId === 'free_trial' ||
+    typeof overrideIdr !== 'number' ||
+    !Number.isFinite(overrideIdr) ||
+    overrideIdr <= 0 ||
+    overrideIdr === baseIdr ||
+    baseIdr <= 0
+  ) {
+    return base;
+  }
+  const amount = locale === 'id' ? Math.round(overrideIdr) : Math.max(1, Math.round(base.amount * (overrideIdr / baseIdr)));
+  const currencyByLocale: Record<VeloxaLocale, { formatLocale: string; currency: string }> = {
+    id: { formatLocale: 'id-ID', currency: 'IDR' },
+    en: { formatLocale: 'en-US', currency: 'USD' },
+    es: { formatLocale: 'en-US', currency: 'USD' },
+    ar: { formatLocale: 'en-US', currency: 'USD' },
+    ja: { formatLocale: 'ja-JP', currency: 'JPY' },
+    ko: { formatLocale: 'ko-KR', currency: 'KRW' },
+  };
+  const cfg = currencyByLocale[locale];
+  return {
+    amount,
+    amountFormatted: new Intl.NumberFormat(cfg.formatLocale, {
+      style: 'currency',
+      currency: cfg.currency,
+      maximumFractionDigits: 0,
+    }).format(amount),
+    periodLabel: base.periodLabel,
+  };
 }
 
 export interface VeloxaLandingCopy {

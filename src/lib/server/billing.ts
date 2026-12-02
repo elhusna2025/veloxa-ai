@@ -5,7 +5,7 @@ import { PAID_ACCESS_DAYS, type AdminBillingDetail, type AdminBillingList, type 
 import { effectiveWorkspacePlan, storedWorkspacePlan } from '../subscription';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import type { SubscriptionPlanId } from '../veloxa-types';
-import { adminQuotaRefs, resolveAdminQuota } from './admin-settings';
+import { adminQuotaRefs, resolveAdminPlanPriceIdr, resolveAdminQuota } from './admin-settings';
 import { requirePlatformOperator, requireUser, requireWorkspace, workspaceIdSchema } from './auth';
 import { wibMonth } from './clock';
 import { checkDuitkuInvoice, createDuitkuInvoice, duitkuConfig, duitkuPaymentUrl, merchantOrderIdSchema, parseDuitkuCallback, type DuitkuConfig } from './duitku';
@@ -40,6 +40,16 @@ const runtimeConfig = (deps: Dependencies) => deps.config === undefined ? duitku
 const invoiceDocs = (ref: DocumentReference) => ref.collection('private_billing_invoices');
 const checkoutRef = (ref: DocumentReference, mode: DuitkuConfig['mode']) => ref.collection('private_billing_state').doc(`checkout_${mode}`);
 const monthlyPayments = (ref: DocumentReference, at: number) => ref.collection('private_billing_monthly').doc(wibMonth(new Date(at)));
+const planIds = Object.keys(SUBSCRIPTION_PLANS) as SubscriptionPlanId[];
+
+function resolvePlanPublicationLimit(
+  id: SubscriptionPlanId,
+  globalData?: Record<string, unknown>,
+  workspaceData?: Record<string, unknown>,
+): number {
+  const override = resolveAdminQuota(id, globalData, workspaceData).monthlyPublicationLimit;
+  return override !== undefined && override !== null ? override : SUBSCRIPTION_PLANS[id].monthlyPostQuota;
+}
 
 function billable(deps: Dependencies) {
   const config = runtimeConfig(deps);
@@ -87,9 +97,13 @@ async function workspaceBilling(ref: DocumentReference, workspace: Record<string
       const invoice = invoiceSchema.safeParse(doc.data());
       return invoice.success && invoice.data.workspaceId === ref.id ? [projectInvoice(doc.id, invoice.data, canPay || !actorUid ? config : null, now, canPay)] : [];
     }),
-    plans: (Object.keys(SUBSCRIPTION_PLANS) as SubscriptionPlanId[]).map(id => {
+    plans: planIds.map(id => {
       const override = resolveAdminQuota(id, globalPolicy.data(), workspacePolicy.data()).monthlyPublicationLimit;
-      return { id, publicationLimit: override !== undefined ? override : SUBSCRIPTION_PLANS[id].monthlyPostQuota };
+      return {
+        id,
+        priceMonthlyIdr: resolveAdminPlanPriceIdr(id, globalPolicy.data()),
+        publicationLimit: override !== undefined ? override : SUBSCRIPTION_PLANS[id].monthlyPostQuota,
+      };
     }),
   };
 }
@@ -109,11 +123,22 @@ export async function readAdminBilling(request: Request, deps: Dependencies = {}
   if (!query.has('workspaceId')) {
     const cursor = query.has('cursor') ? workspaceIdSchema.parse(query.get('cursor')) : null;
     const ordered = collection.orderBy(FieldPath.documentId());
-    const page = await (cursor ? ordered.startAfter(cursor) : ordered)
-      .select('name', 'subscriptionPlanId', 'subscriptionPaidUntilMs').limit(pageSize + 1).get();
+    const [page, globalPolicy] = await Promise.all([
+      (cursor ? ordered.startAfter(cursor) : ordered)
+        .select('name', 'subscriptionPlanId', 'subscriptionPaidUntilMs').limit(pageSize + 1).get(),
+      adminQuotaRefs(db, '_', 'free_trial').plan.get(),
+    ]);
     const docs = page.docs.slice(0, pageSize);
-    return { mode: runtimeConfig(deps)?.mode ?? 'disabled', workspaces: docs.map(doc => billingWorkspace(doc.id, doc.data(), now)),
-      nextCursor: page.size > pageSize ? docs.at(-1)!.id : null };
+    return {
+      mode: runtimeConfig(deps)?.mode ?? 'disabled',
+      workspaces: docs.map(doc => billingWorkspace(doc.id, doc.data(), now)),
+      nextCursor: page.size > pageSize ? docs.at(-1)!.id : null,
+      plans: planIds.map(id => ({
+        id,
+        priceMonthlyIdr: resolveAdminPlanPriceIdr(id, globalPolicy.data()),
+        publicationLimit: resolvePlanPublicationLimit(id, globalPolicy.data()),
+      })),
+    };
   }
   const ref = collection.doc(workspaceIdSchema.parse(query.get('workspaceId')));
   const workspace = (await ref.get()).data();
@@ -149,10 +174,8 @@ export async function beginWorkspaceInvoice(request: Request, deps: Dependencies
   const invoiceRef = invoiceDocs(ref).doc(id);
   const now = (deps.now || Date.now)();
   const plan = SUBSCRIPTION_PLANS[input.planId];
-  const invoice = { workspaceId: ref.id, ownerUid: user.uid, planId: input.planId, mode: config.mode,
-    amountIdr: plan.priceMonthlyIdr, state: 'creating', createdAt: now, expiresAt: now + expiryMinutes * 60_000 } as const;
-  await db.runTransaction(async tx => {
-    const [workspace, existing] = await tx.getAll(ref, checkout);
+  const amountIdr = await db.runTransaction(async tx => {
+    const [workspace, existing, globalPolicy] = await tx.getAll(ref, checkout, adminQuotaRefs(db, ref.id, input.planId).plan);
     if (workspace.get('ownerUid') !== user.uid) throw new ApiError(403, 'Hanya pemilik workspace dapat membuat tagihan.');
     const current = billingWorkspace(ref.id, workspace.data()!, now);
     if (config.mode === 'production' && (current.state === 'legacy' || current.state === 'active' && current.planId !== input.planId)) {
@@ -168,13 +191,17 @@ export async function beginWorkspaceInvoice(request: Request, deps: Dependencies
         (prev.data.state === 'creating' && !prev.data.reference && now >= prev.data.expiresAt);
       if (!stale) throw new ApiError(409, 'Ada tagihan yang menunggu. Periksa tagihan tersebut sebelum membuat yang baru.', 'checkout_in_progress');
     }
+    const resolvedAmountIdr = resolveAdminPlanPriceIdr(input.planId, globalPolicy.data());
+    const invoice = { workspaceId: ref.id, ownerUid: user.uid, planId: input.planId, mode: config.mode,
+      amountIdr: resolvedAmountIdr, state: 'creating', createdAt: now, expiresAt: now + expiryMinutes * 60_000 } as const;
     tx.create(invoiceRef, invoice);
     tx.create(db.collection('private_billing_order_index').doc(id), { workspaceId: ref.id });
     tx.set(checkout, { invoiceId: id });
+    return resolvedAmountIdr;
   });
 
   // A lost response does not prove that Duitku failed to create the invoice.
-  const created = await createDuitkuInvoice(config, { id, amountIdr: invoice.amountIdr, planName: plan.name, email: email.data, now, expiryMinutes }, deps.fetcher);
+  const created = await createDuitkuInvoice(config, { id, amountIdr, planName: plan.name, email: email.data, now, expiryMinutes }, deps.fetcher);
   await db.runTransaction(async tx => {
     const stored = invoiceSchema.parse((await tx.get(invoiceRef)).data());
     if (stored.reference && stored.reference !== created.reference) throw new ApiError(409, 'Referensi tagihan perlu diperiksa.');

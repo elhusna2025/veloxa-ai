@@ -98,9 +98,10 @@ export function VeloxaBillingDialog({ workspaceId, open, onClose, onPlan, reques
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {data.plans.map(item => {
               const plan = SUBSCRIPTION_PLANS[item.id];
+              const priceIdr = item.priceMonthlyIdr ?? plan.priceMonthlyIdr;
               return <button type="button" key={plan.id} data-testid={`select-plan-btn-${plan.id}`} aria-pressed={selection === plan.id} disabled={!canSelect}
                 onClick={() => setSelected(plan.id)} className={`rounded-lg border p-4 text-left ${selection === plan.id ? 'border-[#bd416e] bg-[#faf2f5]' : 'border-neutral-200 bg-white'}`}>
-                <strong>{plan.name}</strong><p className="mt-1 text-base">{formatBillingIdr(plan.priceMonthlyIdr)}{plan.priceMonthlyIdr > 0 && ` / ${PAID_ACCESS_DAYS} hari`}</p>
+                <strong>{plan.name}</strong><p className="mt-1 text-base">{priceIdr === 0 ? 'Gratis' : `${formatBillingIdr(priceIdr)} / ${PAID_ACCESS_DAYS} hari`}</p>
                 <p className="mt-1 text-sm text-neutral-600">{item.publicationLimit === null ? 'Publikasi tanpa batas' : `${item.publicationLimit} publikasi per bulan`}</p>
               </button>;
             })}

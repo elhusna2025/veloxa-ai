@@ -17,6 +17,7 @@ export type AdminQuotaOverrides = {
 export type AdminPlanSettings = {
   id: SubscriptionPlanId;
   label: string;
+  priceMonthlyIdr: number;
   dailyDraftLimit: number;
   monthlyPublicationLimit: number;
   dailyPublicationLimit: number | null;
@@ -59,6 +60,6 @@ export type AdminSettingsUpdate = {
   reason: string;
   models?: AdminModelOverrides;
   quota?: AdminQuotaOverrides;
-  plans?: Omit<AdminPlanSettings, 'label'>[];
+  plans?: Array<Omit<AdminPlanSettings, 'label' | 'priceMonthlyIdr'> & { priceMonthlyIdr?: number }>;
   restoreRevision?: number;
 };

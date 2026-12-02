@@ -18,14 +18,28 @@ const modelsSchema = z.object({
 }).strict();
 const dayLimit = z.number().int().min(0).max(10_000);
 const monthLimit = z.number().int().min(0).max(1_000_000);
+const paidPriceIdr = z.number().int().min(10_000).max(100_000_000);
 const workspaceQuotaSchema = z.object({
   dailyDraftLimit: dayLimit.nullable().optional(),
   dailyPublicationLimit: dayLimit.nullable().optional(),
   monthlyPublicationLimit: monthLimit.nullable().optional(),
 }).strict();
 const planIdSchema = z.enum(['free_trial', 'starter_500k', 'growth_1000k', 'pro_1500k']);
-const planQuotaSchema = z.object({ dailyDraftLimit: dayLimit, dailyPublicationLimit: dayLimit.nullable(), monthlyPublicationLimit: monthLimit }).strict();
-const planSchema = planQuotaSchema.extend({ id: planIdSchema });
+const planQuotaSchema = z.object({
+  dailyDraftLimit: dayLimit,
+  dailyPublicationLimit: dayLimit.nullable(),
+  monthlyPublicationLimit: monthLimit,
+  priceMonthlyIdr: z.number().int().min(0).max(100_000_000).optional(),
+}).strict();
+const planSchema = planQuotaSchema.extend({ id: planIdSchema }).superRefine((value, ctx) => {
+  if (value.priceMonthlyIdr === undefined) return;
+  if (value.id === 'free_trial' && value.priceMonthlyIdr !== 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['priceMonthlyIdr'], message: 'Paket Free Trial harus tetap gratis (Rp 0).' });
+  }
+  if (value.id !== 'free_trial' && !paidPriceIdr.safeParse(value.priceMonthlyIdr).success) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['priceMonthlyIdr'], message: 'Harga paket berbayar harus antara Rp 10.000 dan Rp 100.000.000.' });
+  }
+});
 const revisionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
 const changeSchema = z.object({
   workspaceId: workspaceIdSchema.optional(),
@@ -67,10 +81,41 @@ function parseWorkspaceQuota(value: unknown): AdminQuotaOverrides {
   return parsed.success ? parsed.data : {};
 }
 
-function parsePlanQuota(plans: unknown, id: SubscriptionPlanId) {
+function parsePlanQuota(plans: unknown, id: SubscriptionPlanId): PlanQuota | undefined {
   if (!plans || typeof plans !== 'object' || !Object.hasOwn(plans, id)) return undefined;
   const parsed = planQuotaSchema.safeParse((plans as Data)[id]);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) return undefined;
+  const { priceMonthlyIdr, ...quota } = parsed.data;
+  if (id !== 'free_trial' && priceMonthlyIdr !== undefined && paidPriceIdr.safeParse(priceMonthlyIdr).success) {
+    return { ...quota, priceMonthlyIdr };
+  }
+  return quota;
+}
+
+export function resolveAdminPlanPriceIdr(id: SubscriptionPlanId, planData?: Data): number {
+  if (id === 'free_trial') return 0;
+  return parsePlanQuota(planData?.plans, id)?.priceMonthlyIdr ?? SUBSCRIPTION_PLANS[id].priceMonthlyIdr;
+}
+
+export interface PublicPlanPricing {
+  id: SubscriptionPlanId;
+  priceMonthlyIdr: number;
+  monthlyPublicationLimit: number;
+}
+
+export async function readPublicPlanPricing(database?: Firestore): Promise<PublicPlanPricing[]> {
+  let planData: Data | undefined;
+  try {
+    const snap = await settingsRef(database ?? adminDb()).get();
+    planData = snap.data();
+  } catch {
+    // Fall back safely to code defaults when Firestore is unreachable or unconfigured locally.
+  }
+  return planIds.map(id => ({
+    id,
+    priceMonthlyIdr: resolveAdminPlanPriceIdr(id, planData),
+    monthlyPublicationLimit: parsePlanQuota(planData?.plans, id)?.monthlyPublicationLimit ?? SUBSCRIPTION_PLANS[id].monthlyPostQuota,
+  }));
 }
 
 export function resolveAdminQuota(id: SubscriptionPlanId, planData?: Data, workspaceData?: Data): AdminQuotaOverrides {
@@ -124,6 +169,7 @@ function planSettings(id: SubscriptionPlanId, stored?: PlanQuota): AdminPlanSett
   const plan = SUBSCRIPTION_PLANS[id];
   return {
     id, label: plan.name,
+    priceMonthlyIdr: id === 'free_trial' ? 0 : (stored?.priceMonthlyIdr ?? plan.priceMonthlyIdr),
     dailyDraftLimit: stored?.dailyDraftLimit ?? plan.maxPostsPerDay * 3,
     dailyPublicationLimit: stored?.dailyPublicationLimit ?? null,
     monthlyPublicationLimit: stored?.monthlyPublicationLimit ?? plan.monthlyPostQuota,
@@ -131,6 +177,8 @@ function planSettings(id: SubscriptionPlanId, stored?: PlanQuota): AdminPlanSett
 }
 
 const readRevision = (value: unknown) => revisionSchema.safeParse(value).data ?? 0;
+const idrFormat = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+const formatIdr = (value: number) => (value === 0 ? 'Gratis' : idrFormat.format(value));
 
 function describeChanges(before: SettingsState, after: SettingsState, workspace: boolean): string[] {
   const changes: string[] = [];
@@ -141,15 +189,23 @@ function describeChanges(before: SettingsState, after: SettingsState, workspace:
   for (const key of modelKeys) {
     if (before.models[key] !== after.models[key]) changes.push(`${modelLabels[key]} · ${before.models[key] ?? inherited} → ${after.models[key] ?? inherited}`);
   }
-  type QuotaValues = Partial<Record<keyof PlanQuota, number | null>>;
+  type QuotaKey = keyof typeof quotaLabels;
+  type QuotaValues = Partial<Record<QuotaKey, number | null>>;
   const quotaChanges = (oldQuota: QuotaValues, newQuota: QuotaValues, prefix = '') => {
-    for (const key of Object.keys(quotaLabels) as (keyof PlanQuota)[]) {
+    for (const key of Object.keys(quotaLabels) as QuotaKey[]) {
       if (oldQuota[key] !== newQuota[key]) changes.push(`${prefix}${quotaLabels[key]} · ${format(oldQuota[key])} → ${format(newQuota[key])}`);
     }
   };
   if (workspace) quotaChanges(before.quota, after.quota);
   else {
-    for (const id of planIds) quotaChanges(planSettings(id, before.plans[id]), planSettings(id, after.plans[id]), SUBSCRIPTION_PLANS[id].name + ' · ');
+    for (const id of planIds) {
+      const prev = planSettings(id, before.plans[id]);
+      const next = planSettings(id, after.plans[id]);
+      if (prev.priceMonthlyIdr !== next.priceMonthlyIdr) {
+        changes.push(`${SUBSCRIPTION_PLANS[id].name} · Harga per 30 hari: ${formatIdr(prev.priceMonthlyIdr)} → ${formatIdr(next.priceMonthlyIdr)}`);
+      }
+      quotaChanges(prev, next, SUBSCRIPTION_PLANS[id].name + ' · ');
+    }
   }
   return changes;
 }
@@ -214,7 +270,10 @@ export async function updateAdminSettings(request: Request, deps: Dependencies =
     let next = { ...before, models: input.models ?? before.models, quota: input.quota ?? before.quota };
     if (input.plans) {
       next.plans = { ...before.plans };
-      for (const { id, ...quota } of input.plans) next.plans[id] = quota;
+      for (const { id, priceMonthlyIdr, ...quota } of input.plans) {
+        const resolvedPrice = id === 'free_trial' ? undefined : (priceMonthlyIdr ?? before.plans[id]?.priceMonthlyIdr);
+        next.plans[id] = resolvedPrice === undefined ? quota : { ...quota, priceMonthlyIdr: resolvedPrice };
+      }
     }
     const restore = input.restoreRevision !== undefined;
     if (restore) {

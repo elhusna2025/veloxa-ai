@@ -35,7 +35,7 @@ export interface WorkspaceBilling {
   canPay: boolean;
   invoices: BillingInvoice[];
   checkoutPending: boolean;
-  plans: Array<{ id: SubscriptionPlanId; publicationLimit: number | null }>;
+  plans: Array<{ id: SubscriptionPlanId; priceMonthlyIdr?: number; publicationLimit: number | null }>;
   publication: PublicationQuota;
   generation: GenerationQuota;
 }
@@ -48,6 +48,7 @@ export interface AdminBillingList {
   mode: BillingMode;
   workspaces: BillingWorkspace[];
   nextCursor: string | null;
+  plans?: Array<{ id: SubscriptionPlanId; priceMonthlyIdr: number; publicationLimit: number }>;
 }
 
 export const invoiceStates: Record<InvoiceState, string> = {
