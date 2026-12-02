@@ -136,6 +136,7 @@ export function scheduledReelsCheckpoint(
   const scriptFile = 'script.json';
   const voiceFile = 'voice-v2.bin';
   const heroVideoFile = 'hero-motion-v1.mp4';
+  const sceneVideoFile = (index: number) => (index === 0 ? heroVideoFile : `scene-motion-v1-${index}.mp4`);
   // A checkpoint contains the rendered type as well as the photo. A new render
   // must use the current type across every scene, even during a rolling deploy.
   const frameFile = (index: number, version = 8) => `frame-v${version}-${index}.bin`;
@@ -214,23 +215,31 @@ export function scheduledReelsCheckpoint(
       }
       return voice;
     },
-    async heroVideo(generate: () => Promise<{ mp4: Buffer; model: string }>): Promise<{ mp4: Buffer; model: string }> {
+    async sceneVideo(index: number, generate: () => Promise<{ mp4: Buffer; model: string }>): Promise<{ mp4: Buffer; model: string }> {
+      if (!Number.isInteger(index) || index < 0 || index >= REELS_SPEC.sceneCount) {
+        throw new RangeError('Indeks adegan video motion Reels tidak valid.');
+      }
+      const name = sceneVideoFile(index);
       const videoModel = source.models?.videoModel ?? DEFAULT_CONTENT_MODELS.videoModel;
-      const cached = resuming ? await read(heroVideoFile, maxHeroVideoBytes, heroVideoStorageTimeoutMs) : null;
+      const cached = resuming ? await read(name, maxHeroVideoBytes, heroVideoStorageTimeoutMs) : null;
       if (cached && cached.length >= 256 && cached.subarray(4, 8).toString('ascii') === 'ftyp') {
         return { mp4: cached, model: videoModel };
       }
       const generated = await generate();
       if (generated.model === videoModel && generated.mp4.length >= 256 && generated.mp4.length <= maxHeroVideoBytes) {
-        await write(heroVideoFile, generated.mp4, 'video/mp4', heroVideoStorageTimeoutMs);
+        await write(name, generated.mp4, 'video/mp4', heroVideoStorageTimeoutMs);
       }
       return generated;
+    },
+    heroVideo(generate: () => Promise<{ mp4: Buffer; model: string }>): Promise<{ mp4: Buffer; model: string }> {
+      return this.sceneVideo(0, generate);
     },
     async remove() {
       const frames = Array.from({ length: REELS_SPEC.sceneCount }, (_, index) =>
         [frameFile(index), ...[7, 6, 5, 4, 3, 2].map(version => frameFile(index, version))],
       ).flat();
-      await withinStorageBudget(() => Promise.allSettled([scriptFile, ...frames, voiceFile, heroVideoFile].map(async name => {
+      const videos = Array.from({ length: REELS_SPEC.sceneCount }, (_, index) => sceneVideoFile(index));
+      await withinStorageBudget(() => Promise.allSettled([scriptFile, ...frames, voiceFile, ...videos].map(async name => {
         await file(name).delete({ ignoreNotFound: true });
       })));
     },

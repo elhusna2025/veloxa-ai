@@ -88,7 +88,8 @@ function fixture() {
     recoverScheduledReelsArtwork?: NonNullable<Parameters<typeof createSocialContent>[1]>['recoverScheduledReelsArtwork'];
     generateVoice?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateVoice'];
     generateHeroMotion?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateHeroMotion'];
-    reelsMotionMode?: 'standard' | 'hero_ai';
+    reelsMotionMode?: 'standard' | 'hero_ai' | 'full_ai';
+    selectedConnectionIds?: string[];
     renderVideo?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderVideo'];
     topic?: string;
     sourceAssetId?: string;
@@ -98,7 +99,7 @@ function fixture() {
     onProgress?: (event: { stage: string }) => void;
     generate?: NonNullable<Parameters<typeof createSocialContent>[1]>['generate'];
     renderImage?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderImage'];
-  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic || 'Promo akhir pekan', format: options.format || 'short_video', ...(options.reelsMotionMode ? { reelsMotionMode: options.reelsMotionMode } : {}), ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
+  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic ?? 'Promo akhir pekan', format: options.format || 'short_video', ...(options.reelsMotionMode ? { reelsMotionMode: options.reelsMotionMode } : {}), ...(options.selectedConnectionIds ? { selectedConnectionIds: options.selectedConnectionIds } : {}), ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
     authorize: authorize as never, storage: storage as never, onProgress: options.onProgress, source: options.source,
     verifyArtwork: options.verifyArtwork ?? (async () => {}),
     recoverScheduledReelsArtwork: options.recoverScheduledReelsArtwork,
@@ -831,4 +832,99 @@ test('Hero Motion AI animates scene 0, preserves quota on provider error, and bl
   // 4. Standard Reels mode remains available even after monthly Hero Motion quota is exhausted.
   const standardFallback = await f.create({ reelsMotionMode: 'standard' });
   assert.equal(standardFallback.draft.reelsMotionMode, undefined);
+});
+
+test('Full Motion AI animates all 4 scenes, consumes 4 credits, enforces remaining credits, and records aiCost', async () => {
+  const f = fixture();
+  const ws = f.database.values.get(f.ref.path)!;
+  ws.subscriptionPlanId = 'starter_500k';
+  ws.subscriptionPaidUntilMs = Date.now() + 14 * 86_400_000;
+  f.database.values.set(f.ref.path, ws);
+
+  const fakeClipMp4 = Buffer.concat([Buffer.from('00000018', 'hex'), Buffer.from('ftypmp42'), Buffer.alloc(512, 3)]);
+  let motionCalls = 0;
+  let videoLayerCount = 0;
+
+  const fullResult = await f.create({
+    reelsMotionMode: 'full_ai',
+    generate: async input => {
+      const built = generateBrandContentDraft(input);
+      built.videoScenes = Array.from({ length: 4 }, (_, index) => ({ sceneNumber: index + 1, timeRange: `${index * 5}:00`, visualDirection: `Adegan ${index + 1}`, voiceover: 'Mulai dari satu topik, kerjakan latihan, lalu pahami kesalahan sebelum mencoba lagi.', textOverlay: `Langkah ${index + 1}` }));
+      return { draft: built, engineMode: 'openai_live' };
+    },
+    generateHeroMotion: async () => {
+      motionCalls++;
+      return { mp4: fakeClipMp4, model: 'veo-3.1-fast-generate-001' };
+    },
+    renderVideo: async params => {
+      videoLayerCount = params.motionLayers?.filter(layer => Boolean(layer.video)).length ?? 0;
+      for (let i = 0; i < 4; i++) assert.deepEqual(params.motionLayers?.[i]?.video, fakeClipMp4);
+      return {
+        mp4: Buffer.from('mock-full-motion-mp4'),
+        poster: await sharp({ create: { width: 720, height: 1280, channels: 3, background: '#ffffff' } }).jpeg().toBuffer(),
+        width: 720, height: 1280, durationSeconds: 26, mimeType: 'video/mp4',
+      };
+    },
+  });
+
+  assert.equal(motionCalls, 4);
+  assert.equal(videoLayerCount, 4);
+  assert.equal(fullResult.draft.reelsMotionMode, 'full_ai');
+  assert.equal(fullResult.videoMotionQuota?.used, 4);
+  assert.equal(fullResult.videoMotionQuota?.monthlyLimit, 5);
+  assert.ok(fullResult.draft.aiCost);
+  assert.equal(fullResult.draft.aiCost?.items.find(item => item.stage === 'video_motion')?.quantityLabel, '4 klip × 6 dtk');
+  assert.ok((fullResult.draft.aiCost?.totalIdr ?? 0) > 35_000);
+
+  // Only 1 credit remains on Starter (4/5 used), so another Full Motion AI fails before calling AI.
+  let blockedCalls = 0;
+  await assert.rejects(
+    f.create({
+      reelsMotionMode: 'full_ai',
+      generate: async () => { blockedCalls++; throw new Error('Should not run'); },
+      generateHeroMotion: async () => { blockedCalls++; return { mp4: fakeClipMp4, model: 'veo-3.1-fast-generate-001' }; },
+    }),
+    (err: unknown) => err instanceof ApiError && err.status === 429 && err.code === 'monthly_video_motion_quota_exhausted',
+  );
+  assert.equal(blockedCalls, 0);
+
+  // Hero Motion AI (1 credit) still succeeds using the final 1 credit (5/5).
+  const finalHero = await f.create({
+    reelsMotionMode: 'hero_ai',
+    generateHeroMotion: async () => ({ mp4: fakeClipMp4, model: 'veo-3.1-fast-generate-001' }),
+  });
+  assert.equal(finalHero.draft.reelsMotionMode, 'hero_ai');
+  assert.equal(finalHero.videoMotionQuota?.used, 5);
+});
+
+test('selected real IG/FB account overrides personal workspace owner name without breaking fingerprint', async () => {
+  const f = fixture();
+  const ws = f.database.values.get(f.ref.path)!;
+  const snap = JSON.parse(ws.snapshotJson);
+  snap.brand.businessName = 'Danu Saputra';
+  ws.snapshotJson = JSON.stringify(snap);
+  f.database.values.set(f.ref.path, ws);
+  f.database.values.set(`${f.ref.path}/private_meta_connections/facebook`, {
+    channel: 'facebook', accountId: '100', pageId: '100', accountName: 'Students FEST', handle: 'Students FEST', encryptedToken: 'test', expiresAt: Date.now() + 60_000,
+  });
+  f.database.values.set(`${f.ref.path}/private_meta_connections/instagram`, {
+    channel: 'instagram', accountId: '200', pageId: '100', accountName: 'students_fest', handle: '@students_fest', encryptedToken: 'test', expiresAt: Date.now() + 60_000,
+  });
+
+  let agentBrandName = '';
+  let receivedTopic = '';
+  const result = await f.create({
+    topic: '',
+    generate: async input => {
+      agentBrandName = input.brand.businessName;
+      receivedTopic = input.customTopic || '';
+      const built = generateBrandContentDraft(input);
+      built.videoScenes = Array.from({ length: 4 }, (_, index) => ({ sceneNumber: index + 1, timeRange: `${index * 5}:00`, visualDirection: `Adegan ${index + 1}`, voiceover: 'Mulai dari satu topik, kerjakan latihan, lalu pahami kesalahan sebelum mencoba lagi.', textOverlay: index === 0 ? `Mengenal ${input.brand.businessName}` : `Langkah ${index + 1}` }));
+      return { draft: built, engineMode: 'openai_live' };
+    },
+  });
+
+  assert.equal(agentBrandName, 'Students FEST');
+  assert.match(receivedTopic, /Students FEST/);
+  assert.ok(!result.draft.visualText?.includes('Danu Saputra'));
 });

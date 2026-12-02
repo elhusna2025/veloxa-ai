@@ -6,7 +6,7 @@ export type SocialChannelId = 'instagram' | 'facebook' | 'tiktok' | 'youtube_sho
 
 export type ContentFormat = 'carousel' | 'single_post' | 'short_video';
 
-export type ReelsMotionMode = 'standard' | 'hero_ai';
+export type ReelsMotionMode = 'standard' | 'hero_ai' | 'full_ai';
 
 export type BusinessCategory =
   | 'cafe_fnb'
@@ -224,8 +224,10 @@ export interface ContentDraft {
   videoScenes?: VideoSceneSpec[];
   videoDurationSeconds?: number;
   voiceoverModel?: string;
+  reelsVoice?: string;
   reelsMotionMode?: ReelsMotionMode;
   videoMotionModel?: string;
+  aiCost?: import('./content-cost').DraftCostSummary;
   usedStyleReferenceId?: string;
   usedRealAssetIds: string[];
   referenceInstruction?: string;

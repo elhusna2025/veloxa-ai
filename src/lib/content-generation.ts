@@ -7,7 +7,7 @@ export interface GenerationProgress { stage: GenerationStage }
 export interface GenerationFeedback { status: 'running' | 'success' | 'error'; stage: GenerationStage; message?: string; requestId?: string; uncertain?: boolean }
 export const GENERATION_LABELS: Record<GenerationStage, string> = {
   sync: 'Menyimpan profil bisnis', validation: 'Memeriksa akun dan kuota', references: 'Memuat foto referensi', script: 'Menyusun naskah dan caption',
-  images: 'Membuat visual konten', media: 'Membuat visual dan voiceover', video_motion: 'Menganimasikan adegan pembuka dengan AI', voiceover: 'Membuat voiceover',
+  images: 'Membuat visual konten', media: 'Membuat visual dan voiceover', video_motion: 'Menganimasikan adegan dengan Video Motion AI', voiceover: 'Membuat voiceover',
   compositing: 'Menata teks dan aset asli', rendering: 'Merangkai video Reels', saving: 'Menyimpan draf dan media',
 };
 export function isGenerationStage(value: unknown): value is GenerationStage { return typeof value === 'string' && (GENERATION_STAGES as readonly string[]).includes(value); }

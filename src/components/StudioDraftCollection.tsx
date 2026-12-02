@@ -4,6 +4,7 @@ import React, { useMemo, type RefObject } from 'react';
 import { Download, Megaphone, Send, Volume2 } from 'lucide-react';
 import StudioMediaPreview from '@/components/StudioMediaPreview';
 import type { BrandProfile, ContentDraft, SocialChannelId } from '@/lib/veloxa-types';
+import { formatCostIdr, formatCostUsd, resolveDraftCost } from '@/lib/content-cost';
 import { buildRenderedVisualSvgDataUrl } from '@/lib/veloxa-visual-renderer';
 
 export interface ChannelMetaDisplay {
@@ -45,6 +46,7 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
     () => (needsSvgFallback ? buildRenderedVisualSvgDataUrl({ brand, draft, slideIndex: 0 }) : ''),
     [needsSvgFallback, brand, draft],
   );
+  const draftCost = useMemo(() => resolveDraftCost(draft), [draft]);
 
   return (
     <article className="veloxa-panel p-4 sm:p-6">
@@ -73,9 +75,9 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
                   ? `Carousel (${draft.renderedSlides?.length || draft.slides?.length || 0} slide)`
                   : t('Post Tunggal')}
             </span>
-            {draft.format === 'short_video' && draft.reelsMotionMode === 'hero_ai' && (
+            {draft.format === 'short_video' && (draft.reelsMotionMode === 'hero_ai' || draft.reelsMotionMode === 'full_ai') && (
               <span className="rounded-full border border-pink-200 bg-[#faf2f5] px-2.5 py-0.5 text-sm font-medium text-[#682943]">
-                Hero Motion AI
+                {draft.reelsMotionMode === 'full_ai' ? 'Full Motion AI' : 'Hero Motion AI'}
               </span>
             )}
             {draft.usedRealAssetIds.length > 0 && (
@@ -162,6 +164,33 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
               {draft.qualityReview.issues.length} {t('masalah ·')} {draft.qualityReview.repairAttempts} perbaikan
             </p>
           </details>
+
+          {draftCost.items.length > 0 && (
+            <details
+              data-testid={`draft-cost-${draft.id}`}
+              className="rounded-lg border border-neutral-200 bg-white px-4 py-3 text-sm text-neutral-600"
+            >
+              <summary className="cursor-pointer font-medium text-neutral-800 tabular-nums">
+                {t('Estimasi biaya AI ·')} {formatCostIdr(draftCost.totalIdr)} ({formatCostUsd(draftCost.totalUsd)})
+              </summary>
+              <dl className="mt-3 divide-y divide-neutral-100 border-t border-neutral-100 pt-2">
+                {draftCost.items.map(item => (
+                  <div key={item.stage} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+                    <dt className="min-w-0 text-neutral-700">
+                      <span className="font-medium text-neutral-900">{item.label}</span>{' '}
+                      <span className="text-xs text-neutral-500">· {item.quantityLabel} · {item.model}</span>
+                    </dt>
+                    <dd className="shrink-0 font-medium text-neutral-900 tabular-nums">
+                      {formatCostIdr(item.idr)} <span className="text-xs font-normal text-neutral-500">({formatCostUsd(item.usd)})</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-neutral-500">
+                {t('Dihitung dari tarif API model aktif (kurs acuan Rp 16.000/USD).')}
+              </p>
+            </details>
+          )}
 
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium text-neutral-500">{t('Tujuan publikasi:')}</span>

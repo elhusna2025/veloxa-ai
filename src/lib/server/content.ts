@@ -24,8 +24,11 @@ import { generateContentWithSavedAgent } from './content-agent';
 import { generateSocialPostImage, scheduledArtworkCopy, type SocialPostImageParams } from './content-image';
 import { verifyScheduledArtwork, scheduledArtworkRepairFeedback, SCHEDULED_ARTWORK_REVIEW_BUDGET_MS } from './scheduled-artwork-review';
 import { verifyScheduledScript } from './scheduled-script-review';
+import { applySelectedAccountBrand } from '../account-brand-name';
+import { estimateStudioCost, reelsMotionClipCount } from '../content-cost';
+import { youtubeVoiceSchema, type YouTubeProductionSettings } from '../youtube-production';
 import { generateReelsHeroMotion } from './reels-motion';
-import { generateReelsVoiceover, REELS_VOICE_DISCLOSURE } from './reels-voice';
+import { generateReelsVoiceover, REELS_VOICE_DISCLOSURE, resolveWorkspaceYouTubeVoice } from './reels-voice';
 import { resolveAdminModels } from './admin-settings';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
 import { renderReelsVideo } from './reels-renderer';
@@ -71,7 +74,7 @@ export async function uploadBrandPhoto(request: Request) {
   return persistWorkspacePhoto(ref, workspaceId, user.uid, bytes, requestedTitle || file.name.replace(/\.[^.]+$/, '').slice(0, 160),undefined,context.id,kind);
 }
 
-export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), reelsMotionMode: z.enum(['standard', 'hero_ai']).optional(), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
+export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), reelsMotionMode: z.enum(['standard', 'hero_ai', 'full_ai']).optional(), reelsVoice: z.union([z.literal('auto'), youtubeVoiceSchema]).optional(), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
 
 function fitReelsCaption(draft: ContentDraft, overflow: string[]) {
   const maxLength = 2_200;
@@ -155,14 +158,22 @@ export async function createSocialContent(request: Request, dependencies: {
   }
   if (input.sourceAssetId && input.referenceAssetIds?.length) throw new ApiError(400, 'Pilih salah satu jenis sumber visual.');
   if (input.format !== 'single_post' && input.sourceAssetId) throw new ApiError(400, 'Foto Brand Vault belum didukung untuk carousel dan Reels.');
-  if (input.reelsMotionMode === 'hero_ai' && input.format !== 'short_video') throw new ApiError(400, 'Hero Motion AI hanya tersedia untuk format Reels.', 'invalid_reels_motion_mode');
+  const motionClipCount = reelsMotionClipCount(input.reelsMotionMode);
+  if (motionClipCount > 0 && input.format !== 'short_video') throw new ApiError(400, 'Video Motion AI hanya tersedia untuk format Reels.', 'invalid_reels_motion_mode');
   const { ref, workspaceId, workspace, user } = await (dependencies.authorize || requireWorkspace)(request, input.workspaceId);
   const {contexts,context}=await resolveBusinessContext(ref,workspace,input.businessId);
   const savedBrand=context.brand;
   if (!savedBrand || savedBrand.workspaceId !== workspaceId || !savedBrand.businessName) throw new ApiError(409, 'Lengkapi Brand Brain workspace sebelum membuat konten.');
   const fingerprint=await profileFingerprint(savedBrand);
   if(input.expectedProfileFingerprint!==fingerprint)throw new ApiError(409,'Profil bisnis telah berubah di tab atau perangkat lain. Isian topik tetap ada. Muat ulang profil sebelum membuat draf.','profile_conflict');
-  let source;try{source=resolveContentSource(savedBrand,input);}catch(error){throw new ApiError(400,error instanceof Error?error.message:'Pilihan produk tidak valid.','invalid_offering_selection');}
+  const selected = await ref.collection('private_meta_connections').get();
+  const planId = effectiveWorkspacePlan(workspace);
+  const allAccounts = readSocialAccounts(selected.docs);
+  const selectedAccounts=selectDraftAccounts(allAccounts,input.selectedConnectionIds,planId);
+  try{assertBusinessTargets(contexts,context.id,selectedAccounts.map(account=>account.connectionId),input.businessId===undefined&&contexts.length===1&&context.revision===0);}catch(error){throw new ApiError(409,error instanceof Error?error.message:'Akun tidak sesuai bisnis.','business_target_mismatch');}
+  const connections=selectedAccounts.map(publicConnection);
+  const effectiveBrand = applySelectedAccountBrand(savedBrand, selectedAccounts, allAccounts);
+  let source;try{source=resolveContentSource(effectiveBrand,input);}catch(error){throw new ApiError(400,error instanceof Error?error.message:'Pilihan produk tidak valid.','invalid_offering_selection');}
   const {brand,topic}=source;
   let brandPalette:string[];
   try { brandPalette=savedBrandPalette(brand); } catch { throw new ApiError(409,'Periksa palet warna di Profil & aset, lalu simpan ulang.'); }
@@ -170,11 +181,6 @@ export async function createSocialContent(request: Request, dependencies: {
   let businessContext;
   try { businessContext=buildVisualBusinessContext(brand,topic); } catch(error){throw new ApiError(409,error instanceof Error?error.message:'Periksa profil bisnis.','profile_context_invalid');}
   const imageContextParams={businessContext};
-  const selected = await ref.collection('private_meta_connections').get();
-  const planId = effectiveWorkspacePlan(workspace);
-  const selectedAccounts=selectDraftAccounts(readSocialAccounts(selected.docs),input.selectedConnectionIds,planId);
-  try{assertBusinessTargets(contexts,context.id,selectedAccounts.map(account=>account.connectionId),input.businessId===undefined&&contexts.length===1&&context.revision===0);}catch(error){throw new ApiError(409,error instanceof Error?error.message:'Akun tidak sesuai bisnis.','business_target_mismatch');}
-  const connections=selectedAccounts.map(publicConnection);
   if (input.sourceAssetId) {
     const record = (await ref.collection('server_assets').doc(input.sourceAssetId).get()).data();
     if (!isWorkspacePhoto(record, workspaceId) || assetBusiness(record.asset)!==context.id || record.trashedAt) throw new ApiError(404, 'Foto tidak tersedia. Pilih foto lain atau pulihkan dari Sampah.');
@@ -204,11 +210,22 @@ export async function createSocialContent(request: Request, dependencies: {
     : undefined;
   const artworkRepair = scheduledCheckpoint?.artworkRepair || dependencies.studioArtworkRepair;
   const { scriptModel, imageModel, voiceModel, videoModel } = await resolveAdminModels(ref.firestore, workspaceId);
+  const savedYtVoice = input.format === 'short_video'
+    ? await resolveWorkspaceYouTubeVoice(ref, workspaceId, context.id)
+    : null;
+  const effectiveReelsVoice: YouTubeProductionSettings['voice'] | undefined = input.format === 'short_video'
+    ? (!input.reelsVoice || input.reelsVoice === 'auto' ? savedYtVoice!.voice : input.reelsVoice)
+    : undefined;
+  const checkpointVoiceModel = !dependencies.generateVoice && effectiveReelsVoice
+    ? (effectiveReelsVoice === 'achird'
+      ? 'id-ID-Chirp3-HD-Achird'
+      : `${voiceModel || DEFAULT_CONTENT_MODELS.voiceModel}:${effectiveReelsVoice}`)
+    : voiceModel;
   const reelModels = {
     ...(scriptModel && scriptModel !== DEFAULT_CONTENT_MODELS.scriptModel ? { scriptModel } : {}),
     ...(imageModel && imageModel !== DEFAULT_CONTENT_MODELS.imageModel ? { imageModel } : {}),
-    ...(voiceModel && voiceModel !== DEFAULT_CONTENT_MODELS.voiceModel ? { voiceModel } : {}),
-    ...(input.reelsMotionMode === 'hero_ai' && videoModel && videoModel !== DEFAULT_CONTENT_MODELS.videoModel ? { videoModel } : {}),
+    ...(checkpointVoiceModel && checkpointVoiceModel !== DEFAULT_CONTENT_MODELS.voiceModel ? { voiceModel: checkpointVoiceModel } : {}),
+    ...(motionClipCount > 0 && videoModel && videoModel !== DEFAULT_CONTENT_MODELS.videoModel ? { videoModel } : {}),
   };
   const studioReelsStartedAt = input.format === 'short_video' && dependencies.studioJob
     ? (await dependencies.studioJob.get()).data()?.startedAt : undefined;
@@ -223,8 +240,8 @@ export async function createSocialContent(request: Request, dependencies: {
       ...(Object.keys(reelModels).length ? { models: reelModels } : {}),
     })
     : null;
-  if (input.format === 'short_video' && input.reelsMotionMode === 'hero_ai') {
-    await assertVideoMotionQuotaAvailable(ref, workspaceId, planId);
+  if (input.format === 'short_video' && motionClipCount > 0) {
+    await assertVideoMotionQuotaAvailable(ref, workspaceId, planId, undefined, motionClipCount);
   }
   const generationQuota = await reserveGenerationAttempt(ref, workspaceId, planId, scheduledDraft?.quotaJob ?? dependencies.studioJob);
   progress('script');
@@ -530,14 +547,18 @@ export async function createSocialContent(request: Request, dependencies: {
     const sceneLines = draft.videoScenes.map(scene => scene.voiceover.trim());
     const generateVoice = () => (dependencies.generateVoice || generateReelsVoiceover)(
       sceneLines.join(' '),
-      { model: voiceModel, sceneLines },
+      {
+        model: voiceModel,
+        sceneLines,
+        ...(dependencies.generateVoice ? {} : { reelsVoice: effectiveReelsVoice, delivery: savedYtVoice?.delivery }),
+      },
     );
     const results = await Promise.allSettled([
       Promise.allSettled(frames).then(settled => settled.map(frame => {
         if (frame.status === 'rejected') throw frame.reason;
         return frame.value;
       })),
-      scheduledCheckpoint ? scheduledCheckpoint.voice({ sceneLines, model: voiceModel }, generateVoice)
+      scheduledCheckpoint ? scheduledCheckpoint.voice({ sceneLines, model: checkpointVoiceModel }, generateVoice)
         : checkpoint ? checkpoint.voice(generateVoice) : generateVoice(),
     ] as const);
     if(results[0].status==='rejected'&&results[0].reason instanceof GenerationStageError)throw results[0].reason;
@@ -545,24 +566,28 @@ export async function createSocialContent(request: Request, dependencies: {
     if (results[1].status !== 'fulfilled') throw new GenerationStageError(new ApiError(502, 'Voiceover Reels belum dapat dibuat. Silakan coba lagi.', 'reels_media_unavailable'), 'voiceover');
     const renderedFrames = results[0].value;
     const voice = results[1].value;
-    let heroVideoClip: Buffer | undefined;
-    if (input.reelsMotionMode === 'hero_ai') {
+    const sceneVideoClips = new Map<number, Buffer>();
+    if (motionClipCount > 0) {
       progress('video_motion');
-      const runHero = () => (dependencies.generateHeroMotion || generateReelsHeroMotion)({
-        photo: renderedFrames[0].photo,
-        visualDirection: draft.videoScenes![0].visualDirection,
-        brandName: brand.businessName,
-        copyBounds: reelsFrames[0].params.scheduledReelsCopyBounds,
-      }, { model: videoModel });
+      const targetIndices = input.reelsMotionMode === 'full_ai' ? [0, 1, 2, 3] : [0];
       try {
-        const hero = checkpoint ? await checkpoint.heroVideo(runHero) : await runHero();
-        heroVideoClip = hero.mp4;
-        draft.reelsMotionMode = 'hero_ai';
-        draft.videoMotionModel = hero.model;
+        const clips = await Promise.all(targetIndices.map(async sceneIndex => {
+          const runScene = () => (dependencies.generateHeroMotion || generateReelsHeroMotion)({
+            photo: renderedFrames[sceneIndex].photo,
+            visualDirection: draft.videoScenes![sceneIndex].visualDirection,
+            brandName: brand.businessName,
+            copyBounds: reelsFrames[sceneIndex].params.scheduledReelsCopyBounds,
+          }, { model: videoModel });
+          const generatedClip = checkpoint ? await checkpoint.sceneVideo(sceneIndex, runScene) : await runScene();
+          sceneVideoClips.set(sceneIndex, generatedClip.mp4);
+          return generatedClip;
+        }));
+        draft.reelsMotionMode = input.reelsMotionMode;
+        draft.videoMotionModel = clips[0]?.model;
       } catch (error) {
         throw new GenerationStageError(error, 'video_motion');
       }
-      videoMotionQuota = await consumeVideoMotionQuota(ref, workspaceId, planId, draft.id);
+      videoMotionQuota = await consumeVideoMotionQuota(ref, workspaceId, planId, draft.id, undefined, motionClipCount);
     }
     progress('rendering');
     if (scheduledCheckpoint && (dependencies.scheduledRepairBudget?.() ?? Infinity) < 90_000) {
@@ -573,7 +598,7 @@ export async function createSocialContent(request: Request, dependencies: {
     const video = await (dependencies.renderVideo || renderReelsVideo)({
       images: renderedFrames.map(frame => frame.image),
       motionLayers: renderedFrames.map(({ photo, overlay }, index) => ({
-        photo, overlay, ...(index === 0 && heroVideoClip ? { video: heroVideoClip } : {}),
+        photo, overlay, ...(sceneVideoClips.get(index) ? { video: sceneVideoClips.get(index) } : {}),
       })),
       fixedOverlay,
       pcm: voice.pcm, sampleRate: voice.sampleRate,
@@ -588,6 +613,7 @@ export async function createSocialContent(request: Request, dependencies: {
     draft.renderedVideo = { url: storedVideo.url, mimeType: 'video/mp4', width: video.width, height: video.height, durationSeconds: video.durationSeconds, voiceDisclosure: REELS_VOICE_DISCLOSURE };
     draft.videoDurationSeconds = video.durationSeconds;
     draft.voiceoverModel = voice.model;
+    if (effectiveReelsVoice) draft.reelsVoice = effectiveReelsVoice;
     draft.caption = `${draft.caption}\n\n${REELS_VOICE_DISCLOSURE}`;
   } else if (input.format === 'carousel') {
     if (!draft.slides || draft.slides.length !== 5) throw new ApiError(502, 'Agen konten menghasilkan jumlah slide yang tidak valid. Silakan coba lagi.', 'invalid_content_agent_response');
@@ -623,6 +649,18 @@ export async function createSocialContent(request: Request, dependencies: {
     media = await savePublicJpeg(workspaceId, 'renders', bytes, dependencies.storage);
     draft.renderedMedia = { url: media.url, mimeType: 'image/jpeg', width: 1080, height: 1350 };
   }
+  draft.aiCost = estimateStudioCost({
+    format: input.format,
+    reelsMotionMode: draft.reelsMotionMode,
+    reelsVoice: draft.reelsVoice,
+    scriptModel,
+    imageModel,
+    voiceModel: draft.voiceoverModel || voiceModel,
+    videoModel: draft.videoMotionModel || videoModel,
+    hasSourceAsset: Boolean(input.sourceAssetId),
+    scriptChars: draft.videoScenes?.reduce((sum, scene) => sum + scene.voiceover.length, 0),
+    engineMode: generated.engineMode,
+  });
   const targetAccounts = Object.fromEntries(draft.publishTargets.map(target => [target.channel, target.accountId]));
   const targetProviders = Object.fromEntries(selected.docs.map(doc => doc.data() as StoredMetaConnection).filter(connection => draft.targetChannels.includes(connection.channel)).map(connection => [connection.channel, getMetaLoginProvider(connection.loginProvider)]));
   const draftRef=ref.collection('social_drafts').doc(draft.id);
@@ -644,13 +682,14 @@ export async function createSocialContent(request: Request, dependencies: {
 export async function listSocialContent(request: Request, workspaceId: unknown) {
   const { ref, workspace, workspaceId: authorizedWorkspaceId } = await requireWorkspace(request, workspaceId);
   const planId = effectiveWorkspacePlan(workspace);
-  const [docs, publicationQuota, generationQuota, videoMotionQuota] = await Promise.all([
+  const [docs, publicationQuota, generationQuota, videoMotionQuota, preferredVoice] = await Promise.all([
     ref.collection('social_drafts').orderBy('createdAt', 'desc').limit(50).get(),
     readPublicationQuota(ref, planId),
     generationQuotaStatus(ref, authorizedWorkspaceId, planId),
     videoMotionQuotaStatus(ref, authorizedWorkspaceId, planId),
+    resolveWorkspaceYouTubeVoice(ref, authorizedWorkspaceId),
   ]);
-  return { drafts: docs.docs.map(doc => doc.data().draft as ContentDraft), planId, quotaUsed: publicationQuota.used, publicationQuota, generationQuota, videoMotionQuota };
+  return { drafts: docs.docs.map(doc => doc.data().draft as ContentDraft), planId, quotaUsed: publicationQuota.used, publicationQuota, generationQuota, videoMotionQuota, preferredReelsVoice: preferredVoice.voice };
 }
 
 export async function listBrandPhotos(request: Request, workspaceId: unknown, includeTrash = false,selectedBusiness:unknown='primary') {

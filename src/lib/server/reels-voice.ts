@@ -1,8 +1,11 @@
+import type { DocumentReference } from 'firebase-admin/firestore';
 import { recordYouTubeUsage } from './youtube-production-usage';
 import OpenAI from 'openai';
 import { OpenAIRealtimeWS } from 'openai/realtime/ws';
-import { synthesizeAchird, synthesizeAchirdChapter } from './youtube-indonesian-voice';
-import type { YouTubeProductionSettings } from '../youtube-production';
+import { retakeAchirdRate, synthesizeAchird, synthesizeAchirdChapter } from './youtube-indonesian-voice';
+import { paceYouTubeSpeech } from './youtube-speech-pacing';
+import { masterYouTubeNarration } from './youtube-production-renderer';
+import { youtubeDeliveryDefaults, youtubeVoiceSchema, type YouTubeProductionSettings } from '../youtube-production';
 import { ApiError } from './http';
 import { REELS_SPEC, reelsWordCount } from '../reels-spec';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
@@ -50,6 +53,7 @@ interface VoiceDependencies {
   timeoutMs?: number;
   model?: string;
   sceneLines?: readonly string[];
+  reelsVoice?: YouTubeProductionSettings['voice'];
   voice?: 'marin' | 'cedar' | 'coral' | 'ash' | 'sage' | 'shimmer' | 'echo' | 'alloy' | 'ballad' | 'verse';
   delivery?: string;
   referencePcm?: Buffer;
@@ -114,7 +118,194 @@ export async function generateReelsVoiceover(
     lines.join(' ').trim().replace(/\s+/g, ' ') !== script.trim().replace(/\s+/g, ' ')) {
     throw INVALID_SCRIPT_ERROR;
   }
+  if (!deps.createConnection) {
+    return generateReelsYouTubeVoiceover(lines, deps);
+  }
   return generateSceneVoiceover(lines, deps);
+}
+
+export async function resolveWorkspaceYouTubeVoice(
+  ref: DocumentReference,
+  workspaceId: string,
+  businessId = 'primary',
+): Promise<{ voice: YouTubeProductionSettings['voice']; delivery: string }> {
+  const fallback = { voice: 'achird' as YouTubeProductionSettings['voice'], delivery: youtubeDeliveryDefaults['id-ID'] };
+  try {
+    const productionsCol = ref.firestore?.collection?.('private_youtube_productions') as
+      | { where?: (field: string, op: string, value: unknown) => { limit: (n: number) => { get: () => Promise<{ docs: Array<{ data: () => Record<string, unknown> }> }> } } }
+      | undefined;
+    if (productionsCol && typeof productionsCol.where === 'function') {
+      const snap = await productionsCol.where('workspaceId', '==', workspaceId).limit(12).get();
+      const sorted = snap.docs
+        .map(doc => doc.data())
+        .filter(doc => typeof doc === 'object' && doc !== null)
+        .sort((a, b) => {
+          const aMatch = a.businessId === businessId ? 1 : 0;
+          const bMatch = b.businessId === businessId ? 1 : 0;
+          if (aMatch !== bMatch) return bMatch - aMatch;
+          return Number(b.updatedAt || b.createdAt || 0) - Number(a.updatedAt || a.createdAt || 0);
+        });
+      for (const item of sorted) {
+        const settings = isRecord(item.settings) ? item.settings : undefined;
+        const parsedVoice = youtubeVoiceSchema.safeParse(settings?.voice);
+        if (parsedVoice.success) {
+          const lang = settings?.language === 'en-US' ? 'en-US' : 'id-ID';
+          const delivery = typeof settings?.delivery === 'string' && settings.delivery.trim()
+            ? settings.delivery.trim()
+            : youtubeDeliveryDefaults[lang];
+          return { voice: parsedVoice.data, delivery };
+        }
+      }
+    }
+    const prefsCol = ref.collection?.('youtube_language_preferences');
+    if (prefsCol && typeof prefsCol.get === 'function') {
+      const snap = await prefsCol.get();
+      for (const doc of snap.docs) {
+        const data = doc.data();
+        const parsedVoice = youtubeVoiceSchema.safeParse(data?.voice);
+        if (parsedVoice.success) {
+          return { voice: parsedVoice.data, delivery: youtubeDeliveryDefaults['id-ID'] };
+        }
+      }
+    }
+  } catch {
+    // Minimal in-memory Firestore doubles may omit collection queries; fall back cleanly to Achird HD.
+  }
+  return fallback;
+}
+
+function fitReelsSceneDurationFloor(pcm: Buffer, sceneDurations: number[]): { pcm: Buffer; sceneDurations: number[] } {
+  const sampleCounts = sceneDurations.map(seconds => Math.max(1, Math.round(seconds * SAMPLE_RATE)));
+  const currentSamples = sampleCounts.reduce((sum, count) => sum + count, 0);
+  const currentBytes = currentSamples * BYTES_PER_SAMPLE;
+  if (currentBytes > MAX_AUDIO_BYTES) throw SAFE_VOICE_ERROR;
+  if (currentSamples >= MIN_AUDIO_SAMPLES) {
+    return { pcm, sceneDurations };
+  }
+  const extraTotal = MIN_AUDIO_SAMPLES - currentSamples;
+  const parts: Buffer[] = [];
+  let offset = 0;
+  const adjustedDurations = sampleCounts.map((count, index) => {
+    const slice = index === sampleCounts.length - 1
+      ? pcm.subarray(offset)
+      : pcm.subarray(offset, Math.min(pcm.length, offset + count * BYTES_PER_SAMPLE));
+    offset += slice.length;
+    const extra = Math.floor((extraTotal * (index + 1)) / sampleCounts.length) -
+      Math.floor((extraTotal * index) / sampleCounts.length);
+    parts.push(slice, Buffer.alloc(extra * BYTES_PER_SAMPLE));
+    return (slice.length / BYTES_PER_SAMPLE + extra) / SAMPLE_RATE;
+  });
+  return { pcm: Buffer.concat(parts), sceneDurations: adjustedDurations };
+}
+
+export async function generateReelsYouTubeVoiceover(
+  lines: readonly string[],
+  deps: VoiceDependencies = {},
+): Promise<Voiceover> {
+  const script = lines.join(' ');
+  if (!isValidScript(script) || lines.length !== REELS_SPEC.sceneCount ||
+    !lines.every(line => typeof line === 'string' && line.length <= REELS_SPEC.maxSceneVoiceChars && reelsWordCount(line) > 0)) {
+    throw INVALID_SCRIPT_ERROR;
+  }
+
+  const chosenVoice: YouTubeProductionSettings['voice'] = deps.reelsVoice ?? deps.voice ?? 'achird';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 120_000);
+
+  const synthesizeAchirdScenes = async (rate: number) => {
+    const chapter = await synthesizeAchirdChapter([...lines], controller.signal, rate, 'id-ID');
+    if (chapter) return chapter;
+    const takes: Buffer[] = [];
+    const lead = Buffer.alloc(Math.round(0.14 * SAMPLE_RATE) * BYTES_PER_SAMPLE);
+    const tail = Buffer.alloc(Math.round(0.24 * SAMPLE_RATE) * BYTES_PER_SAMPLE);
+    const sceneDurations: number[] = [];
+    for (const line of lines) {
+      const pcm = await synthesizeAchird(line.trim(), controller.signal, rate, 'id-ID');
+      const segment = Buffer.concat([lead, pcm, tail]);
+      takes.push(segment);
+      sceneDurations.push(segment.length / (SAMPLE_RATE * BYTES_PER_SAMPLE));
+    }
+    return { pcm: Buffer.concat(takes), sceneDurations };
+  };
+
+  try {
+    if (chosenVoice === 'achird') {
+      try {
+        let take = await synthesizeAchirdScenes(deps.achirdSpeakingRate ?? 1);
+        let rawSeconds = take.pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
+        if (rawSeconds > REELS_SPEC.maxSourceAudioSeconds - 1) {
+          const fasterRate = retakeAchirdRate(deps.achirdSpeakingRate ?? 1, rawSeconds, 50);
+          take = await synthesizeAchirdScenes(fasterRate);
+          rawSeconds = take.pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE);
+        }
+        if (rawSeconds > REELS_SPEC.maxSourceAudioSeconds) throw SAFE_VOICE_ERROR;
+        const fitted = fitReelsSceneDurationFloor(take.pcm, take.sceneDurations);
+        let mastered: Buffer;
+        try {
+          mastered = await masterYouTubeNarration(fitted.pcm);
+        } catch {
+          mastered = Buffer.from(fitted.pcm);
+          applyNarrationGain(mastered);
+        }
+        return {
+          pcm: mastered,
+          sampleRate: SAMPLE_RATE,
+          transcript: script,
+          model: 'id-ID-Chirp3-HD-Achird',
+          sceneDurations: fitted.sceneDurations,
+          continuousNarration: true,
+        };
+      } catch (error) {
+        if (error === SAFE_VOICE_ERROR) throw error;
+        console.warn(JSON.stringify({
+          event: 'reels_achird_voice_fallback_realtime',
+          reason: error instanceof Error ? error.message.slice(0, 180) : 'achird_unavailable',
+        }));
+      }
+    }
+
+    const realtimeVoice: Exclude<YouTubeProductionSettings['voice'], 'achird'> =
+      chosenVoice === 'achird' ? 'cedar' : chosenVoice;
+    const raw = await generateYouTubeNarration([...lines], {
+      ...deps,
+      voice: realtimeVoice,
+      language: deps.language ?? 'id-ID',
+      delivery: deps.delivery || youtubeDeliveryDefaults['id-ID'],
+      timeoutMs: deps.timeoutMs ?? 120_000,
+    });
+    let paced = {
+      pcm: raw.pcm,
+      sceneDurations: raw.sceneDurations && raw.sceneDurations.length === lines.length
+        ? raw.sceneDurations
+        : lines.map(() => raw.pcm.length / (SAMPLE_RATE * BYTES_PER_SAMPLE * lines.length)),
+    };
+    if (raw.sceneDurations && raw.sceneDurations.length === lines.length) {
+      try {
+        paced = paceYouTubeSpeech(raw.pcm, raw.sceneDurations, [...lines]);
+      } catch {
+        // Retain continuous take timing if strict silence bounds differ slightly on short clips.
+      }
+    }
+    const fitted = fitReelsSceneDurationFloor(paced.pcm, paced.sceneDurations);
+    let mastered: Buffer;
+    try {
+      mastered = await masterYouTubeNarration(fitted.pcm);
+    } catch {
+      mastered = Buffer.from(fitted.pcm);
+      applyNarrationGain(mastered);
+    }
+    return {
+      pcm: mastered,
+      sampleRate: SAMPLE_RATE,
+      transcript: raw.transcript || script,
+      model: `${deps.model ?? REELS_VOICE_MODEL}:${realtimeVoice}`,
+      sceneDurations: fitted.sceneDurations,
+      continuousNarration: true,
+    };
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
 }
 
 function readSmallInteger(words: string[], start: number) {

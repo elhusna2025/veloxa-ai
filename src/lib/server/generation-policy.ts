@@ -144,7 +144,11 @@ export async function assertVideoMotionQuotaAvailable(
   workspaceId: string,
   planId: SubscriptionPlanId,
   at = new Date(),
+  requiredClips = 1,
 ): Promise<VideoMotionQuota> {
+  if (!Number.isSafeInteger(requiredClips) || requiredClips < 1) {
+    throw new ApiError(400, 'Jumlah klip Video Motion AI tidak valid.');
+  }
   const month = wibMonth(at);
   const [workspaceSnap, monthlyLimit, usage] = await Promise.all([
     ref.get(),
@@ -157,8 +161,11 @@ export async function assertVideoMotionQuotaAvailable(
   if (monthlyLimit !== null && isFreeTrialExpired(workspace)) {
     throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
   }
-  if (monthlyLimit !== null && used >= monthlyLimit) {
-    throw new ApiError(429, 'Kuota Hero Motion AI bulan ini sudah terpakai penuh. Pilih Standar Sinematik atau tingkatkan paket.', 'monthly_video_motion_quota_exhausted');
+  if (monthlyLimit !== null && used + requiredClips > monthlyLimit) {
+    const message = requiredClips > 1 && used < monthlyLimit
+      ? `Sisa kuota Video Motion AI bulan ini ${monthlyLimit - used} klip, sedangkan Full Motion AI membutuhkan ${requiredClips} klip. Pilih Hero Motion AI (1 klip), Standar Sinematik, atau tingkatkan paket.`
+      : 'Kuota Hero Motion AI bulan ini sudah terpakai penuh. Pilih Standar Sinematik atau tingkatkan paket.';
+    throw new ApiError(429, message, 'monthly_video_motion_quota_exhausted');
   }
   return { month, monthlyLimit, used };
 }
@@ -169,7 +176,11 @@ export async function consumeVideoMotionQuota(
   planId: SubscriptionPlanId,
   receiptId: string,
   at = new Date(),
+  clips = 1,
 ): Promise<VideoMotionQuota> {
+  if (!Number.isSafeInteger(clips) || clips < 1) {
+    throw new ApiError(400, 'Jumlah klip Video Motion AI tidak valid.');
+  }
   const month = wibMonth(at);
   const safeReceiptId = receiptId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120) || 'motion';
   return ref.firestore.runTransaction(async tx => {
@@ -185,11 +196,14 @@ export async function consumeVideoMotionQuota(
     if (monthlyLimit !== null && isFreeTrialExpired(workspace)) {
       throw new ApiError(402, 'Masa uji coba gratis telah berakhir. Aktifkan paket berbayar untuk melanjutkan.', 'trial_expired');
     }
-    if (monthlyLimit !== null && count >= monthlyLimit) {
-      throw new ApiError(429, 'Kuota Hero Motion AI bulan ini sudah terpakai penuh. Pilih Standar Sinematik atau tingkatkan paket.', 'monthly_video_motion_quota_exhausted');
+    if (monthlyLimit !== null && count + clips > monthlyLimit) {
+      const message = clips > 1 && count < monthlyLimit
+        ? `Sisa kuota Video Motion AI bulan ini ${monthlyLimit - count} klip, sedangkan Full Motion AI membutuhkan ${clips} klip. Pilih Hero Motion AI (1 klip), Standar Sinematik, atau tingkatkan paket.`
+        : 'Kuota Hero Motion AI bulan ini sudah terpakai penuh. Pilih Standar Sinematik atau tingkatkan paket.';
+      throw new ApiError(429, message, 'monthly_video_motion_quota_exhausted');
     }
-    tx.set(usageRef, { count: count + 1 });
-    tx.set(receiptRef, { month, createdAt: at.getTime() });
-    return { month, monthlyLimit, used: count + 1 };
+    tx.set(usageRef, { count: count + clips });
+    tx.set(receiptRef, { month, clips, createdAt: at.getTime() });
+    return { month, monthlyLimit, used: count + clips };
   });
 }

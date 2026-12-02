@@ -6,6 +6,8 @@ import { effectiveWorkspacePlan, storedWorkspacePlan } from '../subscription';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import type { SubscriptionPlanId } from '../veloxa-types';
 import { adminQuotaRefs, resolveAdminPlanPriceIdr, resolveAdminQuota } from './admin-settings';
+import { resolveDraftCost } from '../content-cost';
+import type { ContentDraft } from '../veloxa-types';
 import { requirePlatformOperator, requireUser, requireWorkspace, workspaceIdSchema } from './auth';
 import { wibMonth } from './clock';
 import { checkDuitkuInvoice, createDuitkuInvoice, duitkuConfig, duitkuPaymentUrl, merchantOrderIdSchema, parseDuitkuCallback, type DuitkuConfig } from './duitku';
@@ -148,14 +150,30 @@ export async function readAdminBilling(request: Request, deps: Dependencies = {}
   const next = new Date(`${month}-01T00:00:00Z`);
   next.setUTCMonth(next.getUTCMonth() + 1);
   const end = next.getTime() - 7 * 60 * 60 * 1000;
-  const [data, drafts, payments, review] = await Promise.all([
+  const draftWindowQuery = ref.collection('social_drafts').where('createdAt', '>=', start).where('createdAt', '<', end) as
+    ReturnType<DocumentReference['collection']> & { select?: (...fields: string[]) => { get: () => Promise<{ size: number; docs: Array<{ data: () => { draft?: ContentDraft } }> }> } };
+  const [data, draftSummary, payments, review] = await Promise.all([
     workspaceBilling(ref, workspace, null, deps),
-    ref.collection('social_drafts').where('createdAt', '>=', start).where('createdAt', '<', end).count().get(),
+    typeof draftWindowQuery.select === 'function'
+      ? draftWindowQuery.select('draft').get().then(snap => {
+        let totalIdr = 0;
+        for (const doc of snap.docs) {
+          const draft = doc.data()?.draft;
+          totalIdr += draft ? resolveDraftCost(draft).totalIdr : SUBSCRIPTION_PLANS[effectiveWorkspacePlan(workspace, now)].estimatedApiCostPerPostIdr;
+        }
+        return { savedDrafts: snap.size, estimatedAiIdr: totalIdr };
+      })
+      : draftWindowQuery.count().get().then(snap => {
+        const count = snap.data().count;
+        return {
+          savedDrafts: count,
+          estimatedAiIdr: count * SUBSCRIPTION_PLANS[effectiveWorkspacePlan(workspace, now)].estimatedApiCostPerPostIdr,
+        };
+      }),
     monthlyPayments(ref, now).get(),
     invoiceDocs(ref).where('state', '==', 'needs_review').count().get(),
   ]);
-  const savedDrafts = drafts.data().count;
-  return { ...data, costs: { month, savedDrafts, estimatedAiIdr: savedDrafts * SUBSCRIPTION_PLANS[data.workspace.planId].estimatedApiCostPerPostIdr,
+  return { ...data, costs: { month, savedDrafts: draftSummary.savedDrafts, estimatedAiIdr: draftSummary.estimatedAiIdr,
     paidIdr: payments.get('paidIdr') ?? 0, reviewInvoices: review.data().count } };
 }
 
