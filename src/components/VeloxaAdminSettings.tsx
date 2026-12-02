@@ -13,7 +13,7 @@ import settings from './VeloxaAdminSettings.module.css';
 
 type RequestSettings = <T>(url: string, init?: RequestInit) => Promise<T>;
 type Change = Omit<AdminSettingsUpdate, 'workspaceId' | 'expectedRevision' | 'reason'>;
-type LimitKey = 'dailyDraftLimit' | 'dailyPublicationLimit' | 'monthlyPublicationLimit';
+type LimitKey = 'dailyDraftLimit' | 'dailyPublicationLimit' | 'monthlyPublicationLimit' | 'monthlyVideoMotionLimit';
 type LimitFields = Record<LimitKey, string>;
 type PlanFormFields = LimitFields & { priceMonthlyIdr: string };
 type UnlimitedFields = Record<LimitKey, boolean>;
@@ -23,11 +23,13 @@ const modelFields = [
   { key: 'scriptModel', label: 'Model naskah & caption' },
   { key: 'imageModel', label: 'Model gambar' },
   { key: 'voiceModel', label: 'Model narasi suara' },
+  { key: 'videoModel', label: 'Model gerak video AI' },
 ] as const;
 const limitFields = [
   { key: 'dailyDraftLimit', label: 'Pembuatan draf per hari' },
   { key: 'dailyPublicationLimit', label: 'Publikasi per hari' },
   { key: 'monthlyPublicationLimit', label: 'Publikasi per bulan' },
+  { key: 'monthlyVideoMotionLimit', label: 'Hero Motion AI per bulan' },
 ] as const;
 const dateTime = new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Jakarta' });
 const number = new Intl.NumberFormat('id-ID');
@@ -35,6 +37,7 @@ const savedLimits = (limits: Partial<Record<LimitKey, number | null>>): LimitFie
   dailyDraftLimit: String(limits.dailyDraftLimit ?? ''),
   dailyPublicationLimit: String(limits.dailyPublicationLimit ?? ''),
   monthlyPublicationLimit: String(limits.monthlyPublicationLimit ?? ''),
+  monthlyVideoMotionLimit: String(limits.monthlyVideoMotionLimit ?? ''),
 });
 const defaultPlanPrice = (plan: AdminPlanSettings) =>
   plan.id === 'free_trial' ? 0 : (plan.priceMonthlyIdr ?? SUBSCRIPTION_PLANS[plan.id].priceMonthlyIdr);
@@ -49,13 +52,15 @@ const savedUnlimited = (limits: AdminQuotaOverrides): UnlimitedFields => ({
   dailyDraftLimit: limits.dailyDraftLimit === null,
   dailyPublicationLimit: limits.dailyPublicationLimit === null,
   monthlyPublicationLimit: limits.monthlyPublicationLimit === null,
+  monthlyVideoMotionLimit: limits.monthlyVideoMotionLimit === null,
 });
-const unlimitedLabels = {
+const unlimitedLabels: Record<LimitKey, string> = {
   dailyDraftLimit: 'Tanpa batas pembuatan draf',
   dailyPublicationLimit: 'Tanpa batas publikasi harian',
   monthlyPublicationLimit: 'Tanpa batas publikasi bulanan',
+  monthlyVideoMotionLimit: 'Tanpa batas Hero Motion bulanan',
 };
-const validLimit = (key: LimitKey, value: string) => /^\d+$/.test(value) && Number(value) <= (key === 'monthlyPublicationLimit' ? 1_000_000 : 10_000);
+const validLimit = (key: LimitKey, value: string) => /^\d+$/.test(value) && Number(value) <= (key === 'monthlyPublicationLimit' ? 1_000_000 : key === 'monthlyVideoMotionLimit' ? 100_000 : 10_000);
 const displayLimit = (value: number | null) => value === null ? 'Tanpa batas' : number.format(value);
 
 function LimitInputs({ values, workspace, unlimitedLimits, onUnlimited, onChange }: {
@@ -214,6 +219,9 @@ export function VeloxaAdminSettings({ data, request, endpoint, onDirty, onSaved,
       dailyDraftLimit: Number(values.dailyDraftLimit),
       dailyPublicationLimit: values.dailyPublicationLimit ? Number(values.dailyPublicationLimit) : null,
       monthlyPublicationLimit: Number(values.monthlyPublicationLimit),
+      ...(values.monthlyVideoMotionLimit !== saved.monthlyVideoMotionLimit
+        ? { monthlyVideoMotionLimit: Number(values.monthlyVideoMotionLimit) }
+        : {}),
     };
   };
   const summary = [

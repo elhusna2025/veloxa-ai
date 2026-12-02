@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { z } from 'zod';
 import { REELS_SPEC } from '../reels-spec';
-import type { AdminModelOverrides } from '../admin-settings';
+import { DEFAULT_CONTENT_MODELS, type AdminModelOverrides } from '../admin-settings';
 import { wibDay } from './clock';
 import type { ContentAgentResult } from './content-agent';
 import type { ReelsArtworkFrame } from './content-compositor';
@@ -14,8 +14,10 @@ const checkpointLifetime = 30 * 60_000;
 const checkpointDeleteAfter = 36 * 60_000;
 const checkpointRoot = 'private_reels_checkpoints/';
 const storageTimeoutMs = 2_000;
+const heroVideoStorageTimeoutMs = 10_000;
 const maxScriptBytes = 128 * 1024;
 const maxFrameBytes = 2 * 1024 * 1024;
+const maxHeroVideoBytes = 30 * 1024 * 1024;
 const maxPcmBytes = REELS_SPEC.maxSourceAudioSeconds * 48_000;
 const maxTimingBytes = 256;
 const socialChannel = z.enum(['instagram', 'facebook', 'tiktok', 'youtube_shorts']);
@@ -87,12 +89,12 @@ function validSceneDurations(value: unknown, pcm: Buffer): value is number[] {
     && Math.abs(value.reduce((total, seconds) => total + seconds, 0) - pcm.length / 48_000) < 0.001;
 }
 
-async function withinStorageBudget<T>(operation: () => Promise<T>): Promise<T | null> {
+async function withinStorageBudget<T>(operation: () => Promise<T>, timeoutMs = storageTimeoutMs): Promise<T | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       operation(),
-      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), storageTimeoutMs); }),
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeoutMs); }),
     ]);
   } catch {
     return null;
@@ -133,25 +135,26 @@ export function scheduledReelsCheckpoint(
   const file = (name: string) => bucket().file(`${prefix}${name}`);
   const scriptFile = 'script.json';
   const voiceFile = 'voice-v2.bin';
+  const heroVideoFile = 'hero-motion-v1.mp4';
   // A checkpoint contains the rendered type as well as the photo. A new render
   // must use the current type across every scene, even during a rolling deploy.
   const frameFile = (index: number, version = 8) => `frame-v${version}-${index}.bin`;
   let resuming = false;
-  const read = async (name: string, maxBytes: number) => {
-    const result = await withinStorageBudget(() => file(name).download());
+  const read = async (name: string, maxBytes: number, timeoutMs = storageTimeoutMs) => {
+    const result = await withinStorageBudget(() => file(name).download(), timeoutMs);
     const bytes = result?.[0];
     return bytes && bytes.length > 0 && bytes.length <= maxBytes ? bytes : null;
   };
-  const write = async (name: string, bytes: Buffer, contentType: string) => {
+  const write = async (name: string, bytes: Buffer, contentType: string, timeoutMs = storageTimeoutMs) => {
     const saved = await withinStorageBudget(async () => {
       await file(name).save(bytes, {
         resumable: false,
-        timeout: storageTimeoutMs,
+        timeout: timeoutMs,
         preconditionOpts: { ifGenerationMatch: 0 },
         metadata: { contentType, cacheControl: 'private, no-store' },
       });
       return true;
-    });
+    }, timeoutMs);
     return saved === true;
   };
   return {
@@ -211,11 +214,23 @@ export function scheduledReelsCheckpoint(
       }
       return voice;
     },
+    async heroVideo(generate: () => Promise<{ mp4: Buffer; model: string }>): Promise<{ mp4: Buffer; model: string }> {
+      const videoModel = source.models?.videoModel ?? DEFAULT_CONTENT_MODELS.videoModel;
+      const cached = resuming ? await read(heroVideoFile, maxHeroVideoBytes, heroVideoStorageTimeoutMs) : null;
+      if (cached && cached.length >= 256 && cached.subarray(4, 8).toString('ascii') === 'ftyp') {
+        return { mp4: cached, model: videoModel };
+      }
+      const generated = await generate();
+      if (generated.model === videoModel && generated.mp4.length >= 256 && generated.mp4.length <= maxHeroVideoBytes) {
+        await write(heroVideoFile, generated.mp4, 'video/mp4', heroVideoStorageTimeoutMs);
+      }
+      return generated;
+    },
     async remove() {
       const frames = Array.from({ length: REELS_SPEC.sceneCount }, (_, index) =>
         [frameFile(index), ...[7, 6, 5, 4, 3, 2].map(version => frameFile(index, version))],
       ).flat();
-      await withinStorageBudget(() => Promise.allSettled([scriptFile, ...frames, voiceFile].map(async name => {
+      await withinStorageBudget(() => Promise.allSettled([scriptFile, ...frames, voiceFile, heroVideoFile].map(async name => {
         await file(name).delete({ ignoreNotFound: true });
       })));
     },

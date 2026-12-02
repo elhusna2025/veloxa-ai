@@ -28,5 +28,5 @@
 .audit p { margin-top: .25rem; overflow-wrap: anywhere; }
 .summary { list-style: disc; padding-inline-start: 1.2rem; color: var(--admin-muted); }
 @media (min-width: 760px) {
-  .modelFields, .limitFields, .effective { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .modelFields, .limitFields, .effective { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }

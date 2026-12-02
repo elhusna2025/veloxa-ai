@@ -59,7 +59,7 @@ export async function prepareContentOperation(request: Request, deps: Dependenci
     let writes = Promise.resolve();
     let stage: GenerationProgress['stage'] = 'validation';
     type Result = Awaited<ReturnType<typeof createSocialContent>>;
-    let saved: (Omit<Result, 'generationQuota'> & { generationQuota?: Result['generationQuota'] }) | undefined;
+    let saved: (Omit<Result, 'generationQuota' | 'videoMotionQuota'> & { generationQuota?: Result['generationQuota']; videoMotionQuota?: Result['videoMotionQuota'] }) | undefined;
     try {
       await assertLease();
       // Recheck current business ownership before using any checkpoint.
@@ -92,7 +92,7 @@ export async function prepareContentOperation(request: Request, deps: Dependenci
       }
       await writes;
       await assertLease();
-      await updateJob({ state: 'complete', stage: 'saving', leaseUntil: 0, updatedAt: now(), draftId: saved.draft.id, engineMode: saved.engineMode, ...(saved.generationQuota ? { generationQuota: saved.generationQuota } : {}) });
+      await updateJob({ state: 'complete', stage: 'saving', leaseUntil: 0, updatedAt: now(), draftId: saved.draft.id, engineMode: saved.engineMode, ...(saved.generationQuota ? { generationQuota: saved.generationQuota } : {}), ...(saved.videoMotionQuota ? { videoMotionQuota: saved.videoMotionQuota } : {}) });
       return saved;
     } catch (error) {
       await writes.catch(() => {});
@@ -133,7 +133,7 @@ export async function readContentOperation(request: Request, workspaceId: unknow
   if (record.createdBy !== user.uid && workspace.ownerUid !== user.uid && !isVerifiedAdmin(user)) throw new ApiError(403, 'Proses ini milik pengguna lain.');
   let stored = record.draftId ? (await ref.collection('social_drafts').doc(record.draftId).get()).data() : undefined;
   if (!stored && record.state !== 'failed') stored = (await ref.collection('social_drafts').where('operationId', '==', operationId).limit(1).get()).docs[0]?.data();
-  if (stored?.draft?.workspaceId === ref.id && (stored.draft.businessId || 'primary') === id && stored.operationId === operationId && stored.draft.renderedMedia?.url) return { state: 'complete', stage: 'saving', result: { draft: stored.draft, engineMode: stored.engineMode, ...(record.generationQuota ? { generationQuota: record.generationQuota } : {}) } };
+  if (stored?.draft?.workspaceId === ref.id && (stored.draft.businessId || 'primary') === id && stored.operationId === operationId && stored.draft.renderedMedia?.url) return { state: 'complete', stage: 'saving', result: { draft: stored.draft, engineMode: stored.engineMode, ...(record.generationQuota ? { generationQuota: record.generationQuota } : {}), ...(record.videoMotionQuota ? { videoMotionQuota: record.videoMotionQuota } : {}) } };
   const recoverable = record.body && ['running', 'retrying'].includes(record.state) && Date.now() - record.startedAt < recoveryLifetime;
   if (recoverable) return { state: 'running', stage: record.stage, resume: record.leaseUntil <= Date.now() && !(record.retryAt > Date.now()), operationId };
   if (record.state === 'complete' || record.state === 'uncertain' || record.state === 'retrying' || Date.now() - record.updatedAt > 10 * 60000) return { state: 'uncertain', stage: record.stage, error: 'Hasil proses perlu diperiksa. Muat ulang koleksi konten sebelum membuat ulang.', operationId };

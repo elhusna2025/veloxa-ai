@@ -28,13 +28,13 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     const now = Date.now();
     const ws = { id: 'ws_berez', name: 'Berez ERP', plan: 'Veloxa Free Trial', onboarded: true };
-    const defaults = { scriptModel: 'gpt-6-luna', imageModel: 'gpt-image-2.6-sunburst', voiceModel: 'gpt-realtime-2.1-mini' };
-    const availableModels = { scriptModel: ['gpt-6-luna', 'gpt-6.1-sol'], imageModel: [defaults.imageModel], voiceModel: [defaults.voiceModel] };
+    const defaults = { scriptModel: 'gpt-6-luna', imageModel: 'gpt-image-2.6-sunburst', voiceModel: 'gpt-realtime-2.1-mini', videoModel: 'veo-3.1-fast-generate-001' };
+    const availableModels = { scriptModel: ['gpt-6-luna', 'gpt-6.1-sol'], imageModel: [defaults.imageModel], voiceModel: [defaults.voiceModel], videoModel: [defaults.videoModel, 'veo-3.1-generate-001'] };
     const initialGlobal = {
       scope: 'global' as const, revision: 1, defaultModels: defaults, effectiveModels: defaults, models: {}, availableModels,
       plans: [
-        { id: 'free_trial' as const, label: 'Veloxa Free Trial', priceMonthlyIdr: 0, dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20 },
-        { id: 'starter_500k' as const, label: 'Veloxa Starter', priceMonthlyIdr: 500_000, dailyDraftLimit: 3, dailyPublicationLimit: null, monthlyPublicationLimit: 20 },
+        { id: 'free_trial' as const, label: 'Veloxa Free Trial', priceMonthlyIdr: 0, dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20, monthlyVideoMotionLimit: 1 },
+        { id: 'starter_500k' as const, label: 'Veloxa Starter', priceMonthlyIdr: 500_000, dailyDraftLimit: 3, dailyPublicationLimit: null, monthlyPublicationLimit: 20, monthlyVideoMotionLimit: 5 },
       ],
       audit: [{ id: 'rev-1', actor: 'Operator QA', action: 'update' as const, reason: 'Setelan uji awal.', at: now, revision: 1,
         changes: ['Veloxa Free Trial · Publikasi per bulan: 10 → 20'] }],
@@ -43,7 +43,7 @@ async function run() {
     let workspace: Extract<AdminSettingsView, { scope: 'workspace' }> = {
       scope: 'workspace', workspaceId: ws.id, workspaceName: ws.name, revision: 0,
       defaultModels: defaults, effectiveModels: defaults, models: { voiceModel: 'voice-previous' }, availableModels, quota: {}, audit: [],
-      effectiveQuota: { dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20 },
+      effectiveQuota: { dailyDraftLimit: 6, dailyPublicationLimit: null, monthlyPublicationLimit: 20, monthlyVideoMotionLimit: 1 },
     };
     let conflict = true;
 
@@ -219,6 +219,7 @@ async function run() {
     await priceInput.fill('5000');
     assert.equal(await page.getByRole('button', { name: 'Tinjau perubahan' }).isDisabled(), true);
     await priceInput.fill('399000');
+    await page.getByLabel('Hero Motion AI per bulan', { exact: true }).fill('12');
     await page.getByRole('button', { name: 'Tinjau perubahan' }).click();
     await confirmation.waitFor();
     await confirmation.getByLabel('Alasan perubahan').fill('Promo harga Starter.');
@@ -226,6 +227,7 @@ async function run() {
     await page.getByText('Revisi 4 tersimpan', { exact: true }).waitFor();
     assert.equal(writes[3].plans?.[0]?.id, 'starter_500k');
     assert.equal(writes[3].plans?.[0]?.priceMonthlyIdr, 399_000);
+    assert.equal(writes[3].plans?.[0]?.monthlyVideoMotionLimit, 12);
 
     await openMenu.click();
     await nav.getByRole('button', { name: 'Workspace', exact: true }).click();

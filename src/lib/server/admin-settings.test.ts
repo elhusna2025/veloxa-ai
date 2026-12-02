@@ -77,11 +77,11 @@ test('workspace publication null is returned as unlimited, scoped and audited wi
   const unlimited = await getAdminSettings(new Request(url + '?workspaceId=ws'), deps);
   assert.equal(unlimited.scope, 'workspace');
   assert.deepEqual(unlimited.quota, { monthlyPublicationLimit: null, dailyPublicationLimit: null });
-  assert.deepEqual(unlimited.effectiveQuota, { dailyDraftLimit: 8, monthlyPublicationLimit: null, dailyPublicationLimit: null });
+  assert.deepEqual(unlimited.effectiveQuota, { dailyDraftLimit: 8, monthlyPublicationLimit: null, dailyPublicationLimit: null, monthlyVideoMotionLimit: 1 });
   assert.ok(unlimited.audit[0]?.changes?.includes('Publikasi bulanan · Ikuti paket → Tanpa batas'));
   const other = await getAdminSettings(new Request(url + '?workspaceId=other'), deps);
   assert.equal(other.scope, 'workspace');
-  assert.deepEqual(other.effectiveQuota, { dailyDraftLimit: 8, monthlyPublicationLimit: 30, dailyPublicationLimit: 4 });
+  assert.deepEqual(other.effectiveQuota, { dailyDraftLimit: 8, monthlyPublicationLimit: 30, dailyPublicationLimit: 4, monthlyVideoMotionLimit: 1 });
   await updateAdminSettings(patch({ workspaceId: 'ws', expectedRevision: 1, quota: {} }), deps);
   const inherited = await getAdminSettings(new Request(url + '?workspaceId=ws'), deps);
   assert.equal(inherited.scope, 'workspace');
@@ -154,6 +154,20 @@ test('global plan prices validate bounds, preserve omitted prices on quota edits
   const restored = await getAdminSettings(new Request(url), deps);
   assert.equal(restored.scope, 'global');
   assert.equal(restored.plans.find(p => p.id === 'starter_500k')?.priceMonthlyIdr, 500_000);
+
+  // Also verify videoModel and monthlyVideoMotionLimit settings updates and audit trails.
+  assert.deepEqual(await updateAdminSettings(patch({
+    expectedRevision: 3,
+    models: { videoModel: 'veo-3.1-generate-001' },
+    plans: [{ id: 'starter_500k', dailyDraftLimit: 3, monthlyPublicationLimit: 20, dailyPublicationLimit: null, monthlyVideoMotionLimit: 12 }],
+  }), deps), { revision: 4 });
+  const withMotion = await getAdminSettings(new Request(url), deps);
+  assert.equal(withMotion.scope, 'global');
+  assert.equal(withMotion.effectiveModels.videoModel, 'veo-3.1-generate-001');
+  assert.equal(withMotion.plans.find(p => p.id === 'starter_500k')?.monthlyVideoMotionLimit, 12);
+  const rev4Audit = withMotion.audit.find(entry => entry.revision === 4);
+  assert.ok(rev4Audit?.changes?.includes('Gerak video AI · Bawaan → veo-3.1-generate-001'));
+  assert.ok(rev4Audit?.changes?.includes('Veloxa Starter · Hero Motion bulanan · 5 → 12'));
 });
 
 test('settings revisions are scoped, audited, concurrency-safe and restorable without changing usage', {
@@ -188,7 +202,7 @@ test('settings revisions are scoped, audited, concurrency-safe and restorable wi
     assert.deepEqual(await save({ expectedRevision: 0, plans: [{ id: 'free_trial', dailyDraftLimit: 9, monthlyPublicationLimit: 37, dailyPublicationLimit: 7 }] }), { revision: 1 });
     const inherited = await read(workspaceId);
     assert.equal(inherited.scope, 'workspace');
-    assert.deepEqual(inherited.effectiveQuota, { dailyDraftLimit: null, monthlyPublicationLimit: 37, dailyPublicationLimit: 7 });
+    assert.deepEqual(inherited.effectiveQuota, { dailyDraftLimit: null, monthlyPublicationLimit: 37, dailyPublicationLimit: 7, monthlyVideoMotionLimit: null });
     await assert.rejects(save({ workspaceId, expectedRevision: 0, models: { scriptModel: 'unavailable-model' } }), status(400));
     await assert.rejects(save({ workspaceId: 'missing-workspace', expectedRevision: 0, quota: {} }), status(404));
     const edits = await Promise.allSettled(Array.from({ length: 2 }, () => save({
@@ -199,7 +213,7 @@ test('settings revisions are scoped, audited, concurrency-safe and restorable wi
     assert.ok(failed && status(409)(failed.reason));
     const scoped = await read(workspaceId);
     assert.equal(scoped.scope, 'workspace');
-    assert.deepEqual(scoped.effectiveQuota, { dailyDraftLimit: 2, monthlyPublicationLimit: 12, dailyPublicationLimit: 7 });
+    assert.deepEqual(scoped.effectiveQuota, { dailyDraftLimit: 2, monthlyPublicationLimit: 12, dailyPublicationLimit: 7, monthlyVideoMotionLimit: null });
     assert.deepEqual(await resolveAdminModels(database, workspaceId), { scriptModel: 'gpt-6.1-sol' });
     assert.deepEqual(await resolveAdminModels(database, otherId), {});
     delete process.env.VELOXA_ADMIN_SCRIPT_MODELS;

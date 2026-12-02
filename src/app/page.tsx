@@ -15,7 +15,7 @@ import { withConnectionPlaceholders } from '@/lib/social-account-identity';
 import type { CarouselPlan } from '@/lib/carousel-plan';
 import { VeloxaStudioModePicker } from '@/components/VeloxaStudioModePicker';
 import { consumeYouTubeUploadReturnIntent } from '@/lib/youtube-upload-client';
-import { ContentGenerationError, type GenerationQuota, type GenerationFeedback, type GenerationStage } from '@/lib/content-generation';
+import { ContentGenerationError, type GenerationQuota, type GenerationFeedback, type GenerationStage, type VideoMotionQuota } from '@/lib/content-generation';
 import type { PublicationQuota } from '@/lib/server/publication-quota';
 import { useRouter } from 'next/navigation';
 import {
@@ -79,6 +79,7 @@ import type {
   EventCampaign,
   MetaAdCampaignPlan,
   MetaAdsAccountConnection,
+  ReelsMotionMode,
   SocialChannelId,
   SubscriptionPlanId,
   VeloxaRole,
@@ -178,8 +179,10 @@ export default function VeloxaAiPlatformPage() {
   const [studioOfferingIds,setStudioOfferingIds]=useState<string[]>([]);
   const [studioContentIntent,setStudioContentIntent]=useState<ContentIntent>('auto');
   const [studioFormat, setStudioFormat] = useState<ContentFormat>('single_post');
+  const [reelsMotionMode, setReelsMotionMode] = useState<ReelsMotionMode>('standard');
   const [isCreatingContent, setIsCreatingContent] = useState(false);
   const [generationQuota, setGenerationQuota] = useState<GenerationQuota | null>(null);
+  const [videoMotionQuota, setVideoMotionQuota] = useState<VideoMotionQuota | null>(null);
   const [generationFeedback, setGenerationFeedback] = useState<GenerationFeedback | null>(null);
   const generationAttempt = useRef<object | null>(null);
   const hydrationEpoch = useRef(0);
@@ -191,7 +194,7 @@ export default function VeloxaAiPlatformPage() {
   const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([]);
   const [referenceInstruction, setReferenceInstruction] = useState('');
   const [referenceRoles, setReferenceRoles] = useState<ContentReferenceRoles>({});
-  useEffect(() => { setSelectedReferenceIds([]); setReferenceRoles({}); setReferenceInstruction('');setStudioTopic('');setStudioSourceMode('manual');setStudioOfferingIds([]);setStudioContentIntent('auto');setProfileDirty(false);setProfileBusy(false);setAdsSourceDraft(undefined);setPublishReviewDraftId(null);setGenerationFeedback(null); }, [brand.workspaceId,activeBusinessId]);
+  useEffect(() => { setSelectedReferenceIds([]); setReferenceRoles({}); setReferenceInstruction('');setStudioTopic('');setStudioSourceMode('manual');setStudioOfferingIds([]);setStudioContentIntent('auto');setReelsMotionMode('standard');setProfileDirty(false);setProfileBusy(false);setAdsSourceDraft(undefined);setPublishReviewDraftId(null);setGenerationFeedback(null); }, [brand.workspaceId,activeBusinessId]);
   const [studioTopic, setStudioTopic] = useState<string>('');
   useEffect(()=>{setStudioOfferingIds(previous=>previous.filter(id=>brand.offerings.some(item=>item.id===id)));},[brand.offerings]);
   const [studioFilter, setStudioFilter] = useState<'all' | 'draft' | 'published' | 'attention'>('all');
@@ -224,7 +227,7 @@ export default function VeloxaAiPlatformPage() {
   // Stage 5A & 5B: Production Authentication, Role Separation & Global i18n State
   const [locale, setLocale] = useState<VeloxaLocale>('id');
   const [authUser, setAuthUser] = useState<VeloxaAuthenticatedUser | null>(null);
-  useEffect(() => { generationAttempt.current = null; setIsCreatingContent(false); setGenerationFeedback(null); setGenerationQuota(null); }, [authUser?.uid, brand.workspaceId]);
+  useEffect(() => { generationAttempt.current = null; setIsCreatingContent(false); setGenerationFeedback(null); setGenerationQuota(null); setVideoMotionQuota(null); }, [authUser?.uid, brand.workspaceId]);
 
   const [authEmailInput, setAuthEmailInput] = useState<string>('');
   const [authPasswordInput, setAuthPasswordInput] = useState<string>('');
@@ -394,7 +397,7 @@ export default function VeloxaAiPlatformPage() {
 
       const [metaResult, contentResult, mediaResult, businessResult, eventsResult, adPlansResult] = await Promise.allSettled([
         veloxaApi<{ connections: ChannelConnectionState[] }>(`/api/veloxa/meta/accounts?workspaceId=${encodeURIComponent(targetWsId)}`),
-        veloxaApi<{ drafts: ContentDraft[]; quotaUsed: number; planId?: SubscriptionPlanId; publicationQuota?: PublicationQuota; generationQuota?: GenerationQuota }>(`/api/veloxa/content?workspaceId=${encodeURIComponent(targetWsId)}`),
+        veloxaApi<{ drafts: ContentDraft[]; quotaUsed: number; planId?: SubscriptionPlanId; publicationQuota?: PublicationQuota; generationQuota?: GenerationQuota; videoMotionQuota?: VideoMotionQuota }>(`/api/veloxa/content?workspaceId=${encodeURIComponent(targetWsId)}`),
         veloxaApi<{ assets: BrandVaultAsset[] }>(`/api/veloxa/media?workspaceId=${encodeURIComponent(targetWsId)}&includeTrash=1`),
         veloxaApi<{businesses:BusinessContext[]}>(`/api/veloxa/businesses?workspaceId=${encodeURIComponent(targetWsId)}`),
         veloxaApi<{ events: EventCampaign[] }>(`/api/veloxa/events?workspaceId=${encodeURIComponent(targetWsId)}`),
@@ -415,7 +418,7 @@ export default function VeloxaAiPlatformPage() {
         const content = contentResult.value;
         if (content.planId) setActivePlanId(content.planId);
         setDrafts(previous => [...content.drafts, ...previous.filter(draft => !content.drafts.some(item => item.id === draft.id)).map(draft => draft.renderedMedia ? draft : { ...draft, status: 'draft' as const, publishedAtWib: undefined, channelStatuses: draft.channelStatuses.map(item => ({ channel: item.channel, status: 'pending' as const })) })].slice(0, 50));
-        setPostsUsedThisMonth(content.quotaUsed); setPublicationQuota(content.publicationQuota ?? null); setGenerationQuota(content.generationQuota || null);
+        setPostsUsedThisMonth(content.quotaUsed); setPublicationQuota(content.publicationQuota ?? null); setGenerationQuota(content.generationQuota || null); setVideoMotionQuota(content.videoMotionQuota || null);
         setContentHistoryReady(true);
       } else resourceIssues.push('Koleksi konten belum dapat diperbarui.');
       if (eventsResult.status === 'fulfilled') setEventCampaigns(eventsResult.value.events);
@@ -708,9 +711,9 @@ export default function VeloxaAiPlatformPage() {
       if (!current()) return;
       stage = 'validation'; setGenerationFeedback({ status: 'running', stage });
       requestStarted=true;
-      const result = await createVeloxaContent<{ draft: ContentDraft; engineMode: string; generationQuota?: GenerationQuota }>({ workspaceId: brand.workspaceId, businessId:activeBusinessId, sourceMode:studioSourceMode,...(studioSourceMode==='offerings'?{offeringIds:studioOfferingIds,contentIntent:studioContentIntent}:{}), selectedConnectionIds, topic: studioTopic.trim(), expectedProfileFingerprint, format: studioFormat, referenceAssetIds: selectedReferenceIds, referenceRoles:Object.fromEntries(selectedReferenceIds.map(id=>[id,referenceRoles[id]||'visual'])), ...(selectedReferenceIds.length || studioFormat==='carousel' ? { referenceInstruction: referenceInstruction.trim() } : {}), ...(carouselPlan ? {carouselPlan} : {}) }, { resumePrevious, onRecover:()=>{recovering=true;if(current())setGenerationFeedback({status:'running',stage,message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'});}, onProgress: progress => { if (current()) { stage = progress.stage; setGenerationFeedback({ status: 'running', stage,...(recovering?{message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'}:{}) }); } } });
+      const result = await createVeloxaContent<{ draft: ContentDraft; engineMode: string; generationQuota?: GenerationQuota; videoMotionQuota?: VideoMotionQuota }>({ workspaceId: brand.workspaceId, businessId:activeBusinessId, sourceMode:studioSourceMode,...(studioSourceMode==='offerings'?{offeringIds:studioOfferingIds,contentIntent:studioContentIntent}:{}), selectedConnectionIds, topic: studioTopic.trim(), expectedProfileFingerprint, format: studioFormat, ...(studioFormat === 'short_video' && reelsMotionMode === 'hero_ai' ? { reelsMotionMode: 'hero_ai' } : {}), referenceAssetIds: selectedReferenceIds, referenceRoles:Object.fromEntries(selectedReferenceIds.map(id=>[id,referenceRoles[id]||'visual'])), ...(selectedReferenceIds.length || studioFormat==='carousel' ? { referenceInstruction: referenceInstruction.trim() } : {}), ...(carouselPlan ? {carouselPlan} : {}) }, { resumePrevious, onRecover:()=>{recovering=true;if(current())setGenerationFeedback({status:'running',stage,message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'});}, onProgress: progress => { if (current()) { stage = progress.stage; setGenerationFeedback({ status: 'running', stage,...(recovering?{message:'Melanjutkan proses yang sama dari progres terakhir yang tersimpan.'}:{}) }); } } });
       if (!current()) return;
-      setDrafts(previous => [result.draft, ...previous.filter(item=>item.id!==result.draft.id)].slice(0, 50)); if(!resumePrevious&&!carouselPlan)setStudioTopic(''); setGenerationQuota(result.generationQuota || null);
+      setDrafts(previous => [result.draft, ...previous.filter(item=>item.id!==result.draft.id)].slice(0, 50)); if(!resumePrevious&&!carouselPlan)setStudioTopic(''); setGenerationQuota(result.generationQuota || null); if (result.videoMotionQuota) setVideoMotionQuota(result.videoMotionQuota);
       setGenerationFeedback({ status: 'success', stage: 'saving', message: resumePrevious?'Hasil percobaan sebelumnya berhasil diambil. Topik baru Anda tetap tersedia; belum ada konten diterbitkan.':'Draf berhasil dibuat. Tinjau hasilnya pada koleksi konten di bawah. Belum ada konten diterbitkan.' });
       setStatusBanner(`Draf dan media final siap ditinjau. ${result.engineMode === 'openai_live' ? 'Caption disusun dengan AI.' : 'Caption memakai template lokal; AI belum tersedia.'} Belum ada konten diterbitkan.`);
     } catch (error) {
@@ -888,7 +891,7 @@ export default function VeloxaAiPlatformPage() {
                       reviewStatus={uploadReturn?.workspaceId === brand.workspaceId && uploadReturn.businessId === activeBusinessId ? uploadReturn.status : null}
                     />
                   ) : <>
-                  <VeloxaStudioComposer key={`${brand.workspaceId}:${activeBusinessId}`} brand={brand} onAssistantBusyChange={setBusinessSaving} onDirtyChange={setStudioPlanDirty} onResume={()=>void handleGenerateStudioDraft('manual_studio',undefined,true)} sourceMode={studioSourceMode} onSourceMode={setStudioSourceMode} offerings={brand.offerings} offeringIds={studioOfferingIds} onOfferings={setStudioOfferingIds} contentIntent={studioContentIntent} onIntent={setStudioContentIntent} accounts={activeConnections} accountsVerified={connectionsVerified&&businessesReady} selectedConnectionIds={selectedConnectionIds} onAccounts={setSelectedConnectionIds} brandName={brand.businessName} format={studioFormat} topic={studioTopic} assetIds={selectedReferenceIds} referenceRoles={referenceRoles} onRole={(id,role)=>setReferenceRoles(previous=>({...previous,[id]:role}))} referenceInstruction={referenceInstruction} assets={vaultAssets} creating={isCreatingContent} feedback={generationFeedback} quota={generationQuota} onFormat={setStudioFormat} onTopic={setStudioTopic} onAssets={setSelectedReferenceIds} onInstruction={setReferenceInstruction} onManageAssets={() => setActiveTab('brand_vault')} onCreate={plan => void handleGenerateStudioDraft('manual_studio',undefined,false,plan)} />
+                  <VeloxaStudioComposer key={`${brand.workspaceId}:${activeBusinessId}`} brand={brand} onAssistantBusyChange={setBusinessSaving} onDirtyChange={setStudioPlanDirty} onResume={()=>void handleGenerateStudioDraft('manual_studio',undefined,true)} sourceMode={studioSourceMode} onSourceMode={setStudioSourceMode} offerings={brand.offerings} offeringIds={studioOfferingIds} onOfferings={setStudioOfferingIds} contentIntent={studioContentIntent} onIntent={setStudioContentIntent} accounts={activeConnections} accountsVerified={connectionsVerified&&businessesReady} selectedConnectionIds={selectedConnectionIds} onAccounts={setSelectedConnectionIds} brandName={brand.businessName} format={studioFormat} reelsMotionMode={reelsMotionMode} onReelsMotionMode={setReelsMotionMode} videoMotionQuota={videoMotionQuota} topic={studioTopic} assetIds={selectedReferenceIds} referenceRoles={referenceRoles} onRole={(id,role)=>setReferenceRoles(previous=>({...previous,[id]:role}))} referenceInstruction={referenceInstruction} assets={vaultAssets} creating={isCreatingContent} feedback={generationFeedback} quota={generationQuota} onFormat={setStudioFormat} onTopic={setStudioTopic} onAssets={setSelectedReferenceIds} onInstruction={setReferenceInstruction} onManageAssets={() => setActiveTab('brand_vault')} onCreate={plan => void handleGenerateStudioDraft('manual_studio',undefined,false,plan)} />
 
                   <StudioDraftCollection
                     brand={brand}

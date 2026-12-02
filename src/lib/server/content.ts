@@ -18,12 +18,13 @@ import { forbiddenContentMatches } from '../content-policy';
 import { REELS_ARTWORK, composeReelsOriginalOverlay, composeReelsScene, composeSocialVisual, finishEditorialCarousel, preflightSocialVisualText, prepareReelsCopyBatch, reelsPhotoSweepBounds, reelsUnderlineArea, shortVisualCta, visualWebsite } from './content-compositor';
 import { loadContentReferences } from './content-references';
 import { isWorkspacePhoto, listWorkspacePhotos, persistWorkspacePhoto } from './brand-assets';
-import type { GenerationProgress, GenerationStage } from '../content-generation';
+import type { GenerationProgress, GenerationStage, VideoMotionQuota } from '../content-generation';
 import { effectiveWorkspacePlan } from '../subscription';
 import { generateContentWithSavedAgent } from './content-agent';
 import { generateSocialPostImage, scheduledArtworkCopy, type SocialPostImageParams } from './content-image';
 import { verifyScheduledArtwork, scheduledArtworkRepairFeedback, SCHEDULED_ARTWORK_REVIEW_BUDGET_MS } from './scheduled-artwork-review';
 import { verifyScheduledScript } from './scheduled-script-review';
+import { generateReelsHeroMotion } from './reels-motion';
 import { generateReelsVoiceover, REELS_VOICE_DISCLOSURE } from './reels-voice';
 import { resolveAdminModels } from './admin-settings';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
@@ -36,7 +37,7 @@ import { readSocialAccounts, connectionIdSchema } from './social-accounts';
 import { selectDraftAccounts, toAccountTarget } from './social-targets';
 import { MAX_PUBLISH_ACCOUNTS } from '../social-account-identity';
 import { getMetaLoginProvider, type MetaConnection as StoredMetaConnection } from './meta-graph';
-import { reserveGenerationAttempt, generationQuotaStatus } from './generation-policy';
+import { assertVideoMotionQuotaAvailable, consumeVideoMotionQuota, generationQuotaStatus, reserveGenerationAttempt, videoMotionQuotaStatus } from './generation-policy';
 import { readPublicationQuota } from './publication-quota';
 import type { MetaConnection } from './meta-graph';
 import {parseAssetKind} from '../asset-kind';
@@ -70,7 +71,7 @@ export async function uploadBrandPhoto(request: Request) {
   return persistWorkspacePhoto(ref, workspaceId, user.uid, bytes, requestedTitle || file.name.replace(/\.[^.]+$/, '').slice(0, 160),undefined,context.id,kind);
 }
 
-export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
+export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), reelsMotionMode: z.enum(['standard', 'hero_ai']).optional(), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
 
 function fitReelsCaption(draft: ContentDraft, overflow: string[]) {
   const maxLength = 2_200;
@@ -123,6 +124,7 @@ export async function createSocialContent(request: Request, dependencies: {
     persist: (ref: FirebaseFirestore.DocumentReference, record: FirebaseFirestore.DocumentData) => Promise<void>;
   };
   generateVoice?: typeof generateReelsVoiceover;
+  generateHeroMotion?: typeof generateReelsHeroMotion;
   renderVideo?: typeof renderReelsVideo;
   onProgress?: (progress: GenerationProgress) => void;
   source?:'autonomous_agent';
@@ -153,6 +155,7 @@ export async function createSocialContent(request: Request, dependencies: {
   }
   if (input.sourceAssetId && input.referenceAssetIds?.length) throw new ApiError(400, 'Pilih salah satu jenis sumber visual.');
   if (input.format !== 'single_post' && input.sourceAssetId) throw new ApiError(400, 'Foto Brand Vault belum didukung untuk carousel dan Reels.');
+  if (input.reelsMotionMode === 'hero_ai' && input.format !== 'short_video') throw new ApiError(400, 'Hero Motion AI hanya tersedia untuk format Reels.', 'invalid_reels_motion_mode');
   const { ref, workspaceId, workspace, user } = await (dependencies.authorize || requireWorkspace)(request, input.workspaceId);
   const {contexts,context}=await resolveBusinessContext(ref,workspace,input.businessId);
   const savedBrand=context.brand;
@@ -200,11 +203,12 @@ export async function createSocialContent(request: Request, dependencies: {
       scheduledDraft.updateJob, () => dependencies.storage || adminBucket(), dependencies, { scheduledAt: scheduledDraft.scheduledAt })
     : undefined;
   const artworkRepair = scheduledCheckpoint?.artworkRepair || dependencies.studioArtworkRepair;
-  const { scriptModel, imageModel, voiceModel } = await resolveAdminModels(ref.firestore, workspaceId);
+  const { scriptModel, imageModel, voiceModel, videoModel } = await resolveAdminModels(ref.firestore, workspaceId);
   const reelModels = {
     ...(scriptModel && scriptModel !== DEFAULT_CONTENT_MODELS.scriptModel ? { scriptModel } : {}),
     ...(imageModel && imageModel !== DEFAULT_CONTENT_MODELS.imageModel ? { imageModel } : {}),
     ...(voiceModel && voiceModel !== DEFAULT_CONTENT_MODELS.voiceModel ? { voiceModel } : {}),
+    ...(input.reelsMotionMode === 'hero_ai' && videoModel && videoModel !== DEFAULT_CONTENT_MODELS.videoModel ? { videoModel } : {}),
   };
   const studioReelsStartedAt = input.format === 'short_video' && dependencies.studioJob
     ? (await dependencies.studioJob.get()).data()?.startedAt : undefined;
@@ -219,6 +223,9 @@ export async function createSocialContent(request: Request, dependencies: {
       ...(Object.keys(reelModels).length ? { models: reelModels } : {}),
     })
     : null;
+  if (input.format === 'short_video' && input.reelsMotionMode === 'hero_ai') {
+    await assertVideoMotionQuotaAvailable(ref, workspaceId, planId);
+  }
   const generationQuota = await reserveGenerationAttempt(ref, workspaceId, planId, scheduledDraft?.quotaJob ?? dependencies.studioJob);
   progress('script');
   const cachedReelsScript = await reelsCheckpoint?.loadScript();
@@ -510,6 +517,7 @@ export async function createSocialContent(request: Request, dependencies: {
   let media: Awaited<ReturnType<typeof savePublicJpeg>>;
   let storagePaths: string[] | undefined;
   let videoStoragePath: string | undefined;
+  let videoMotionQuota: VideoMotionQuota | undefined;
   if (input.format === 'short_video') {
     if (!draft.videoScenes || !reelsFrames) throw new ApiError(502, 'Naskah Reels belum lengkap.', 'invalid_content_agent_response');
     progress('media');
@@ -535,7 +543,27 @@ export async function createSocialContent(request: Request, dependencies: {
     if(results[0].status==='rejected'&&results[0].reason instanceof GenerationStageError)throw results[0].reason;
     if (results[0].status !== 'fulfilled') throw new GenerationStageError(new ApiError(502, 'Visual Reels belum dapat dibuat. Silakan coba lagi.', 'reels_media_unavailable'), 'images');
     if (results[1].status !== 'fulfilled') throw new GenerationStageError(new ApiError(502, 'Voiceover Reels belum dapat dibuat. Silakan coba lagi.', 'reels_media_unavailable'), 'voiceover');
+    const renderedFrames = results[0].value;
     const voice = results[1].value;
+    let heroVideoClip: Buffer | undefined;
+    if (input.reelsMotionMode === 'hero_ai') {
+      progress('video_motion');
+      const runHero = () => (dependencies.generateHeroMotion || generateReelsHeroMotion)({
+        photo: renderedFrames[0].photo,
+        visualDirection: draft.videoScenes![0].visualDirection,
+        brandName: brand.businessName,
+        copyBounds: reelsFrames[0].params.scheduledReelsCopyBounds,
+      }, { model: videoModel });
+      try {
+        const hero = checkpoint ? await checkpoint.heroVideo(runHero) : await runHero();
+        heroVideoClip = hero.mp4;
+        draft.reelsMotionMode = 'hero_ai';
+        draft.videoMotionModel = hero.model;
+      } catch (error) {
+        throw new GenerationStageError(error, 'video_motion');
+      }
+      videoMotionQuota = await consumeVideoMotionQuota(ref, workspaceId, planId, draft.id);
+    }
     progress('rendering');
     if (scheduledCheckpoint && (dependencies.scheduledRepairBudget?.() ?? Infinity) < 90_000) {
       throw new GenerationStageError(new ApiError(503,
@@ -543,8 +571,10 @@ export async function createSocialContent(request: Request, dependencies: {
         'scheduled_video_render_pending'), 'rendering');
     }
     const video = await (dependencies.renderVideo || renderReelsVideo)({
-      images: results[0].value.map(frame => frame.image),
-      motionLayers: results[0].value.map(({ photo, overlay }) => ({ photo, overlay })),
+      images: renderedFrames.map(frame => frame.image),
+      motionLayers: renderedFrames.map(({ photo, overlay }, index) => ({
+        photo, overlay, ...(index === 0 && heroVideoClip ? { video: heroVideoClip } : {}),
+      })),
       fixedOverlay,
       pcm: voice.pcm, sampleRate: voice.sampleRate,
       sceneWeights: voice.sceneDurations ?? sceneLines.map(line => line.split(/\s+/).length),
@@ -602,7 +632,7 @@ export async function createSocialContent(request: Request, dependencies: {
   else await draftRef.create(record);
   await scheduledCheckpoint?.remove();
   if (reuseReelsMedia) await reelsCheckpoint?.remove();
-  return { draft, engineMode: generated.engineMode, generationQuota };
+  return { draft, engineMode: generated.engineMode, generationQuota, ...(videoMotionQuota ? { videoMotionQuota } : {}) };
   } catch (error) {
     if (error instanceof GenerationStageError) throw error;
     // Preserve input-validation HTTP semantics; all provider/storage failures are stage-scoped.
@@ -614,12 +644,13 @@ export async function createSocialContent(request: Request, dependencies: {
 export async function listSocialContent(request: Request, workspaceId: unknown) {
   const { ref, workspace, workspaceId: authorizedWorkspaceId } = await requireWorkspace(request, workspaceId);
   const planId = effectiveWorkspacePlan(workspace);
-  const [docs, publicationQuota, generationQuota] = await Promise.all([
+  const [docs, publicationQuota, generationQuota, videoMotionQuota] = await Promise.all([
     ref.collection('social_drafts').orderBy('createdAt', 'desc').limit(50).get(),
     readPublicationQuota(ref, planId),
     generationQuotaStatus(ref, authorizedWorkspaceId, planId),
+    videoMotionQuotaStatus(ref, authorizedWorkspaceId, planId),
   ]);
-  return { drafts: docs.docs.map(doc => doc.data().draft as ContentDraft), planId, quotaUsed: publicationQuota.used, publicationQuota, generationQuota };
+  return { drafts: docs.docs.map(doc => doc.data().draft as ContentDraft), planId, quotaUsed: publicationQuota.used, publicationQuota, generationQuota, videoMotionQuota };
 }
 
 export async function listBrandPhotos(request: Request, workspaceId: unknown, includeTrash = false,selectedBusiness:unknown='primary') {

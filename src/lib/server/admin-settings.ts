@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import {
-  DEFAULT_CONTENT_MODELS, type AdminModelKey, type AdminModelOverrides, type AdminPlanSettings,
-  type AdminQuotaOverrides, type AdminSettingsAudit, type AdminSettingsView,
+  DEFAULT_CONTENT_MODELS, DEFAULT_VIDEO_MOTION_LIMITS, type AdminModelKey, type AdminModelOverrides,
+  type AdminPlanSettings, type AdminQuotaOverrides, type AdminSettingsAudit, type AdminSettingsView,
 } from '../admin-settings';
 import { SUBSCRIPTION_PLANS } from '../veloxa-engine';
 import { effectiveWorkspacePlan } from '../subscription';
@@ -14,7 +14,7 @@ import { ApiError, readJson } from './http';
 
 const modelName = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/);
 const modelsSchema = z.object({
-  scriptModel: modelName.optional(), imageModel: modelName.optional(), voiceModel: modelName.optional(),
+  scriptModel: modelName.optional(), imageModel: modelName.optional(), voiceModel: modelName.optional(), videoModel: modelName.optional(),
 }).strict();
 const dayLimit = z.number().int().min(0).max(10_000);
 const monthLimit = z.number().int().min(0).max(1_000_000);
@@ -23,6 +23,7 @@ const workspaceQuotaSchema = z.object({
   dailyDraftLimit: dayLimit.nullable().optional(),
   dailyPublicationLimit: dayLimit.nullable().optional(),
   monthlyPublicationLimit: monthLimit.nullable().optional(),
+  monthlyVideoMotionLimit: monthLimit.nullable().optional(),
 }).strict();
 const planIdSchema = z.enum(['free_trial', 'starter_500k', 'growth_1000k', 'pro_1500k']);
 const planQuotaSchema = z.object({
@@ -30,6 +31,7 @@ const planQuotaSchema = z.object({
   dailyPublicationLimit: dayLimit.nullable(),
   monthlyPublicationLimit: monthLimit,
   priceMonthlyIdr: z.number().int().min(0).max(100_000_000).optional(),
+  monthlyVideoMotionLimit: monthLimit.optional(),
 }).strict();
 const planSchema = planQuotaSchema.extend({ id: planIdSchema }).superRefine((value, ctx) => {
   if (value.priceMonthlyIdr === undefined) return;
@@ -123,6 +125,7 @@ export function resolveAdminQuota(id: SubscriptionPlanId, planData?: Data, works
   return {
     ...(plan && { dailyDraftLimit: plan.dailyDraftLimit, monthlyPublicationLimit: plan.monthlyPublicationLimit }),
     ...(plan?.dailyPublicationLimit != null && { dailyPublicationLimit: plan.dailyPublicationLimit }),
+    ...(plan?.monthlyVideoMotionLimit !== undefined && { monthlyVideoMotionLimit: plan.monthlyVideoMotionLimit }),
     ...parseWorkspaceQuota(workspaceData?.quota),
   };
 }
@@ -143,6 +146,7 @@ function availableModels(): AdminSettingsView['availableModels'] {
       .filter(model => model === DEFAULT_CONTENT_MODELS.scriptModel || model === 'gpt-6.1-sol'),
     imageModel: configuredModels(process.env.VELOXA_ADMIN_IMAGE_MODELS, DEFAULT_CONTENT_MODELS.imageModel),
     voiceModel: configuredModels(process.env.VELOXA_ADMIN_VOICE_MODELS, DEFAULT_CONTENT_MODELS.voiceModel),
+    videoModel: configuredModels(process.env.VELOXA_ADMIN_VIDEO_MODELS ?? 'veo-3.1-generate-001', DEFAULT_CONTENT_MODELS.videoModel),
   };
 }
 
@@ -173,6 +177,7 @@ function planSettings(id: SubscriptionPlanId, stored?: PlanQuota): AdminPlanSett
     dailyDraftLimit: stored?.dailyDraftLimit ?? plan.maxPostsPerDay * 3,
     dailyPublicationLimit: stored?.dailyPublicationLimit ?? null,
     monthlyPublicationLimit: stored?.monthlyPublicationLimit ?? plan.monthlyPostQuota,
+    monthlyVideoMotionLimit: stored?.monthlyVideoMotionLimit ?? DEFAULT_VIDEO_MOTION_LIMITS[id],
   };
 }
 
@@ -182,8 +187,13 @@ const formatIdr = (value: number) => (value === 0 ? 'Gratis' : idrFormat.format(
 
 function describeChanges(before: SettingsState, after: SettingsState, workspace: boolean): string[] {
   const changes: string[] = [];
-  const modelLabels = { scriptModel: 'Naskah', imageModel: 'Gambar', voiceModel: 'Narasi suara' };
-  const quotaLabels = { dailyDraftLimit: 'Draf harian', dailyPublicationLimit: 'Publikasi harian', monthlyPublicationLimit: 'Publikasi bulanan' };
+  const modelLabels: Record<AdminModelKey, string> = {
+    scriptModel: 'Naskah', imageModel: 'Gambar', voiceModel: 'Narasi suara', videoModel: 'Gerak video AI',
+  };
+  const quotaLabels = {
+    dailyDraftLimit: 'Draf harian', dailyPublicationLimit: 'Publikasi harian',
+    monthlyPublicationLimit: 'Publikasi bulanan', monthlyVideoMotionLimit: 'Hero Motion bulanan',
+  };
   const format = (value: number | null | undefined) => value === undefined ? 'Ikuti paket' : value === null ? 'Tanpa batas' : String(value);
   const inherited = workspace ? 'Ikuti platform' : 'Bawaan';
   for (const key of modelKeys) {
@@ -248,6 +258,7 @@ export async function getAdminSettings(request: Request, deps: Dependencies = {}
       dailyDraftLimit: state.quota.dailyDraftLimit !== undefined ? state.quota.dailyDraftLimit : legacyUnlimited ? null : plan.dailyDraftLimit,
       monthlyPublicationLimit: state.quota.monthlyPublicationLimit !== undefined ? state.quota.monthlyPublicationLimit : plan.monthlyPublicationLimit,
       dailyPublicationLimit: state.quota.dailyPublicationLimit !== undefined ? state.quota.dailyPublicationLimit : plan.dailyPublicationLimit,
+      monthlyVideoMotionLimit: state.quota.monthlyVideoMotionLimit !== undefined ? state.quota.monthlyVideoMotionLimit : legacyUnlimited ? null : plan.monthlyVideoMotionLimit,
     },
   };
 }
@@ -270,9 +281,14 @@ export async function updateAdminSettings(request: Request, deps: Dependencies =
     let next = { ...before, models: input.models ?? before.models, quota: input.quota ?? before.quota };
     if (input.plans) {
       next.plans = { ...before.plans };
-      for (const { id, priceMonthlyIdr, ...quota } of input.plans) {
+      for (const { id, priceMonthlyIdr, monthlyVideoMotionLimit, ...quota } of input.plans) {
         const resolvedPrice = id === 'free_trial' ? undefined : (priceMonthlyIdr ?? before.plans[id]?.priceMonthlyIdr);
-        next.plans[id] = resolvedPrice === undefined ? quota : { ...quota, priceMonthlyIdr: resolvedPrice };
+        const resolvedMotion = monthlyVideoMotionLimit ?? before.plans[id]?.monthlyVideoMotionLimit;
+        next.plans[id] = {
+          ...quota,
+          ...(resolvedPrice !== undefined ? { priceMonthlyIdr: resolvedPrice } : {}),
+          ...(resolvedMotion !== undefined ? { monthlyVideoMotionLimit: resolvedMotion } : {}),
+        };
       }
     }
     const restore = input.restoreRevision !== undefined;

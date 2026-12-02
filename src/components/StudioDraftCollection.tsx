@@ -73,6 +73,11 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
                   ? `Carousel (${draft.renderedSlides?.length || draft.slides?.length || 0} slide)`
                   : t('Post Tunggal')}
             </span>
+            {draft.format === 'short_video' && draft.reelsMotionMode === 'hero_ai' && (
+              <span className="rounded-full border border-pink-200 bg-[#faf2f5] px-2.5 py-0.5 text-sm font-medium text-[#682943]">
+                Hero Motion AI
+              </span>
+            )}
             {draft.usedRealAssetIds.length > 0 && (
               <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-sm font-medium text-neutral-700">
                 {t('Referensi visual:')} {draft.usedRealAssetIds.length} foto

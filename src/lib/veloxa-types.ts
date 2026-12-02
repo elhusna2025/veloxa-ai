@@ -6,6 +6,8 @@ export type SocialChannelId = 'instagram' | 'facebook' | 'tiktok' | 'youtube_sho
 
 export type ContentFormat = 'carousel' | 'single_post' | 'short_video';
 
+export type ReelsMotionMode = 'standard' | 'hero_ai';
+
 export type BusinessCategory =
   | 'cafe_fnb'
   | 'running_event'
@@ -222,6 +224,8 @@ export interface ContentDraft {
   videoScenes?: VideoSceneSpec[];
   videoDurationSeconds?: number;
   voiceoverModel?: string;
+  reelsMotionMode?: ReelsMotionMode;
+  videoMotionModel?: string;
   usedStyleReferenceId?: string;
   usedRealAssetIds: string[];
   referenceInstruction?: string;

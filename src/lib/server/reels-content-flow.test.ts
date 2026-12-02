@@ -87,6 +87,8 @@ function fixture() {
     operationId?: string;
     recoverScheduledReelsArtwork?: NonNullable<Parameters<typeof createSocialContent>[1]>['recoverScheduledReelsArtwork'];
     generateVoice?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateVoice'];
+    generateHeroMotion?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateHeroMotion'];
+    reelsMotionMode?: 'standard' | 'hero_ai';
     renderVideo?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderVideo'];
     topic?: string;
     sourceAssetId?: string;
@@ -96,7 +98,7 @@ function fixture() {
     onProgress?: (event: { stage: string }) => void;
     generate?: NonNullable<Parameters<typeof createSocialContent>[1]>['generate'];
     renderImage?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderImage'];
-  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic || 'Promo akhir pekan', format: options.format || 'short_video', ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
+  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic || 'Promo akhir pekan', format: options.format || 'short_video', ...(options.reelsMotionMode ? { reelsMotionMode: options.reelsMotionMode } : {}), ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
     authorize: authorize as never, storage: storage as never, onProgress: options.onProgress, source: options.source,
     verifyArtwork: options.verifyArtwork ?? (async () => {}),
     recoverScheduledReelsArtwork: options.recoverScheduledReelsArtwork,
@@ -104,6 +106,7 @@ function fixture() {
     scheduledDraft: options.scheduledDraft,
     studioJob: options.studioJob,
     studioArtworkRepair: options.studioArtworkRepair,
+    generateHeroMotion: options.generateHeroMotion,
     generate: async (input, optionsForModel) => {
       generateCalls++;
       if (options.generate) return options.generate(input, optionsForModel);
@@ -769,4 +772,63 @@ test('Reels checkpoint rejects any index beyond its four scene files before stor
     'workspace', 'draft_example', Date.now(), { input: {}, fingerprint: 'test', images: [] });
   const render = async () => { throw new Error('Unexpected render'); };
   for (const index of [-1, 1.5, 4, Number.NaN]) await assert.rejects(checkpoint.frame(index, render), RangeError);
+});
+
+test('Hero Motion AI animates scene 0, preserves quota on provider error, and blocks after monthly exhaustion', async () => {
+  const f = fixture();
+  const fakeHeroMp4 = Buffer.concat([Buffer.from('00000018', 'hex'), Buffer.from('ftypmp42'), Buffer.alloc(512, 2)]);
+  const stages: string[] = [];
+  let heroLayerCount = 0;
+
+  // 1. Provider failure during Hero Motion must NOT consume monthly video_motion quota.
+  await assert.rejects(
+    f.create({
+      reelsMotionMode: 'hero_ai',
+      onProgress: ({ stage }) => stages.push(stage),
+      generateHeroMotion: async () => {
+        throw new ApiError(503, 'Layanan gerak video AI sementara penuh.', 'reels_motion_unavailable');
+      },
+    }),
+    (err: unknown) => (err as { code?: string; stage?: string })?.code === 'reels_motion_unavailable' && (err as { stage?: string })?.stage === 'video_motion',
+  );
+  assert.ok(stages.includes('video_motion'));
+
+  // 2. Successful Hero Motion passes video buffer on layer 0 only, records draft metadata, and consumes 1/1 Free Trial quota.
+  stages.length = 0;
+  const succeeded = await f.create({
+    reelsMotionMode: 'hero_ai',
+    onProgress: ({ stage }) => stages.push(stage),
+    generateHeroMotion: async () => ({ mp4: fakeHeroMp4, model: 'veo-3.1-fast-generate-001' }),
+    renderVideo: async params => {
+      heroLayerCount = params.motionLayers?.filter(layer => Boolean(layer.video)).length ?? 0;
+      assert.deepEqual(params.motionLayers?.[0]?.video, fakeHeroMp4);
+      return {
+        mp4: Buffer.from('mock-hybrid-mp4'),
+        poster: await sharp({ create: { width: 720, height: 1280, channels: 3, background: '#ffffff' } }).jpeg().toBuffer(),
+        width: 720, height: 1280, durationSeconds: 22, mimeType: 'video/mp4',
+      };
+    },
+  });
+  assert.equal(heroLayerCount, 1);
+  assert.equal(succeeded.draft.reelsMotionMode, 'hero_ai');
+  assert.equal(succeeded.draft.videoMotionModel, 'veo-3.1-fast-generate-001');
+  assert.equal(succeeded.videoMotionQuota?.used, 1);
+  assert.equal(succeeded.videoMotionQuota?.monthlyLimit, 1);
+  assert.ok(stages.includes('video_motion'));
+
+  // 3. Second Hero Motion request on Free Trial fails with 429 BEFORE creating another script/image/hero clip.
+  let secondAiCalls = 0;
+  await assert.rejects(
+    f.create({
+      reelsMotionMode: 'hero_ai',
+      generate: async () => { secondAiCalls++; throw new Error('Should not run'); },
+      generateHeroMotion: async () => { secondAiCalls++; return { mp4: fakeHeroMp4, model: 'veo-3.1-fast-generate-001' }; },
+    }),
+    (err: unknown) => err instanceof ApiError && err.status === 429 && err.code === 'monthly_video_motion_quota_exhausted',
+  );
+  assert.equal(secondAiCalls, 0);
+
+  // 4. Standard Reels mode remains available even after monthly Hero Motion quota is exhausted.
+  const standardFallback = await f.create({ reelsMotionMode: 'standard' });
+  assert.equal(standardFallback.draft.reelsMotionMode, undefined);
 });

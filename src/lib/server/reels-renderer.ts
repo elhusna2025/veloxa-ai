@@ -27,7 +27,7 @@ export interface ReelsRenderParams {
   sampleRate: 24000;
   sceneWeights?: number[];
   useReviewedFrames?: boolean;
-  motionLayers?: { photo: Buffer; overlay: Buffer }[];
+  motionLayers?: { photo: Buffer; overlay: Buffer; video?: Buffer }[];
   fixedOverlay?: Buffer;
 }
 
@@ -44,6 +44,10 @@ function validImageBytes(image: Buffer): boolean {
   return Buffer.isBuffer(image) && image.length > 0 && image.length <= MAX_IMAGE_BYTES;
 }
 
+function validVideoBytes(video: Buffer): boolean {
+  return Buffer.isBuffer(video) && video.length > 0 && video.length <= MAX_VIDEO_BYTES;
+}
+
 function validateParams(params: ReelsRenderParams): number {
   if (!params || !Array.isArray(params.images) || params.images.length !== REELS_SPEC.sceneCount ||
       !params.images.every(validImageBytes) ||
@@ -55,7 +59,8 @@ function validateParams(params: ReelsRenderParams): number {
       params.sceneWeights.some((weight) => !Number.isFinite(weight) || weight <= 0))) throw INVALID_RENDER_INPUT;
   if (params.motionLayers !== undefined && (!Array.isArray(params.motionLayers) ||
       params.motionLayers.length !== REELS_SPEC.sceneCount ||
-      params.motionLayers.some(layer => !layer || !validImageBytes(layer.photo) || !validImageBytes(layer.overlay)))) throw INVALID_RENDER_INPUT;
+      params.motionLayers.some(layer => !layer || !validImageBytes(layer.photo) || !validImageBytes(layer.overlay) ||
+        (layer.video !== undefined && !validVideoBytes(layer.video))))) throw INVALID_RENDER_INPUT;
   if (params.fixedOverlay !== undefined && (!params.motionLayers || !validImageBytes(params.fixedOverlay))) throw INVALID_RENDER_INPUT;
   return sourceDuration;
 }
@@ -90,9 +95,62 @@ function photoMotion(index: number, input: number, start: number, frames: number
   return `[${input}:v]scale=iw:ih:in_range=pc:out_range=tv,format=yuv420p,zoompan=z='${interpolate(motion.zoom)}':x='(iw-iw/zoom)*(${interpolate(motion.horizontal)})':y='(ih-ih/zoom)*${REELS_PHOTO_VERTICAL_ANCHOR}':d=${frames}:s=${WIDTH}x${HEIGHT}:fps=${FPS},setsar=1[${output}]`;
 }
 
+async function normalizeSceneVideo(
+  directory: string,
+  index: number,
+  videoBytes: Buffer,
+  targetFrames: number,
+  deadline: number,
+): Promise<string> {
+  if (!ffmpegBinary || !ffprobeBinary) throw SAFE_RENDER_ERROR;
+  const rawPath = path.join(directory, `raw-scene-video-${index}.mp4`);
+  const normalizedPath = path.join(directory, `hero-scene-${index}.mp4`);
+  await writeFile(rawPath, videoBytes);
+
+  let sourceSeconds = 0;
+  try {
+    const probeOut = await runBinary(ffprobeBinary, [
+      '-v', 'error', '-show_entries', 'format=duration:stream=codec_type,width,height', '-of', 'json', rawPath,
+    ], Math.min(8_000, Math.max(1_000, deadline - Date.now())));
+    const parsed = JSON.parse(probeOut.stdout) as {
+      format?: { duration?: string };
+      streams?: Array<{ codec_type?: string; width?: number; height?: number }>;
+    };
+    const videoStream = parsed.streams?.find(s => s.codec_type === 'video' && Number(s.width) > 0 && Number(s.height) > 0);
+    sourceSeconds = Number(parsed.format?.duration);
+    if (!videoStream || !Number.isFinite(sourceSeconds) || sourceSeconds <= 0.2) throw INVALID_RENDER_INPUT;
+  } catch (error) {
+    if (error === INVALID_RENDER_INPUT) throw error;
+    throw INVALID_RENDER_INPUT;
+  }
+
+  const deadlineRemaining = deadline - Date.now();
+  if (deadlineRemaining < 1) throw SAFE_RENDER_ERROR;
+  const targetSeconds = targetFrames / FPS;
+  const stretch = sourceSeconds < targetSeconds ? Math.min(2.0, targetSeconds / sourceSeconds) : 1;
+  const padSeconds = Math.max(0, targetSeconds - sourceSeconds * stretch + 0.25);
+  const filter = [
+    ...(stretch > 1.001 ? [`setpts=${stretch.toFixed(6)}*PTS`] : []),
+    `fps=${FPS}`,
+    `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=increase`,
+    `crop=${WIDTH}:${HEIGHT}`,
+    'setsar=1',
+    'format=yuv420p',
+    ...(padSeconds > 0 ? [`tpad=stop_mode=clone:stop_duration=${padSeconds.toFixed(3)}`] : []),
+  ].join(',');
+
+  await runBinary(ffmpegBinary, [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', rawPath,
+    '-vf', filter, '-an', '-frames:v', String(targetFrames),
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-threads', '2', '-bf', '0',
+    '-pix_fmt', 'yuv420p', '-r', String(FPS), normalizedPath,
+  ], deadlineRemaining);
+  return normalizedPath;
+}
+
 async function renderMotionClips(
   directory: string,
-  images: { photo: string; overlay: string }[],
+  images: { photo: string; overlay: string; video?: Buffer }[],
   frameCounts: number[],
   deadline: number,
   fixedOverlay?: string,
@@ -103,8 +161,25 @@ async function renderMotionClips(
     2 * Math.min(HALF_TRANSITION_FRAMES, Math.floor((frameCounts[index] - 1) / 2), Math.floor((next - 1) / 2)));
   const durations = frameCounts.map((nominal, index) =>
     nominal + ((overlaps[index - 1] ?? 0) + (overlaps[index] ?? 0)) / 2);
+  const videoSources: Array<string | undefined> = await Promise.all(
+    images.map((item, index) => item.video ? normalizeSceneVideo(directory, index, item.video, durations[index], deadline) : Promise.resolve(undefined)),
+  );
   const files: string[] = [];
   const clipOutput = fixedOverlay ? 'withTitleOrBlend' : 'visual';
+
+  const sceneSource = (index: number, inputIdx: number, startFrame: number, count: number, outLabel: string) => {
+    const videoFile = videoSources[index];
+    if (videoFile) {
+      return {
+        input: videoFile,
+        filter: `[${inputIdx}:v]trim=start_frame=${startFrame}:end_frame=${startFrame + count},setpts=PTS-STARTPTS,fps=${FPS},setsar=1,format=yuv420p[${outLabel}]`,
+      };
+    }
+    return {
+      input: images[index].photo,
+      filter: photoMotion(index, inputIdx, startFrame, count, durations[index], outLabel),
+    };
+  };
 
   const encode = async (inputs: string[], filters: string[], frames: number) => {
     const name = `segment${files.length}.mp4`;
@@ -128,17 +203,20 @@ async function renderMotionClips(
     const ramp = Math.min(HALF_TRANSITION_FRAMES, Math.floor((body - 1) / 2));
     const fadeIn = before && ramp ? `,fade=t=in:s=0:n=${ramp}:alpha=1` : '';
     const fadeOut = after && ramp ? `,fade=t=out:s=${body - ramp}:n=${ramp}:alpha=1` : '';
-    await encode([image.photo, image.overlay], [
-      photoMotion(index, 0, before, body, durations[index], 'photo'),
+    const bodySource = sceneSource(index, 0, before, body, 'photo');
+    await encode([bodySource.input, image.overlay], [
+      bodySource.filter,
       `[1:v]format=yuva420p,loop=loop=${body - 1}:size=1:start=0,settb=1/${FPS},setpts=N${fadeIn}${fadeOut}[title]`,
       `[photo][title]overlay=format=yuv420[${clipOutput}]`,
     ], body);
     if (after) {
       // App Hosting's bundled FFmpeg predates xfade. Animate the incoming
-      // opacity over the outgoing photo, then composite fixed brand assets.
-      await encode([image.photo, images[index + 1].photo], [
-        photoMotion(index, 0, before + body, after, durations[index], 'outgoing'),
-        photoMotion(index + 1, 1, 0, after, durations[index + 1], 'next'),
+      // opacity over the outgoing visual, then composite fixed brand assets.
+      const outSource = sceneSource(index, 0, before + body, after, 'outgoing');
+      const nextSource = sceneSource(index + 1, 1, 0, after, 'next');
+      await encode([outSource.input, nextSource.input], [
+        outSource.filter,
+        nextSource.filter,
         `[next]format=yuva420p,fade=t=in:s=0:n=${after - 1}:alpha=1[incoming]`,
         `[outgoing][incoming]overlay=format=yuv420:shortest=1[${clipOutput}]`,
       ], after);
@@ -191,14 +269,18 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
     let scenesPath: string;
     let videoCodec: string[];
     if (params.motionLayers) {
-      const layers: { photo: string; overlay: string }[] = [];
+      const layers: { photo: string; overlay: string; video?: Buffer }[] = [];
       for (const [index, layer] of params.motionLayers.entries()) {
         const photo = path.join(workDir, `photo${index}.jpg`);
         // Upscale once to reduce subpixel stepping in zoompan.
         await sharp(layer.photo, { limitInputPixels: 60_000_000 }).rotate()
           .resize(WIDTH * 2, HEIGHT * 2, { fit: 'cover', position: 'centre' })
           .jpeg({ quality: 95 }).toFile(photo);
-        layers.push({ photo, overlay: await writeOverlay(workDir, `title${index}.png`, layer.overlay) });
+        layers.push({
+          photo,
+          overlay: await writeOverlay(workDir, `title${index}.png`, layer.overlay),
+          ...(layer.video ? { video: layer.video } : {}),
+        });
       }
       const fixed = params.fixedOverlay ? await writeOverlay(workDir, 'fixed.png', params.fixedOverlay) : undefined;
       phase = 'encode';

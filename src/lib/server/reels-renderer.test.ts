@@ -167,3 +167,62 @@ test('30/31s timing is preserved and 60/61s narration reserves AAC padding witho
     }
   } finally { await rm(sampleDir, { recursive: true, force: true }); }
 });
+
+test('hybrid Hero Motion composites AI scene-0 MP4 under fixed title overlay and blends into zoompan scenes 1–3', { timeout: 120_000 }, async () => {
+  const width = 720;
+  const height = 1280;
+  const sampleDir = await mkdtemp(path.join(tmpdir(), 'veloxa-reels-hero-video-test-'));
+  try {
+    const heroRawPath = path.join(sampleDir, 'raw-hero.mp4');
+    // Synthesize a 4s vertical H.264 clip that transitions cleanly across its middle so motion is measurable.
+    execFileSync(ffmpegBinary, [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-f', 'lavfi', '-i', `color=c=#d62828:s=${width}x${height}:r=25:d=1.8`,
+      '-f', 'lavfi', '-i', `color=c=#1d3557:s=${width}x${height}:r=25:d=2.2`,
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]',
+      '-map', '[v]', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', heroRawPath,
+    ]);
+    const { readFile } = await import('node:fs/promises');
+    const heroClip = await readFile(heroRawPath);
+    const photos = await Promise.all(['#de302f', '#35c634', '#3232dc', '#dcca32'].map(background =>
+      sharp({ create: { width, height, channels: 4, background } }).jpeg().toBuffer()));
+    const marker = await sharp({ create: { width: 36, height: 100, channels: 3, background: '#ffffff' } }).png().toBuffer();
+    const title = await sharp({ create: { width, height, channels: 4, background: '#00000000' } })
+      .composite([{ input: marker, left: 70, top: 160 }]).png().toBuffer();
+    const fixedOverlay = await sharp({ create: { width, height, channels: 4, background: '#00000000' } })
+      .composite([{ input: marker, left: 70, top: 40 }]).png().toBuffer();
+    const pcm = Buffer.alloc(24_000 * 2 * 20);
+
+    const result = await renderReelsVideo({
+      images: photos, pcm, sampleRate: 24000, sceneWeights: [4, 5, 6, 5], useReviewedFrames: true,
+      motionLayers: photos.map((photo, index) => ({ photo, overlay: title, ...(index === 0 ? { video: heroClip } : {}) })),
+      fixedOverlay,
+    });
+    assert.ok(Math.abs(result.durationSeconds - 20) < 0.15);
+    const renderedPath = path.join(sampleDir, 'hybrid-out.mp4');
+    await writeFile(renderedPath, result.mp4);
+    const sampleFrame = (seconds: number) => execFileSync(ffmpegBinary, [
+      '-hide_banner', '-loglevel', 'error', '-ss', String(seconds), '-i', renderedPath,
+      '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1',
+    ], { maxBuffer: 4 * 1024 * 1024 });
+    const rgb = (frame: Buffer, x: number, y: number) => {
+      const offset = (y * width + x) * 3;
+      return [...frame.subarray(offset, offset + 3)];
+    };
+    const early = sampleFrame(0.3);
+    const lateScene0 = sampleFrame(2.8);
+    const scene1 = sampleFrame(5.0);
+    // Scene 0 moves from red (#d62828) to navy (#1d3557), then Scene 1 shows green (#35c634).
+    const earlyBg = rgb(early, 400, 700);
+    const lateBg = rgb(lateScene0, 400, 700);
+    const scene1Bg = rgb(scene1, 400, 700);
+    assert.ok(earlyBg[0] > earlyBg[2] * 2, `Early scene 0 should come from first part of hero clip, got ${earlyBg}`);
+    assert.ok(lateBg[2] > lateBg[0] * 2, `Late scene 0 should come from second part of hero clip, got ${lateBg}`);
+    assert.ok(scene1Bg[1] > scene1Bg[0] * 2, `Scene 1 should transition to green zoompan scene, got ${scene1Bg}`);
+    // Title and fixed brand overlay stay sharp white over the moving video clip.
+    assert.ok(rgb(early, 82, 180).every(v => v > 235));
+    assert.ok(rgb(lateScene0, 82, 64).every(v => v > 235));
+  } finally {
+    await rm(sampleDir, { recursive: true, force: true });
+  }
+});
