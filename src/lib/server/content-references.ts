@@ -6,7 +6,7 @@ import type { requireWorkspace } from './auth';
 import { isWorkspacePhoto } from './brand-assets';
 import { ApiError } from './http';
 import { MAX_CONTENT_REFERENCES, MAX_REFERENCE_IMAGE_BYTES, MAX_REFERENCE_TOTAL_BYTES } from '../content-reference-options';
-export interface ContentReference { id:string; title:string; bytes:Buffer; category?:AssetKind }
+export interface ContentReference { id:string; title:string; bytes:Buffer; mime:'image/jpeg'|'image/png'|'image/webp'; category?:AssetKind }
 /** Only server-owned Storage paths are sources. Never download a client/provider URL. */
 export async function loadContentReferences(ref: Awaited<ReturnType<typeof requireWorkspace>>['ref'], workspaceId:string, ids:string[], storage?:ReturnType<typeof adminBucket>,selectedBusiness=PRIMARY_BUSINESS):Promise<ContentReference[]> {
   if(ids.length>MAX_CONTENT_REFERENCES||new Set(ids).size!==ids.length)throw new ApiError(400, 'Pilihan referensi tidak valid.');
@@ -26,9 +26,9 @@ export async function loadContentReferences(ref: Awaited<ReturnType<typeof requi
     try {
       const { format, width, height } = await sharp(bytes, { limitInputPixels: 30_000_000 }).metadata();
       if ((format !== 'jpeg' && format !== 'png' && format !== 'webp') || !width || !height) throw new Error('unsupported');
+      result.push({ id, title: (record.asset.category ? assetKindLabel(record.asset) + ': ' : '') + record.asset.title.slice(0, 160), bytes, mime: `image/${format}`, category: record.asset.category });
     }
     catch { throw new ApiError(400,'Salah satu foto referensi tidak dapat dibaca. Unggah ulang fotonya.'); }
-    result.push({id,title:(record.asset.category?assetKindLabel(record.asset)+': ':'')+record.asset.title.slice(0,160),bytes,category:record.asset.category});
   }
   return result;
 }

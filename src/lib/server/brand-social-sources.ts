@@ -2,7 +2,8 @@ import sharp from 'sharp';
 import {BRAND_ANALYSIS_POST_LIMIT,type BrandSource} from '../brand-analysis';
 import {graphRequest,MetaRequestError,getMetaLoginProvider} from './meta-graph';
 import type {StoredAccount} from './social-accounts';
-export interface AnalysisImage{sourceId:string;bytes:Buffer;avatar:boolean}
+import type { ContentReference } from './content-references';
+export interface AnalysisImage{sourceId:string;bytes:Buffer;mime:ContentReference['mime'];avatar:boolean}
 export interface SocialEvidence{sources:BrandSource[];images:AnalysisImage[];warnings:string[];websites:string[]}
 /** These URLs originate from Meta GET responses, never from a submitted profile or user URL. */
 export async function readMetaImage(raw:string,fetcher:typeof fetch=fetch):Promise<Buffer>{
@@ -53,6 +54,6 @@ export async function collectSocialEvidence(accounts:StoredAccount[],token:(acco
  const postsByAccount=accounts.map(account=>media.filter(item=>!item.avatar&&item.connectionId===account.connectionId).sort((a,b)=>a.index-b.index));
  const posts=Array.from({length:BRAND_ANALYSIS_POST_LIMIT},(_,index)=>postsByAccount.flatMap(items=>items[index]?[items[index]]:[])).flat();
  const selected=[...avatars.slice(0,2),...posts,...avatars.slice(2)].slice(0,6);
- for(let offset=0;offset<selected.length;offset+=2)await Promise.all(selected.slice(offset,offset+2).map(async item=>{try{evidence.images.push({sourceId:item.sourceId,avatar:item.avatar,bytes:await(deps.image||readMetaImage)(item.url)});}catch{evidence.warnings.push(`Foto pada ${evidence.sources.find(source=>source.id===item.sourceId)?.label||'akun sosial'} belum dapat dibaca.`);}}));
+ for(let offset=0;offset<selected.length;offset+=2)await Promise.all(selected.slice(offset,offset+2).map(async item=>{try{evidence.images.push({sourceId:item.sourceId,avatar:item.avatar,mime:'image/jpeg',bytes:await(deps.image||readMetaImage)(item.url)});}catch{evidence.warnings.push(`Foto pada ${evidence.sources.find(source=>source.id===item.sourceId)?.label||'akun sosial'} belum dapat dibaca.`);}}));
  evidence.sources.sort((a,b)=>a.id.localeCompare(b.id));evidence.images.sort((a,b)=>a.sourceId.localeCompare(b.sourceId));return evidence;
 }

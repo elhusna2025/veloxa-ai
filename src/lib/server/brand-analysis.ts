@@ -33,7 +33,7 @@ export async function analyzeSocialBrand(request:Request,deps:{authorize?:typeof
     evidence.sources.push({id:'uploaded_logo',kind:'logo',label:'Logo pada DNA visual',text:logo.title});
     const photos=evidence.images.filter(image=>image.avatar);
     const posts=evidence.images.filter(image=>!image.avatar);
-    evidence.images=[{sourceId:'uploaded_logo',avatar:true,bytes:logo.bytes},...photos,...posts].slice(0,6);
+    evidence.images=[{sourceId:'uploaded_logo',avatar:true,bytes:logo.bytes,mime:logo.mime},...photos,...posts].slice(0,6);
    }catch{evidence.warnings.push('File logo tersimpan belum dapat dibaca; tidak dipakai dalam analisis.');}
   }
   const sampledImages=new Set(evidence.images.map(image=>image.sourceId));

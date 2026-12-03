@@ -1066,6 +1066,7 @@ test('transparent logo uploads retain alpha through the vault, preview, and fina
    assert.equal((await sharp(previewBytes).metadata()).format, format);
    assert.equal((await sharp(previewBytes).ensureAlpha().raw().toBuffer())[3], 0);
    const [reference] = await loadContentReferences(f.ref as never, f.ref.id, [asset.id], f.dependencies.storage);
+   assert.equal(reference.mime, mime);
    const final = await finishEditorialCarousel(base, [{ role: 'logo', id: asset.id, bytes: reference.bytes }]);
    const raw = await sharp(final).raw().toBuffer();
    const box = CAROUSEL_ARTWORK.logo;
