@@ -9,7 +9,7 @@ import sharp, { type OverlayOptions } from 'sharp';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { youtubeSpeechBounds } from './youtube-speech-pacing';
 import { fitVideoText } from './content-compositor';
-import { productionResources, type YouTubeScene, type YouTubeProductionSettings } from '../youtube-production';
+import { productionResources, type YouTubeLanguage, type YouTubeScene, type YouTubeProductionSettings } from '../youtube-production';
 import type { BrandProfile } from '../veloxa-types';
 
 const exec = promisify(execFile);
@@ -226,10 +226,39 @@ export function sceneSubtitles(text: string, frames: number, width: number, heig
   ].join('\n');
 }
 
+/** A localized, silent editorial card occupies its own time before the first spoken word. */
+export async function renderYouTubeOpening(language: YouTubeLanguage, frames: number) {
+  const copy = language === 'en-US'
+    ? ['BASED ON A TRUE STORY', 'Historical scenes are recreated with AI.', 'Narration is AI-generated.']
+    : ['BERDASARKAN KISAH NYATA', 'Adegan sejarah direkonstruksi dengan AI.', 'Narasi disuarakan dengan AI.'];
+  const width = 1280;
+  const background = Buffer.from(`<svg width="1280" height="720" xmlns="http://www.w3.org/2000/svg">
+    <defs><radialGradient id="light" cy="44%" r="72%"><stop stop-color="#202527"/><stop offset="1" stop-color="#080a0c"/></radialGradient></defs>
+    <rect width="1280" height="720" fill="url(#light)"/><rect x="602" y="352" width="76" height="2" fill="#b69a70"/>
+  </svg>`);
+  const layers = await Promise.all(copy.map(async (line, i) => {
+    const size = i === 0 ? 56 : 40;
+    const ink = await fitVideoText(line, width - 160, 82, size, size, i === 0 ? '#F8F2E6' : '#E4DED3');
+    if (!ink) throw new Error('Teks kartu pembuka kosong.');
+    return { input: ink.data, left: Math.floor((width - ink.width) / 2), top: [265, 389, 444][i] };
+  }));
+  const card = await sharp(background).composite(layers).png().toBuffer();
+  const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-opening-'));
+  try {
+    const file = path.join(dir, 'card.png'), segment = path.join(dir, 'opening.ts');
+    await writeFile(file, card);
+    await exec(ffmpeg.path, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-loop', '1', '-framerate', String(fps), '-i', file,
+      '-vf', `setsar=1,fade=t=in:s=0:n=8,fade=t=out:s=${frames - 11}:n=10`, '-frames:v', String(frames),
+      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-threads', '2', '-g', '50', '-bf', '0',
+      '-muxdelay', '0', '-mpegts_copyts', '1', '-f', 'mpegts', segment], { timeout: 40_000, maxBuffer: 128 * 1024 });
+    return { ts: await readFile(segment), audio: Buffer.alloc(frames * (24000 / fps) * 2) };
+  } finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 /** Video and lossless timed audio are checkpointed separately. AAC is encoded once at final merge. */
 export async function renderYouTubeScene(input: {
   photo: Buffer; overlay: Buffer; pcm: Buffer; frames: number; startFrame: number;
-  index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string;
+  index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string; followsOpening?: boolean;
 }) {
   if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 90 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
   const audio = await normalizeYouTubeSceneAudio(input.pcm, input.frames);
@@ -248,6 +277,8 @@ export async function renderYouTubeScene(input: {
       filters.push('[2:v]loop=loop=-1:size=1:start=0,setpts=N/(25*TB)[old]',
         `[composed]format=yuva420p,fade=t=in:s=0:n=${dissolveFrames}:alpha=1[incoming]`,
         '[old][incoming]overlay=shortest=1:format=yuv420[video]');
+    } else if (input.followsOpening && input.frames >= 4) {
+      filters.push(`[composed]fade=t=in:s=0:n=${Math.min(10, Math.floor(input.frames / 4))}[video]`);
     } else filters.push('[composed]null[video]');
     if (input.caption) {
       await Promise.all([

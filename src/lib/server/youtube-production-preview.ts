@@ -55,7 +55,7 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
     const name = new URL(request.url).searchParams.get('name') ?? 'final.mp4';
     if (name === 'captions.vtt' && job.state === 'ready' && job.settings?.language === 'en-US') {
       const blocks = await ref.collection('blocks').orderBy('index').get();
-      const text = youtubeWebVtt(blocks.docs.map(doc => doc.data() as YouTubeScriptBlock), job.sceneFrames ?? []);
+      const text = youtubeWebVtt(blocks.docs.map(doc => doc.data() as YouTubeScriptBlock), job.sceneFrames ?? [], job.openingFrames);
       const headers = new Headers({ 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'private, no-store' });
       if (new URL(request.url).searchParams.get('download') === '1') headers.set('Content-Disposition', 'attachment; filename="captions.en-US.vtt"');
       return new Response(request.method === 'HEAD' ? null : text, { headers });

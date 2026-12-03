@@ -159,12 +159,13 @@ test('paste preserves timed narration in a separate review draft and acquires th
   await f.create();
   const id = randomUUID();
   const text = '**Menit 1 — Pembuka**\nNarator: Siapa dia?\nVisual: Pintu kedai masih tertutup.\n01:00–02:00 — Jawaban\nHari itu, ia datang kembali.';
-  const input = { id, settings: { kind: 'video', minutes: 2, topic: 'Kisah kedai kecil', voice: 'achird' }, scriptText: text };
+  const input = { id, settings: { kind: 'video', minutes: 2, genre: 'true_story', topic: 'Kisah kedai kecil', voice: 'achird' }, scriptText: text };
   const create = (scriptText: string) => youtubeProductionApi(f.request({ ...input, scriptText }), undefined, f.deps);
   const first = await create(text);
   assert.equal(first.status, 200);
   const { production } = await first.json();
   assert.equal(production.state, 'script_review');
+  assert.equal(production.openingFrames, undefined);
   assert.deepEqual(production.blocks.map((b: YouTubeScriptBlock) => b.scenes[0].narration), ['Siapa dia?', 'Hari itu, ia datang kembali.']);
   assert.match(production.blocks[0].scenes[0].visual, /Pintu kedai/);
   assert.equal((await create(text)).status, 200);
@@ -180,6 +181,7 @@ test('paste preserves timed narration in a separate review draft and acquires th
   assert.equal((await action({ action: 'approve_script', revision: 3, confirmed: true })).status, 200);
   const key = (await f.workspaceRef.collection('youtube_production_guards').doc('primary').get()).data()?.jobKey as string;
   const ref = f.store.collection('private_youtube_productions').doc(key);
+  assert.equal((await ref.get()).data()?.openingFrames, 150);
   let reserved = 0;
   await runYouTubeProductionStep(ref as unknown as FirebaseFirestore.DocumentReference, { reserve: async () => {
     reserved++; return { mode: 'standard', day: '2026-11-28', used: 1, dailyLimit: 3 };

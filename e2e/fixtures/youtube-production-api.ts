@@ -53,7 +53,7 @@ export async function veloxaApi(path: string, init?: RequestInit) {
   if (path.includes(item.id)) return { production: item };
   if (state === 'ready') {
     const headings = ['Bengkel keluarga', 'Kebakaran di pabrik', 'Membangun kembali'];
-    return { productions: [{ ...item, settings: { ...item.settings, minutes: 3 }, durationSeconds: 142,
+    return { productions: [{ ...item, settings: { ...item.settings, minutes: 3, genre: 'true_story' }, openingFrames: 150, durationSeconds: 148,
       blocks: headings.map((chapter, index) => ({ ...item.blocks[0], chapter, index, scenes: [item.blocks[0].scenes[0]] })),
       sceneFrames: [990, 1250, 1310] }] };
   }
@@ -61,5 +61,6 @@ export async function veloxaApi(path: string, init?: RequestInit) {
   return { productions: state === 'empty' ? [] : [item] };
 }
 export function youtubeUploadApi() { return { permission: async () => ({ connection: null, canUpload: false, uploadStorageReady: false }), list: async () => ({ operations: [] }) }; }
+export function startMobileAwareOAuth() { throw new Error('OAuth is unavailable in this local fixture.'); }
 export function verifiedGoogleAuthorization() { throw new Error('External navigation disabled in fixture'); }
 export function youtubeUploadReturnKey(id: string) { return id; }

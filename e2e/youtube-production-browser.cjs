@@ -96,7 +96,9 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
       }
       if (state === 'ready') {
         const field = page.getByRole('textbox', { name: 'Bab video YouTube' });
-        const expected = 'Bab video\n00:00 Bengkel keluarga\n00:39 Kebakaran di pabrik\n01:29 Membangun kembali';
+        const expected = 'Bab video\n00:00 Bengkel keluarga\n00:45 Kebakaran di pabrik\n01:35 Membangun kembali';
+        await page.getByText('Menit 1 · Bengkel keluarga', { exact: true }).press('Enter');
+        await page.getByText('0:06.0–0:45.6 · mengikuti audio adegan', { exact: true }).waitFor();
         assert.equal(await field.inputValue(), expected);
         await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
         await field.focus();

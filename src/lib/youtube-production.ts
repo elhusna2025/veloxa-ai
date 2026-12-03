@@ -35,6 +35,10 @@ export const youtubeProductionSettings = z.object({
 }).strict().refine(value => value.kind !== 'short' || value.minutes === 1, 'Shorts memakai durasi satu menit.');
 
 export type YouTubeProductionSettings = z.infer<typeof youtubeProductionSettings>;
+/** At 25 fps. Only an explicit factual genre may introduce a film as a true story. */
+export function youtubeOpeningFrames({ kind, genre }: Pick<YouTubeProductionSettings, 'kind' | 'genre'>) {
+  return kind === 'video' && (genre === 'true_story' || genre === 'history' || genre === 'success') ? 150 : 0;
+}
 export function youtubeNarratorDelivery(settings: Pick<YouTubeProductionSettings, 'topic' | 'delivery'>) {
   const brief = settings.topic.match(/^\s*(?:[-*]\s*)?(?:voice[ -]?over|suara narator|narrator voice)\s*:\s*([^\n]{1,300})/im)?.[1];
   return [settings.delivery, brief].filter(Boolean).join(' ');
@@ -66,6 +70,7 @@ export type YouTubeProduction = {
   durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];
+  openingFrames?: number;
   progress?: { images: number; audio: number; rendered: number; characters: number; attempts: number; working: boolean; checkedAt: number };
 };
 export type ProductionProgressStep = { id: string; label: string; done: number; total: number; status: 'complete' | 'current' | 'waiting' };

@@ -7,14 +7,14 @@ export function youtubeChapters(production: YouTubeProduction): string {
       sceneFrames.length !== blocks.reduce((sum, block) => sum + block.scenes.length, 0) ||
       sceneFrames.some(count => !Number.isSafeInteger(count) || count < 1)) return '';
 
-  const duration = Math.floor(sceneFrames.reduce((sum, frames) => sum + frames, 0) / 25);
+  let frame = production.openingFrames ?? 0;
+  const duration = Math.floor(sceneFrames.reduce((sum, frames) => sum + frames, frame) / 25);
   const chapters: string[] = [];
-  let frame = 0;
   let sceneIndex = 0;
   let previous = -10;
   for (const block of blocks) {
     for (const [index, scene] of block.scenes.entries()) {
-      const start = Math.floor(frame / 25);
+      const start = sceneIndex === 0 ? 0 : Math.floor(frame / 25);
       frame += sceneFrames[sceneIndex++];
       // Short scripts may have fewer than three named blocks. Use their scene titles.
       if ((index > 0 && blocks.length >= 3) || start - previous < 10 || duration - start < 10) continue;

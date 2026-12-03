@@ -181,7 +181,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   const resources = productionResources(current?.settings ?? formSettings);
   const pacingIssue = current?.scriptSource === 'imported' && current.state === 'script_review' ? importPacingIssue(current.blocks) : '';
   const sceneCount = current?.blocks.reduce((sum, block) => sum + block.scenes.length, 0) ?? 0;
-  let elapsedFrames = 0;
+  let elapsedFrames = current?.openingFrames ?? 0;
   const times = current?.sceneFrames?.map(frames => { const start = elapsedFrames; elapsedFrames += frames; return `${Math.floor(start / 1500)}:${(start / 25 % 60).toFixed(1).padStart(4, '0')}–${Math.floor(elapsedFrames / 1500)}:${(elapsedFrames / 25 % 60).toFixed(1).padStart(4, '0')}`; });
   const media = (name: string) => viewer + '&name=' + encodeURIComponent(name);
   const voiceSelect = (value: string, change: (voice: YouTubeProductionSettings['voice']) => void, label: string) => <VeloxaSelect aria-label={label} value={value} onValueChange={voice => change(voice as YouTubeProductionSettings['voice'])}>{youtubeVoices.map(voice => <option key={voice} value={voice}>{voice === 'achird' ? `Achird · ${youtubeLanguageLabels[(current?.settings.language ?? settings.language) ?? 'id-ID']}` : voice}</option>)}</VeloxaSelect>;

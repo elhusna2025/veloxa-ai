@@ -11,14 +11,14 @@ import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
-import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
+import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
 import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
-import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
+import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
 // cannot claim a new-format script before that worker has been upgraded.
@@ -68,6 +68,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
     ...(job.retryAt ? { retryAt: job.retryAt } : {}), ...(job.message ? { message: job.message } : {}),
     ...(job.durationSeconds ? { durationSeconds: job.durationSeconds } : {}), ...(job.videoBytes ? { videoBytes: job.videoBytes } : {}),
     ...(job.sceneFrames ? { sceneFrames: job.sceneFrames } : {}),
+    ...(job.openingFrames ? { openingFrames: job.openingFrames } : {}),
     portraits: job.settings.characters.slice(0, job.portraitIndex).map(actor => actor.id) };
 }
 async function access(request: Request, deps: Dependencies = {}) {
@@ -366,6 +367,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           await checkProductionGuard(tx, guard, ref);
           tx.set(guard, { jobKey: ref.id });
         }
+        patch.openingFrames = youtubeOpeningFrames(current.settings);
         patch.state = current.settings.characters.length ? 'characters' : 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'approve_characters') {
         if (current.state !== 'character_review' || current.portraitIndex !== current.settings.characters.length) throw new ApiError(409, 'Acuan karakter belum lengkap.');
@@ -549,15 +551,21 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const index = job.renderIndex;
       const [photo, overlay, pcm, previousFrame, scene] = await Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`), bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
-      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' ? undefined : scene.data()?.caption, startFrame: job.totalFrames, index, kind: job.settings.kind });
+      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' ? undefined : scene.data()?.caption,
+        startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
       await Promise.all([save(ref, `${index}.ts`, result.ts, 'video/mp2t'), save(ref, `${index}-render.pcm`, result.audio, 'application/octet-stream'), save(ref, `${index}-last.jpg`, result.last, 'image/jpeg')]);
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
     }
+    // Jobs approved before the title card was introduced have no intro or timestamp offset.
+    const opening = job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined;
+    const finalFrames = (job.openingFrames ?? 0) + job.totalFrames;
     // Stream the encoded segments in order with backpressure. No giant Buffer or browser upload.
     const source = Readable.from((async function* () {
+      if (opening) yield opening.ts;
       for (let index = 0; index < count; index++) for await (const chunk of object(ref, `${index}.ts`).createReadStream()) yield chunk;
     })());
     const audio = Readable.from((async function* () {
+      if (opening) yield opening.audio;
       for (let index = 0; index < count; index++) {
         const file = object(ref, `${index}-render.pcm`);
         // Resume media created before continuous audio was introduced, without
@@ -570,11 +578,11 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       }
     })());
     const final = object(ref, 'final.mp4');
-    await remuxYouTubeVideo(source, audio, final.createWriteStream({ resumable: true, metadata: { contentType: 'video/mp4', cacheControl: 'private, no-store' } }), job.totalFrames);
+    await remuxYouTubeVideo(source, audio, final.createWriteStream({ resumable: true, metadata: { contentType: 'video/mp4', cacheControl: 'private, no-store' } }), finalFrames);
     const [metadata] = await final.getMetadata();
     const size = Number(metadata.size);
     if (!Number.isSafeInteger(size) || size <= 0 || size > 4 * 1024 ** 3) throw new Error('Video akhir perlu diperiksa.');
-    await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: job.totalFrames / 25, videoBytes: size, sourceGeneration: String(metadata.generation) });
+    await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: finalFrames / 25, videoBytes: size, sourceGeneration: String(metadata.generation) });
     await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
     const phase = job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'

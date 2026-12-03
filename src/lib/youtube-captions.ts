@@ -5,12 +5,12 @@ function timestamp(frame: number) {
 }
 
 /** Use the rendered 25 fps scene timeline and keep long passages in readable cues. */
-export function youtubeWebVtt(blocks: YouTubeScriptBlock[], frames: number[]) {
+export function youtubeWebVtt(blocks: YouTubeScriptBlock[], frames: number[], openingFrames = 0) {
   const scenes = blocks.flatMap(block => block.scenes);
   if (scenes.length !== frames.length || frames.some(count => !Number.isSafeInteger(count) || count < 1)) {
     throw new Error('Waktu subtitle belum lengkap.');
   }
-  let start = 0;
+  let start = openingFrames;
   const cues = ['WEBVTT', ''];
   scenes.forEach((scene, index) => {
     const words = scene.narration.trim().split(/\s+/u);
