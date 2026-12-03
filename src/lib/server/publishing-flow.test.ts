@@ -5,9 +5,10 @@ import sharp from 'sharp';
 import { createSocialContent } from './content';
 import { analyzeBrandLogo } from './brand-palette';
 import { loadContentReferences } from './content-references';
+import { CAROUSEL_ARTWORK, finishEditorialCarousel } from './content-compositor';
 import type { ContentAgentParams } from './content-agent';
 import type { SocialPostImageParams } from './content-image';
-import { changeWorkspacePhotoState, listWorkspacePhotos, persistWorkspacePhoto, previewWorkspacePhoto } from './brand-assets';
+import { changeWorkspacePhotoState, listWorkspacePhotos, normalizeWorkspacePhoto, persistWorkspacePhoto, previewWorkspacePhoto } from './brand-assets';
 import { publishSocialContent } from './publishing';
 import { ApiError } from './http';
 import { MetaRequestError } from './meta-graph';
@@ -1046,6 +1047,36 @@ test('protected photo preview enforces workspace authorization and never returns
  const noReadStorage={file:()=>({download:async()=>{reads++;return[Buffer.alloc(0)];}})};
  await assert.rejects(previewWorkspacePhoto(f.request('none'),f.ref.id,photoId,{authorize:unauthorized,storage:noReadStorage} as never));assert.equal(reads,0);
 });
+test('transparent logo uploads retain alpha through the vault, preview, and final artwork', async () => {
+ const f = fixture();
+ const pixels = Buffer.alloc(32 * 32 * 4);
+ for (let y = 8; y < 24; y++) for (let x = 8; x < 24; x++) {
+   pixels.set([255, 0, 0, 255], (y * 32 + x) * 4);
+ }
+ const base = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#164080' } }).png().toBuffer();
+ for (const format of ['png', 'webp'] as const) {
+   const mime = `image/${format}`;
+   const source = await sharp(pixels, { raw: { width: 32, height: 32, channels: 4 } }).toFormat(format).toBuffer();
+   const normalized = await normalizeWorkspacePhoto(new File([new Uint8Array(source)], `logo.${format}`, { type: mime }));
+   assert.equal(normalized.mime, mime);
+   const asset = await persistWorkspacePhoto(f.ref as never, f.ref.id, 'customer-a', normalized.bytes, 'Logo', f.dependencies.storage, 'primary', { category: 'logo', customCategoryLabel: '' }, normalized.mime);
+   const preview = await previewWorkspacePhoto(f.request('none'), f.ref.id, asset.id, f.dependencies);
+   assert.equal(preview.headers.get('Content-Type'), mime);
+   const previewBytes = Buffer.from(await preview.arrayBuffer());
+   assert.equal((await sharp(previewBytes).metadata()).format, format);
+   assert.equal((await sharp(previewBytes).ensureAlpha().raw().toBuffer())[3], 0);
+   const [reference] = await loadContentReferences(f.ref as never, f.ref.id, [asset.id], f.dependencies.storage);
+   const final = await finishEditorialCarousel(base, [{ role: 'logo', id: asset.id, bytes: reference.bytes }]);
+   const raw = await sharp(final).raw().toBuffer();
+   const box = CAROUSEL_ARTWORK.logo;
+   const left = box.left + (box.width - 32) / 2;
+   const top = box.top + (box.height - 32) / 2;
+   const pixel = (x: number, y: number) => raw.subarray((y * 1080 + x) * 3, (y * 1080 + x) * 3 + 3);
+   assert.ok(pixel(left + 2, top + 2)[0] < 40 && pixel(left + 2, top + 2)[2] > 100);
+   assert.ok(pixel(left + 16, top + 16)[0] > 220);
+ }
+});
+
 test('gallery returns every authorized record beyond100 including authoritative trash entries',async()=>{
  const f=fixture();const original=await seedPhoto(f);f.database.values.delete(`${f.ref.path}/server_assets/${photoId}`);
  for(let index=0;index<135;index++){const id='123e4567-e89b-42d3-a456-'+String(index).padStart(12,'0');f.database.values.set(`${f.ref.path}/server_assets/${id}`,{asset:{...original.asset,id},storagePath:`workspaces/${f.ref.id}/vault/${id}.jpg`,...(index===134?{trashedAt:Date.now()}:{})});}

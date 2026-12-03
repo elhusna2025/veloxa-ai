@@ -15,6 +15,7 @@ const uuid = z.string().uuid();
 const leaseMs = 330_000;
 const recoveryLifetime = 30 * 60_000;
 const pending = () => new ApiError(202, 'Progres disimpan. Veloxa sedang melanjutkan percobaan yang sama.', 'content_operation_pending');
+const quotaRejectionCodes = new Set(['daily_draft_quota_exhausted', 'monthly_video_motion_quota_exhausted']);
 type Dependencies = { authorize?: typeof requireWorkspace; create?: typeof createSocialContent; now?: () => number };
 
 export async function prepareContentOperation(request: Request, deps: Dependencies = {}) {
@@ -103,7 +104,7 @@ export async function prepareContentOperation(request: Request, deps: Dependenci
       const completedInvalidScript = failedStage === 'script' && safe.code === 'invalid_content_agent_response' && current.agentSession?.completed === true;
       const repairableLayout = ['reels_photo_layout_unreadable', 'scheduled_artwork_rejected'].includes(safe.code);
       const continuation = ['content_agent_pending', 'content_operation_pending'].includes(safe.code);
-      const transient = error instanceof ApiError && (error.status === 429 || error.status >= 500);
+      const transient = error instanceof ApiError && (error.status === 429 || error.status >= 500) && !quotaRejectionCodes.has(safe.code);
       const definite = ['content_agent_creation_uncertain', 'content_agent_failed', 'content_agent_cancelled', 'content_agent_waiting', 'content_policy_violation'].includes(safe.code)
         || safe.code === 'content_agent_unavailable' && !current.agentSession;
       const failures = (current.failures || 0) + (continuation ? 0 : 1);
@@ -134,6 +135,11 @@ export async function readContentOperation(request: Request, workspaceId: unknow
   let stored = record.draftId ? (await ref.collection('social_drafts').doc(record.draftId).get()).data() : undefined;
   if (!stored && record.state !== 'failed') stored = (await ref.collection('social_drafts').where('operationId', '==', operationId).limit(1).get()).docs[0]?.data();
   if (stored?.draft?.workspaceId === ref.id && (stored.draft.businessId || 'primary') === id && stored.operationId === operationId && stored.draft.renderedMedia?.url) return { state: 'complete', stage: 'saving', result: { draft: stored.draft, engineMode: stored.engineMode, ...(record.generationQuota ? { generationQuota: record.generationQuota } : {}), ...(record.videoMotionQuota ? { videoMotionQuota: record.videoMotionQuota } : {}) } };
+  // Older jobs classified quota rejections as retryable. Return a definite
+  // failure so Studio can release the old request and apply the current quota.
+  if ((record.state === 'failed' || record.state === 'retrying') && record.stage === 'validation' && quotaRejectionCodes.has(record.code)) {
+    return { state: 'failed', stage: record.stage, error: record.error, operationId };
+  }
   const recoverable = record.body && ['running', 'retrying'].includes(record.state) && Date.now() - record.startedAt < recoveryLifetime;
   if (recoverable) return { state: 'running', stage: record.stage, resume: record.leaseUntil <= Date.now() && !(record.retryAt > Date.now()), operationId };
   if (record.state === 'complete' || record.state === 'uncertain' || record.state === 'retrying' || Date.now() - record.updatedAt > 10 * 60000) return { state: 'uncertain', stage: record.stage, error: 'Hasil proses perlu diperiksa. Muat ulang koleksi konten sebelum membuat ulang.', operationId };

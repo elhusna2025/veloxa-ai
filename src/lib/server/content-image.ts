@@ -285,7 +285,12 @@ export async function generateSocialPostImage(
     };
     if (params.referenceImages?.length) {
       if (!client.images.edit) throw providerError();
-      const image = await Promise.all(params.referenceImages.map((bytes, index) => toFile(bytes, `reference-${index+1}.jpg`, { type: 'image/jpeg' })));
+      const image = await Promise.all(params.referenceImages.map(async (bytes, index) => {
+        const { format } = await sharp(bytes, { limitInputPixels: 30_000_000 }).metadata();
+        if (format !== 'jpeg' && format !== 'png' && format !== 'webp') throw providerError();
+        const extension = format === 'jpeg' ? 'jpg' : format;
+        return toFile(bytes, `reference-${index + 1}.${extension}`, { type: `image/${format}` });
+      }));
       response = await client.images.edit({ ...imageRequest, image });
     } else response = await client.images.generate(imageRequest);
   } catch {

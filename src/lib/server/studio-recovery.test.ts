@@ -5,6 +5,7 @@ import { jsonFingerprint } from '../profile-fingerprint';
 import { prepareContentOperation, readContentOperation } from './content-operation';
 import { GenerationStageError } from './content-generation-stream';
 import { reserveGenerationAttempt } from './generation-policy';
+import { wibDay } from './clock';
 import { ApiError } from './http';
 import { studioGenerationCheckpoint } from './studio-generation-checkpoint';
 import type { ContentAgentParams } from './content-agent';
@@ -137,6 +138,38 @@ test('a Studio continuation reserves quota once and saves exactly one complete c
   assert.equal(f.database.values.get(f.jobPath)?.state, 'complete');
   assert.equal((await prepareContentOperation(f.request(), deps)).start, false);
   assert.equal(invocations, 2);
+});
+
+test('quota rejection ends Studio recovery and a new request uses the updated limit', async () => {
+  const f = recoveryFixture();
+  const settings = 'private_admin_settings/global';
+  const usage = `${f.ref.path}/generation_usage/${wibDay()}`;
+  const freeTrial = { dailyPublicationLimit: null, monthlyPublicationLimit: 20 };
+  f.database.values.set(settings, { plans: { free_trial: { ...freeTrial, dailyDraftLimit: 6 } } });
+  f.database.values.set(usage, { count: 6 });
+  const create = async (_request: Request, options: any) => {
+    const generationQuota = await reserveGenerationAttempt(f.ref as never, f.ref.id, 'free_trial', options.studioJob);
+    return { draft: f.draft, generationQuota, engineMode: 'openai_live' };
+  };
+  const deps = { authorize: f.authorize as never, create: create as never, now: f.now };
+  const rejected = await prepareContentOperation(f.request(), deps);
+  await assert.rejects(rejected.run(() => {}), { code: 'daily_draft_quota_exhausted', status: 429 });
+  const job = f.database.values.get(f.jobPath)!;
+  assert.equal(job.state, 'failed');
+  assert.equal(job.generationQuotaDay, undefined);
+  assert.equal(f.database.values.get(usage)?.count, 6);
+
+  // The production incident left an expired "retrying" record with a definite quota rejection.
+  f.database.values.set(f.jobPath, { ...job, state: 'retrying', startedAt: f.now() - 31 * 60_000 });
+  const status = await readContentOperation(f.request(), f.ref.id, 'primary', f.operationId, deps);
+  assert.equal(status.state, 'failed');
+  assert.match(status.error ?? '', /batas pembuatan konten/i);
+
+  f.database.values.set(settings, { plans: { free_trial: { ...freeTrial, dailyDraftLimit: 16 } } });
+  const next = await prepareContentOperation(f.request({ operationId: '4c5323c2-358f-46a2-8e63-ef38be44081e' }), deps);
+  const result = await next.run(() => {});
+  assert.equal(result.generationQuota?.dailyLimit, 16);
+  assert.equal(f.database.values.get(usage)?.count, 7);
 });
 
 test('concurrent claims and an expired old worker cannot start duplicate Studio work', async () => {

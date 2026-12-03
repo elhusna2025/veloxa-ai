@@ -118,9 +118,30 @@ test('explicit saved palette overrides reference decoration colors while protect
 });
 
 test('multi-reference memakai images.edit Sunburst2.6 dengan file asli berurutan dan arahan komposisi', async () => {
- const references=await Promise.all(['#cc3344','#2277aa','#aabbcc'].map(background=>sharp({create:{width:64,height:64,channels:3,background}}).jpeg().toBuffer()));
+ const formats = ['jpeg', 'png', 'webp'] as const;
+ const colors = ['#cc3344', '#2277aa', '#aabbcc'];
+ const references = await Promise.all(formats.map((format, index) =>
+   sharp({ create: { width: 64, height: 64, channels: 3, background: colors[index] } }).toFormat(format).toBuffer()));
  const output=await createJpegFixture();let editCalls=0;let generateCalls=0;
- const image=await generateSocialPostImage({...params,referenceImages:references,referenceInstruction:'Orang dari foto1 mempresentasikan aplikasi foto2 di ruang rapat foto3.'},{imageClient:{images:{generate:async()=>{generateCalls++;throw new Error('wrong route');},edit:async request=>{editCalls++;assert.equal(request.model,'gpt-image-2.6-sunburst');assert.equal(request.image.length,3);assert.match(request.prompt,/mempresentasikan aplikasi/);for(let index=0;index<3;index++){assert.deepEqual(Buffer.from(await request.image[index].arrayBuffer()),references[index]);assert.equal(request.image[index].name,`reference-${index+1}.jpg`);}return{data:[{b64_json:output.toString('base64')}]};}}}});
+ const image = await generateSocialPostImage({
+   ...params, referenceImages: references, referenceInstruction: 'Orang dari foto1 mempresentasikan aplikasi foto2 di ruang rapat foto3.',
+ }, { imageClient: { images: {
+   generate: async () => { generateCalls++; throw new Error('wrong route'); },
+   edit: async request => {
+     editCalls++;
+     assert.equal(request.model, 'gpt-image-2.6-sunburst');
+     assert.equal(request.image.length, 3);
+     assert.match(request.prompt, /mempresentasikan aplikasi/);
+     for (const [index, format] of formats.entries()) {
+       const file = request.image[index];
+       const extension = format === 'jpeg' ? 'jpg' : format;
+       assert.deepEqual(Buffer.from(await file.arrayBuffer()), references[index]);
+       assert.equal(file.name, `reference-${index + 1}.${extension}`);
+       assert.equal(file.type, `image/${format}`);
+     }
+     return { data: [{ b64_json: output.toString('base64') }] };
+   },
+ } } });
  assert.equal(editCalls,1);assert.equal(generateCalls,0);assert.equal((await sharp(image).metadata()).width,1080);
 });
 test('Sunburst2.6 edit accepts 4,5 and6 chosen image files in one request',async()=>{

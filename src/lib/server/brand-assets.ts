@@ -3,15 +3,39 @@ import {assertNoAutonomyDispatch} from './autonomy-dispatch';
 import { z } from 'zod';
 import { assetBusiness, businessId, PRIMARY_BUSINESS } from '../business-context';
 import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import { MAX_REFERENCE_IMAGE_BYTES } from '../content-reference-options';
 import { adminBucket } from './firebase';
 import { requireWorkspace, hasWorkspaceAccess } from './auth';
 import { isVerifiedAdmin } from '../veloxa-workspace-policy';
 import { ApiError, readJson } from './http';
 import type { BrandVaultAsset } from '../veloxa-types';
 type AssetRecord = { asset?: BrandVaultAsset; storagePath?: string; trashedAt?: number | null };
+const photoExtensions = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
+type PhotoMime = keyof typeof photoExtensions;
+
+export async function normalizeWorkspacePhoto(file: File): Promise<{ bytes: Buffer; mime: PhotoMime }> {
+  try {
+    const image = sharp(Buffer.from(await file.arrayBuffer()), { limitInputPixels: 30_000_000 })
+      .rotate()
+      .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true });
+    if (file.type === 'image/png') {
+      const bytes = await image.clone().png().toBuffer();
+      if (bytes.length <= MAX_REFERENCE_IMAGE_BYTES) return { bytes, mime: 'image/png' };
+      // Large PNGs use WebP to fit the reference budget while retaining alpha.
+    }
+    if (file.type === 'image/png' || file.type === 'image/webp') {
+      return { bytes: await image.webp({ quality: 90 }).toBuffer(), mime: 'image/webp' };
+    }
+    return { bytes: await image.flatten({ background: '#ffffff' }).jpeg({ quality: 90 }).toBuffer(), mime: 'image/jpeg' };
+  } catch {
+    throw new ApiError(400, 'Gambar tidak dapat dibaca. Gunakan file gambar yang valid.');
+  }
+}
+
 export function isWorkspacePhoto(record: AssetRecord | undefined, workspaceId: string): record is AssetRecord & { asset: BrandVaultAsset; storagePath: string } {
   const prefix = `workspaces/${workspaceId}/vault/`;
-  return !!record?.asset && record.asset.workspaceId === workspaceId && typeof record.storagePath === 'string' && record.storagePath.startsWith(prefix) && /^[a-f0-9-]{36}\.jpg$/.test(record.storagePath.slice(prefix.length));
+  return !!record?.asset && record.asset.workspaceId === workspaceId && typeof record.storagePath === 'string' && record.storagePath.startsWith(prefix) && /^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(record.storagePath.slice(prefix.length));
 }
 export function photoPreviewPath(workspaceId:string,id:string) {return `/api/veloxa/media/preview/?workspaceId=${encodeURIComponent(workspaceId)}&assetId=${encodeURIComponent(id)}`;}
 export function publicBrandPhoto(record: AssetRecord & { asset: BrandVaultAsset }): BrandVaultAsset {
@@ -25,14 +49,16 @@ export async function listWorkspacePhotos(request: Request, workspaceId: unknown
   return docs.docs.map(doc => doc.data() as AssetRecord).filter(record => isWorkspacePhoto(record, id) && assetBusiness(record.asset)===selectedBusiness && (includeTrash || !record.trashedAt)).map(record => publicBrandPhoto(record as AssetRecord & { asset: BrandVaultAsset }));
 }
 
-export async function persistWorkspacePhoto(ref: Awaited<ReturnType<typeof requireWorkspace>>['ref'], workspaceId:string, uid:string, bytes:Buffer, title:string, storage?:ReturnType<typeof adminBucket>,selectedBusiness=PRIMARY_BUSINESS,kind?:AssetKindMetadata) {
+export async function persistWorkspacePhoto(ref: Awaited<ReturnType<typeof requireWorkspace>>['ref'], workspaceId:string, uid:string, bytes:Buffer, title:string, storage?:ReturnType<typeof adminBucket>,selectedBusiness=PRIMARY_BUSINESS,kind?:AssetKindMetadata,mime:PhotoMime='image/jpeg') {
   const assetsCollection = ref.collection('server_assets');
   if (typeof assetsCollection.limit === 'function' && (await assetsCollection.limit(201).get()).docs.length >= 200) {
     throw new ApiError(429, 'Galeri aset mencapai batas 200 foto per workspace. Hapus foto lama terlebih dahulu.', 'vault_limit_reached');
   }
   const category=kind?parseAssetKind(kind):{};
-  const id=randomUUID();const storagePath=`workspaces/${workspaceId}/vault/${id}.jpg`;const bucket=storage||adminBucket();const file=bucket.file(storagePath);
-  await file.save(bytes,{resumable:false,preconditionOpts:{ifGenerationMatch:0},metadata:{contentType:'image/jpeg',cacheControl:'private, no-store'}});
+  const id = randomUUID();
+  const storagePath = `workspaces/${workspaceId}/vault/${id}.${photoExtensions[mime]}`;
+  const file = (storage || adminBucket()).file(storagePath);
+  await file.save(bytes,{resumable:false,preconditionOpts:{ifGenerationMatch:0},metadata:{contentType:mime,cacheControl:'private, no-store'}});
   const asset:BrandVaultAsset={id,workspaceId,...category,metadataRevision:0,...(selectedBusiness!==PRIMARY_BUSINESS?{businessId:selectedBusiness}:{}),title,description:'',drawer:'real_asset',mediaType:'photo',previewUrl:photoPreviewPath(workspaceId,id),aspectRatio:'4:5',tags:[],uploadedFrom:'web',createdAt:new Date().toISOString(),usedInPostsCount:0};
   const assetRef=ref.collection('server_assets').doc(id);
   try {await ref.firestore.runTransaction(async tx=>{await assertNoAutonomyDispatch(tx,ref);tx.create(assetRef,{asset,storagePath,createdBy:uid});});}
@@ -54,7 +80,9 @@ export async function previewWorkspacePhoto(request:Request, workspaceId:unknown
   const record=(await ref.collection('server_assets').doc(id).get()).data();
   if(!isWorkspacePhoto(record,workspace)||record.asset.id!==id)throw new ApiError(404,'Foto tidak ditemukan.');
   const[bytes]=await(dependencies.storage||adminBucket()).file(record.storagePath).download();
-  return new Response(new Uint8Array(bytes),{headers:{'Content-Type':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  const extension = record.storagePath.split('.').at(-1);
+  const mime = extension === 'jpg' ? 'image/jpeg' : `image/${extension}`;
+  return new Response(new Uint8Array(bytes),{headers:{'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 }
 
 const stateInput = z.object({ workspaceId: z.string(), businessId:z.string().optional(), assetId: z.string().uuid(), action: z.enum(['trash', 'restore']) }).strict();
