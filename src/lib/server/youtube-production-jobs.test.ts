@@ -352,3 +352,16 @@ test('YouTube Studio honors Super Admin global plan and workspace maxYoutubeMinu
   const allowedLong = await createWithId(120);
   assert.equal(allowedLong.status, 200);
 });
+
+test('English narration is burned into newly approved Dawnwritten videos only', async () => {
+  for (const channelId of ['UCHTF6shon-AlcxPVT6-xUVw', 'UC' + 'B'.repeat(22)]) {
+    const f = fixture();
+    const connection = f.workspaceRef.collection('private_youtube_connections').doc('primary');
+    f.store.rows.set(connection.path, { channelId });
+    await f.create({ language: 'en-US' });
+    const ref = f.jobRef();
+    f.store.rows.set(ref.path, { ...f.store.rows.get(ref.path), state: 'script_review', scriptIndex: 1 });
+    assert.equal((await f.action({ action: 'approve_script', revision: 1, confirmed: true })).status, 200);
+    assert.equal(f.store.rows.get(ref.path)?.burnInEnglishCaptions, channelId === 'UCHTF6shon-AlcxPVT6-xUVw');
+  }
+});

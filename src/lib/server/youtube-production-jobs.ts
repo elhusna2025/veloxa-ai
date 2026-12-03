@@ -25,12 +25,13 @@ import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, rend
 const collection = process.env.NODE_ENV === 'development' && process.env.VELOXA_YOUTUBE_QA_QUEUE === 'isolated'
   ? 'private_youtube_productions_qa' : 'private_youtube_productions';
 const idle = Number.MAX_SAFE_INTEGER;
+const dawnwrittenChannelId = 'UCHTF6shon-AlcxPVT6-xUVw';
 const scopeSchema = z.object({ workspaceId: workspaceIdSchema, businessId: z.string().regex(/^(primary|b_[a-f0-9-]{36})$/) });
 type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
-  portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean;
+  portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   suggestEditCount?: number;
@@ -88,7 +89,7 @@ async function studioLanguage(context: Awaited<ReturnType<typeof access>>) {
   const channel = (await context.actor.ref.collection('private_youtube_connections').doc(context.businessId).get()).data();
   const channelId: string | null = channel?.channelId ?? null;
   const saved = (await channelLanguageRef(context, channelId).get()).data();
-  const language = saved?.language ?? (channel?.handle?.toLowerCase() === '@dawnwritten' || channelId === 'UCHTF6shon-AlcxPVT6-xUVw' ? 'en-US' : 'id-ID');
+  const language = saved?.language ?? (channel?.handle?.toLowerCase() === '@dawnwritten' || channelId === dawnwrittenChannelId ? 'en-US' : 'id-ID');
   return { channelId, language, voice: saved?.voice ?? null };
 }
 async function cachedReview<T extends { scenes: string[] } | { name: string }>(ref: Ref, generate: () => Promise<T>) {
@@ -362,6 +363,10 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         patch.portraitIndex = index; patch.state = 'characters'; patch.nextRunAt = Date.now();
       } else if (input.action === 'approve_script') {
         if (current.state !== 'script_review' || current.scriptIndex !== current.settings.minutes) throw new ApiError(409, 'Tinjau naskah lengkap sebelum produksi.');
+        if (current.settings.language === 'en-US') {
+          const connection = await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId));
+          patch.burnInEnglishCaptions = connection.data()?.channelId === dawnwrittenChannelId;
+        }
         if (current.scriptSource === 'imported') {
           const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
           await checkProductionGuard(tx, guard, ref);
@@ -551,7 +556,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const index = job.renderIndex;
       const [photo, overlay, pcm, previousFrame, scene] = await Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`), bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
-      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' ? undefined : scene.data()?.caption,
+      const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
         startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
       await Promise.all([save(ref, `${index}.ts`, result.ts, 'video/mp2t'), save(ref, `${index}-render.pcm`, result.audio, 'application/octet-stream'), save(ref, `${index}-last.jpg`, result.last, 'image/jpeg')]);
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
