@@ -49,6 +49,10 @@ env:
     value: "true"
     availability:
       - RUNTIME
+  - variable: INSTAGRAM_LOGIN_FORCE_PROMPT
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: INSTAGRAM_LOGIN_CONFIG_ID
     value: "2363872747723479"
     availability:
