@@ -137,7 +137,8 @@ export async function readContentOperation(request: Request, workspaceId: unknow
   if (stored?.draft?.workspaceId === ref.id && (stored.draft.businessId || 'primary') === id && stored.operationId === operationId && stored.draft.renderedMedia?.url) return { state: 'complete', stage: 'saving', result: { draft: stored.draft, engineMode: stored.engineMode, ...(record.generationQuota ? { generationQuota: record.generationQuota } : {}), ...(record.videoMotionQuota ? { videoMotionQuota: record.videoMotionQuota } : {}) } };
   // Older jobs classified quota rejections as retryable. Return a definite
   // failure so Studio can release the old request and apply the current quota.
-  if ((record.state === 'failed' || record.state === 'retrying') && record.stage === 'validation' && quotaRejectionCodes.has(record.code)) {
+  const legacyQuotaRejection = record.state === 'retrying' && record.stage === 'validation' && quotaRejectionCodes.has(record.code);
+  if (record.state === 'failed' || legacyQuotaRejection) {
     return { state: 'failed', stage: record.stage, error: record.error, operationId };
   }
   const recoverable = record.body && ['running', 'retrying'].includes(record.state) && Date.now() - record.startedAt < recoveryLifetime;

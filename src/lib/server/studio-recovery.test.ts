@@ -172,6 +172,21 @@ test('quota rejection ends Studio recovery and a new request uses the updated li
   assert.equal(f.database.values.get(usage)?.count, 7);
 });
 
+test('a confirmed validation failure keeps its reason when Studio reopens later', async () => {
+  const f = recoveryFixture();
+  const reason = 'Profil bisnis perlu disimpan ulang.';
+  const deps = {
+    authorize: f.authorize as never,
+    create: async () => { throw new ApiError(409, reason, 'profile_context_invalid'); },
+    now: () => Date.now() - 11 * 60_000,
+  };
+  const job = await prepareContentOperation(f.request(), deps);
+  await assert.rejects(job.run(() => {}), { code: 'profile_context_invalid' });
+  const status = await readContentOperation(f.request(), f.ref.id, 'primary', f.operationId, deps);
+  assert.equal(status.state, 'failed');
+  assert.equal(status.error, reason);
+});
+
 test('concurrent claims and an expired old worker cannot start duplicate Studio work', async () => {
   const f = recoveryFixture();
   let invocations = 0;
