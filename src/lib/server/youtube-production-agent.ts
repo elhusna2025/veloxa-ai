@@ -225,9 +225,34 @@ export async function createYouTubeThumbnail(title: string, story: string, slot:
   ].join('\n');
   const params = { model, prompt, n: 1, quality: 'medium' as const, output_format: 'jpeg' as const, size: '1536x864' as '1536x1024' };
   const images = client().images;
-  const response = previous
-    ? await images.edit({ ...params, image: await toFile(previous, 'thumbnail.jpg', { type: 'image/jpeg' }) })
-    : await images.generate(params);
+  let response: Awaited<ReturnType<typeof images.generate>>;
+  try {
+    response = previous
+      ? await images.edit({ ...params, image: await toFile(previous, 'thumbnail.jpg', { type: 'image/jpeg' }) })
+      : await images.generate(params);
+  } catch (error) {
+    if (error instanceof OpenAI.APIError) {
+      const status = error.status ?? null;
+      console.error('youtube_thumbnail_provider_error', {
+        provider: 'openai', operation: previous ? 'edit' : 'generate', model,
+        status, code: error.code ?? null, type: error.type ?? null, requestId: error.requestID ?? null,
+      });
+      if (status === 401 || status === 403) {
+        throw new ApiError(503, 'Layanan gambar AI menolak akses. Admin perlu memeriksa kunci dan izin model di server.', 'thumbnail_provider_auth');
+      }
+      if (status === 404) {
+        throw new ApiError(503, 'Model gambar AI tidak ditemukan atau belum diizinkan untuk proyek server.', 'thumbnail_provider_model');
+      }
+      if (status === 429) {
+        throw new ApiError(503, 'Batas permintaan atau kuota layanan gambar AI tercapai. Periksa kuota dan saldo API.', 'thumbnail_provider_limit');
+      }
+      if (status === 400 || status === 413 || status === 422) {
+        throw new ApiError(502, 'Layanan gambar menolak format gambar atau arahan revisi ini. Thumbnail lama tetap tersimpan.', 'thumbnail_provider_request');
+      }
+      throw new ApiError(503, 'Layanan gambar AI sedang mengalami gangguan atau tidak merespons. Thumbnail lama tetap tersimpan; coba lagi nanti.', 'thumbnail_provider_unavailable');
+    }
+    throw error;
+  }
   recordYouTubeUsage('images', model, response.usage, response._request_id ?? undefined);
   const data = response.data?.[0]?.b64_json;
   if (!data || data.length > 24 * 1024 * 1024) throw new Error('Gambar thumbnail belum lengkap.');

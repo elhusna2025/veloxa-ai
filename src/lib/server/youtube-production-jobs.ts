@@ -295,16 +295,38 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       });
       await update('start');
       if (action.action === 'thumbnail') {
+        let phase = 'load_script';
         try {
           const opening = (await blockRef(ref, 0).get()).data();
           const sceneText = (opening?.scenes ?? []).map((scene: { narration: string }) => scene.narration).join(' ');
           const story = [job.outline?.description, sceneText].join(' ').slice(0, 4500);
+          phase = 'load_previous_thumbnail';
           const original = action.expected ? await bytes(ref, 'thumb-' + action.expected + '.jpg') : undefined;
+          phase = 'generate_thumbnail';
           const image = await withYouTubeUsage(ref, () => createYouTubeThumbnail(job.outline?.title ?? job.settings.topic, story, action.slot, action.note, job.models.imageModel, original));
+          phase = 'save_thumbnail_file';
           await save(ref, 'thumb-' + token + '.jpg', image, 'image/jpeg');
+          phase = 'save_thumbnail_metadata';
           await update('save');
+        } catch (error) {
+          const detail = error && typeof error === 'object' ? error as { name?: unknown; code?: unknown; status?: unknown; requestID?: unknown } : {};
+          console.error('youtube_thumbnail_revision_failed', {
+            productionId: job.id, slot: action.slot, phase, model: job.models.imageModel,
+            errorName: typeof detail.name === 'string' ? detail.name : 'unknown',
+            code: typeof detail.code === 'string' ? detail.code : null,
+            status: typeof detail.status === 'number' ? detail.status : null,
+            requestId: typeof detail.requestID === 'string' ? detail.requestID : null,
+          });
+          throw error;
         } finally {
-          await update('release');
+          await update('release').catch(error => {
+            const detail = error && typeof error === 'object' ? error as { name?: unknown; code?: unknown } : {};
+            console.error('youtube_thumbnail_lease_release_failed', {
+              productionId: job.id,
+              errorName: typeof detail.name === 'string' ? detail.name : 'unknown',
+              code: typeof detail.code === 'string' ? detail.code : null,
+            });
+          });
         }
       }
       return noStoreJson({ production: await dto(ref, (await ref.get()).data() as Job) });
