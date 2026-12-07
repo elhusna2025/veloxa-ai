@@ -134,7 +134,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
     apply(result.production); setSelected(result.production.id); const next = { ...defaults, language: parsed.language, delivery: youtubeDeliveryDefaults[parsed.language ?? 'id-ID'], voice: parsed.voice };
     setFormDefaults(next); setSettings(next); pending.current = null; setScriptText(''); setOwnScript(false);
   }); }
-  function action(value: 'approve_script' | 'approve_characters' | 'stop' | 'resume' | 'retry_now' | 'rebuild_final') { if (!current) return; void run(value === 'rebuild_final' ? 'Membangun ulang video…' : 'Menyimpan pilihan…', async () => {
+  function action(value: 'approve_script' | 'approve_characters' | 'stop' | 'resume' | 'retry_now') { if (!current) return; void run('Menyimpan pilihan…', async () => {
     const result = await veloxaApi<{ production: YouTubeProduction }>(endpoint(current.id), { method: 'POST', body: JSON.stringify({ action: value, revision: current.revision, confirmed: true }), redirect: 'error' }); apply(result.production);
   }); }
   function requestSample() {
@@ -224,7 +224,6 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
       <section className={panel}><p className="text-sm font-medium text-[#a92e5d]">{productionStageLabel[current.state]}</p><h3 className="text-xl font-semibold">{current.outline?.title || current.settings.topic}</h3><p>{youtubeLanguageLabels[current.settings.language ?? 'id-ID']} · {current.settings.minutes} menit · {current.settings.kind === 'short' ? '9:16' : '16:9'}{current.settings.genre && current.settings.genre !== 'auto' && ` · ${youtubeGenreLabels[current.settings.genre]}`}</p>
         <VeloxaYouTubeProgress production={current} />
         <VeloxaYouTubeUsage usage={current.aiUsage} sceneCount={current.settings.characters.length ? 0 : sceneCount} />
-        {current.state === 'ready' && current.settings.kind === 'video' && !current.thumbnailSubmitted && <div className="space-y-2"><button type="button" disabled={Boolean(busy)} className={secondary} onClick={() => action('rebuild_final')}>Bangun ulang video dari naskah & gambar tersimpan</button><p className="text-sm text-neutral-600">Gambar yang sudah dibuat dipakai kembali. Suara AI dibuat ulang, lalu durasi MP4 diperiksa sebelum video siap ditinjau.</p></div>}
         {(current.state === 'attention' || current.state === 'cancelled') && <button disabled={Boolean(busy)} className={primary} onClick={() => action('resume')}>Lanjutkan produksi yang sama</button>}
         {viewer && <VeloxaYouTubeSceneGallery key={current.id} production={current} media={media} />}
         {current.state === 'producing' && Boolean(current.progress?.attempts) && !current.progress?.working && <button type="button" disabled={Boolean(busy)} className={secondary} onClick={() => action('retry_now')}>Coba perbaikan sekarang</button>}
