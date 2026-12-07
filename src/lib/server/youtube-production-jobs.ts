@@ -1,6 +1,11 @@
 import { withYouTubeUsage } from './youtube-production-usage';
 import { createHash, randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { adminBucket, adminDb } from './firebase';
 import { requireWorkspace, workspaceIdSchema } from './auth';
@@ -11,7 +16,7 @@ import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
-import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
+import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock, type YouTubeScene } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
@@ -19,6 +24,7 @@ import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
 import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
+import { probeUploadFile } from './youtube-upload-media';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
 // cannot claim a new-format script before that worker has been upgraded.
@@ -32,6 +38,7 @@ type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
   portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean;
+  rebuildingFinal?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   suggestEditCount?: number;
@@ -229,7 +236,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('thumbnail'), slot: z.union([z.literal(0), z.literal(1)]), expected: z.uuid().nullable(), note: z.string().trim().max(1000) }).strict(),
       z.object({ action: z.literal('select_thumbnail'), id: z.uuid() }).strict(),
       z.object({ action: z.literal('process') }).strict(),
-      z.object({ action: z.enum(['approve_script', 'approve_characters', 'stop', 'resume', 'retry_now']), revision: z.number().int(), confirmed: z.literal(true) }).strict(),
+      z.object({ action: z.enum(['approve_script', 'approve_characters', 'stop', 'resume', 'retry_now', 'rebuild_final']), revision: z.number().int(), confirmed: z.literal(true) }).strict(),
       z.object({ action: z.literal('suggest_edit'), revision: z.number().int(), index: z.number().int().min(0).max(119),
         note: z.string().trim().min(1).max(2000), block: youtubeBlockSchema }).strict(),
       z.object({ action: z.literal('edit'), revision: z.number().int(), index: z.number().int().min(0).max(119), block: youtubeBlockSchemaForEdit() }).strict(),
@@ -399,6 +406,17 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       } else if (input.action === 'approve_characters') {
         if (current.state !== 'character_review' || current.portraitIndex !== current.settings.characters.length) throw new ApiError(409, 'Acuan karakter belum lengkap.');
         patch.state = 'producing'; patch.nextRunAt = Date.now();
+      } else if (input.action === 'rebuild_final') {
+        if (current.state !== 'ready' || current.settings.kind !== 'video') throw new ApiError(409, 'Hanya video panjang yang sudah selesai dapat dibangun ulang.');
+        if (current.thumbnailSubmitted) throw new ApiError(409, 'Video sudah dikirim ke YouTube dan tidak dapat dibangun ulang dari produksi ini.');
+        const sceneCount = (current.sceneCounts ?? []).reduce((sum, value) => sum + value, 0);
+        if (!sceneCount || current.imageIndex !== sceneCount || current.scriptIndex !== current.settings.minutes) throw new ApiError(409, 'Naskah dan gambar tersimpan belum lengkap untuk membangun ulang video.');
+        const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
+        await checkProductionGuard(tx, guard, ref);
+        tx.set(guard, { jobKey: ref.id });
+        patch.state = 'producing'; patch.nextRunAt = Date.now(); patch.message = 'Menyusun ulang video dari naskah dan gambar tersimpan. Suara dibuat ulang.';
+        patch.imageIndex = sceneCount; patch.audioIndex = 0; patch.renderIndex = 0; patch.totalFrames = 0; patch.sceneFrames = [];
+        patch.rebuildingFinal = true;
       } else if (input.action === 'retry_now') {
         if (current.state !== 'producing' || current.attempts < 1) throw new ApiError(409, 'Produksi tidak sedang menunggu percobaan ulang.');
         patch.nextRunAt = Date.now(); patch.attempts = current.attempts;
@@ -576,7 +594,16 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     }
     if (job.renderIndex < count) {
       const index = job.renderIndex;
-      const [photo, overlay, pcm, previousFrame, scene] = await Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`), bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
+      const [pcm, previousFrame, scene] = await Promise.all([bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
+      let photo: Buffer, overlay: Buffer;
+      if (job.rebuildingFinal) {
+        const preview = await bytes(ref, `${index}-preview.jpg`);
+        const restored = await composeYouTubeFrame(preview, {} as YouTubeScene, job.settings, job.brand, index, true);
+        photo = restored.photo; overlay = restored.overlay;
+        await Promise.all([save(ref, `${index}-photo.jpg`, photo, 'image/jpeg'), save(ref, `${index}-overlay.png`, overlay, 'image/png')]);
+      } else {
+        [photo, overlay] = await Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`)]);
+      }
       const frames = Number(scene.data()?.frames);
       const result = await renderYouTubeScene({ photo, overlay, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
         startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
@@ -609,7 +636,24 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     const [metadata] = await final.getMetadata();
     const size = Number(metadata.size);
     if (!Number.isSafeInteger(size) || size <= 0 || size > 4 * 1024 ** 3) throw new Error('Video akhir perlu diperiksa.');
-    await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: finalFrames / 25, videoBytes: size, sourceGeneration: String(metadata.generation) });
+    const verifyDir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-final-'));
+    let measuredDuration: number;
+    try {
+      const localFinal = path.join(verifyDir, 'final.mp4');
+      await pipeline(final.createReadStream(), createWriteStream(localFinal));
+      try {
+        measuredDuration = (await probeUploadFile(localFinal, 'video/mp4', AbortSignal.timeout(30_000))).durationSeconds;
+      } catch {
+        throw new ApiError(422, 'MP4 hasil render tidak dapat divalidasi. Video ditahan agar tidak terunggah.', 'youtube_render_duration_mismatch');
+      }
+    } finally {
+      await rm(verifyDir, { recursive: true, force: true });
+    }
+    const expectedDuration = finalFrames / 25;
+    if (!Number.isFinite(measuredDuration) || Math.abs(measuredDuration - expectedDuration) > Math.max(1.25, expectedDuration * .005)) {
+      throw new ApiError(422, `Durasi MP4 hasil render tidak cocok dengan timeline (${measuredDuration.toFixed(2)} dari ${expectedDuration.toFixed(2)} detik). Video ditahan agar tidak terunggah dalam keadaan terpotong.`, 'youtube_render_duration_mismatch');
+    }
+    await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: measuredDuration, videoBytes: size, sourceGeneration: String(metadata.generation), rebuildingFinal: false });
     await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
     const phase = job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
@@ -626,9 +670,11 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const current = (await tx.get(ref)).data() as Job;
       if (current.lease?.id !== leaseId) return;
       const attempts = current.attempts + 1;
-      const attention = attempts >= 8 || error instanceof ApiError && [400, 401, 403, 409].includes(error.status);
+      const attention = attempts >= 8 || code === 'youtube_render_duration_mismatch' || error instanceof ApiError && [400, 401, 403, 409].includes(error.status);
       const retryAt = Date.now() + Math.min(300_000, 15_000 * 2 ** Math.min(attempts, 5));
-      const attentionMessage = code === 'photo_layout'
+      const attentionMessage = code === 'youtube_render_duration_mismatch'
+        ? error instanceof ApiError ? error.message : 'Durasi MP4 hasil render tidak sesuai. Video ditahan agar tidak terunggah dalam keadaan terpotong.'
+        : code === 'photo_layout'
         ? `Teks pada gambar adegan ${job.imageIndex + 1} belum terbaca selama kamera bergerak. Lanjutkan produksi yang sama untuk memperbaiki adegan ini.`
         : error instanceof ApiError ? error.message : 'Satu bagian belum selesai setelah beberapa percobaan. Bagian yang berhasil tetap tersimpan; lanjutkan produksi yang sama.';
       tx.update(ref, { lease: null, attempts, lastFailure, revision: current.revision + 1, updatedAt: Date.now(),
