@@ -255,6 +255,28 @@ export async function renderYouTubeOpening(language: YouTubeLanguage, frames: nu
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
+/** Append a silent closing shot from the last clean frame, after the narrated timeline. */
+export async function renderYouTubeClosing(lastFrame: Buffer, startFrame: number) {
+  const holdFrames = 4 * fps;
+  const fadeFrames = 2 * fps;
+  const frames = holdFrames + fadeFrames;
+  const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-closing-'));
+  try {
+    const image = path.join(dir, 'last.jpg');
+    const segment = path.join(dir, 'closing.ts');
+    await writeFile(image, lastFrame);
+    await exec(ffmpeg.path, [
+      '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-loop', '1', '-framerate', String(fps), '-i', image,
+      '-vf', `setsar=1,format=yuv420p,fade=t=out:s=${holdFrames}:n=${fadeFrames - 1}`, '-frames:v', String(frames),
+      '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-threads', '2', '-g', '50', '-bf', '0',
+      '-output_ts_offset', String(startFrame / fps), '-muxdelay', '0', '-mpegts_copyts', '1', '-f', 'mpegts', segment,
+    ], { timeout: 40_000, maxBuffer: 128 * 1024 });
+    return { frames, ts: await readFile(segment), audio: Buffer.alloc(frames * (24000 / fps) * 2) };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Video and lossless timed audio are checkpointed separately. AAC is encoded once at final merge. */
 export async function renderYouTubeScene(input: {
   photo: Buffer; overlay: Buffer; pcm: Buffer; frames: number; startFrame: number;

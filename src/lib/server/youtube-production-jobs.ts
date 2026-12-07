@@ -18,7 +18,7 @@ import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, write
 import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
-import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
+import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeClosing, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
 // cannot claim a new-format script before that worker has been upgraded.
@@ -31,7 +31,7 @@ type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
-  portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean;
+  portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   suggestEditCount?: number;
@@ -388,6 +388,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         if (current.settings.language === 'en-US') {
           const connection = await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId));
           patch.burnInEnglishCaptions = connection.data()?.channelId === dawnwrittenChannelId;
+          patch.cinematicClosing = current.settings.kind === 'video' && patch.burnInEnglishCaptions;
         }
         if (current.scriptSource === 'imported') {
           const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
@@ -585,11 +586,14 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
     const opening = job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined;
-    const finalFrames = (job.openingFrames ?? 0) + job.totalFrames;
+    const narratedFrames = (job.openingFrames ?? 0) + job.totalFrames;
+    const closing = job.cinematicClosing ? await renderYouTubeClosing(await bytes(ref, `${count - 1}-last.jpg`), narratedFrames) : undefined;
+    const finalFrames = narratedFrames + (closing?.frames ?? 0);
     // Stream the encoded segments in order with backpressure. No giant Buffer or browser upload.
     const source = Readable.from((async function* () {
       if (opening) yield opening.ts;
       for (let index = 0; index < count; index++) for await (const chunk of object(ref, `${index}.ts`).createReadStream()) yield chunk;
+      if (closing) yield closing.ts;
     })());
     const audio = Readable.from((async function* () {
       if (opening) yield opening.audio;
@@ -603,6 +607,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         }
         for await (const chunk of file.createReadStream()) yield chunk;
       }
+      if (closing) yield closing.audio;
     })());
     const final = object(ref, 'final.mp4');
     await remuxYouTubeVideo(source, audio, final.createWriteStream({ resumable: true, metadata: { contentType: 'video/mp4', cacheControl: 'private, no-store' } }), finalFrames);
