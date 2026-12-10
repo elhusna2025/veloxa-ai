@@ -12,6 +12,7 @@ export function youtubeChapters(production: YouTubeProduction): string {
   const chapters: string[] = [];
   let sceneIndex = 0;
   let previous = -10;
+  let previousTitle = '';
   for (const block of blocks) {
     for (const [index, scene] of block.scenes.entries()) {
       const start = sceneIndex === 0 ? 0 : Math.floor(frame / 25);
@@ -21,6 +22,9 @@ export function youtubeChapters(production: YouTubeProduction): string {
       const heading = block.chapter.trim();
       const useHeading = index === 0 && heading && heading.length <= 80 && !/^(bagian|part|minute|menit)\s+\d+$/iu.test(heading);
       const title = (useHeading ? heading : scene.title).replace(/\s+/gu, ' ').trim();
+      const normalizedTitle = title.toLowerCase();
+      if (normalizedTitle === previousTitle) continue;
+      previousTitle = normalizedTitle;
       const minutes = Math.floor(start / 60);
       const pad = (value: number) => String(value).padStart(2, '0');
       const clock = minutes >= 60 ? Math.floor(minutes / 60) + ':' + pad(minutes % 60) : pad(minutes);

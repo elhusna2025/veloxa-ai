@@ -28,3 +28,11 @@ test('factual long-form title cards offset the first cue and later chapters', ()
   assert.equal(youtubeChapters({ ...production, openingFrames }), 'Chapters\n00:00 Arrival\n01:06 Departure\n02:06 Return');
   assert.equal(youtubeChapters(production), 'Chapters\n00:00 Arrival\n01:00 Departure\n02:00 Return');
 });
+
+test('consecutive blocks share the first chapter timestamp while a later return remains visible', () => {
+  const blocks = parseYouTubeScript('Minute 1 — Arrival\nNarrator: At home.\nMinute 2 — ARRIVAL\nNarrator: Still home.\nMinute 3 — Departure\nNarrator: Leaving.\nMinute 4 — Arrival\nNarrator: Back again.');
+  const settings = youtubeProductionSettings.parse({ kind: 'video', language: 'en-US', minutes: 4, topic: 'The long journey', voice: 'marin' });
+  assert.equal(youtubeChapters({ settings, blocks, sceneFrames: [950, 975, 1000, 1100], openingFrames: 150,
+    state: 'ready', id: 'p', revision: 1, completedScenes: 4, createdAt: 0, updatedAt: 0 }),
+  'Chapters\n00:00 Arrival\n01:23 Departure\n02:03 Arrival');
+});
