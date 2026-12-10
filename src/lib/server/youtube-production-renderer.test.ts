@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import ffprobe from 'ffprobe-static';
-import { sceneSubtitles, composeYouTubeFrame, masterYouTubeNarration, normalizeYouTubeSceneAudio, remuxYouTubeVideo, renderYouTubeScene, sceneFrameCounts } from './youtube-production-renderer';
+import { longFormBlockFrames, YOUTUBE_CLOSING_FRAMES, sceneSubtitles, composeYouTubeFrame, masterYouTubeNarration, normalizeYouTubeSceneAudio, remuxYouTubeVideo, renderYouTubeScene, sceneFrameCounts } from './youtube-production-renderer';
 import { blankBusinessProfile } from '../business-context';
 import { youtubeProductionSettings, type YouTubeScene } from '../youtube-production';
 import { productionRange } from './youtube-production-preview';
@@ -20,6 +20,16 @@ test('timing follows actual dialogue weights and sums to target frames', () => {
   const seven = sceneFrameCounts([4, 6, 7, 8, 9, 10, 12], 59.8);
   assert.equal(seven.length, 7); assert.equal(seven.reduce((a, b) => a + b, 0), 1495);
   assert.ok(seven[0] < seven[6]);
+});
+test('long documentary timelines include title and closing in the requested duration', () => {
+  for (const minutes of [1, 7, 15, 20]) {
+    for (const closing of [0, YOUTUBE_CLOSING_FRAMES]) {
+      const opening = 150;
+      const blocks = Array.from({ length: minutes }, (_, i) => longFormBlockFrames(minutes, i, opening, closing));
+      assert.equal(opening + blocks.reduce((a, b) => a + b, 0) + closing, minutes * 60 * 25);
+      assert.ok(Math.max(...blocks) - Math.min(...blocks) <= 1);
+    }
+  }
 });
 test('private preview ranges handle seek, suffix, malformed and out of bounds requests', () => {
   assert.deepEqual(productionRange('bytes=5-9', 20), { start: 5, end: 9, partial: true });

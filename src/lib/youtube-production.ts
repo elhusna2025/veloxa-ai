@@ -67,7 +67,7 @@ export type YouTubeProduction = {
   id: string; revision: number; settings: YouTubeProductionSettings; state: YouTubeProductionState;
   scriptSource?: 'imported'; outline?: YouTubeOutline; blocks: YouTubeScriptBlock[]; completedScenes: number;
   createdAt: number; updatedAt: number; retryAt?: number; message?: string;
-  durationSeconds?: number; videoBytes?: number;
+  timedLongForm?: boolean; durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];
   openingFrames?: number;
@@ -78,11 +78,12 @@ export function productionProgress(value: YouTubeProduction) {
   const count = value.blocks.reduce((sum, block) => sum + block.scenes.length, 0), p = value.progress;
   const bounded = (n: number | undefined, total: number) => Math.max(0, Math.min(total, Number.isFinite(n) ? Math.floor(n!) : 0));
   const scripts = bounded(value.blocks.length, value.settings.minutes);
+  const images = { id: 'images', label: 'Gambar adegan', done: bounded(p?.images, count), total: count };
+  const audio = { id: 'audio', label: 'Narasi & dialog', done: bounded(p?.audio, value.settings.minutes), total: value.settings.minutes };
   const rows = [
     { id: 'script', label: 'Naskah', done: scripts + (value.outline ? 1 : 0), total: value.settings.minutes + 1 },
     ...(value.settings.characters.length ? [{ id: 'characters', label: 'Karakter & contoh suara', done: bounded(p?.characters ?? value.portraits?.length, value.settings.characters.length), total: value.settings.characters.length }] : []),
-    { id: 'images', label: 'Gambar adegan', done: bounded(p?.images, count), total: count },
-    { id: 'audio', label: 'Narasi & dialog', done: bounded(p?.audio, value.settings.minutes), total: value.settings.minutes },
+    ...(value.timedLongForm ? [audio, images] : [images, audio]),
     { id: 'render', label: 'Video akhir', done: bounded(p?.rendered ?? value.completedScenes, count) + (value.state === 'ready' ? 1 : 0), total: count + 1 },
   ];
   // A completed production confirms all stages, including records predating detailed counters.

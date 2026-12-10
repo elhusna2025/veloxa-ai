@@ -14,6 +14,11 @@ import type { BrandProfile } from '../veloxa-types';
 
 const exec = promisify(execFile);
 const fps = 25;
+export const YOUTUBE_CLOSING_FRAMES = 6 * fps;
+export function longFormBlockFrames(minutes: number, index: number, opening: number, closing: number) {
+  const narrated = minutes * 60 * fps - opening - closing;
+  return Math.round((index + 1) * narrated / minutes) - Math.round(index * narrated / minutes);
+}
 export const YOUTUBE_LAYOUT_VERSION = 3;
 export function sceneFrameCounts(durations: number[], targetSeconds?: number) {
   if (!durations.length || durations.some(value => !Number.isFinite(value) || value <= 0)) throw new Error('Durasi adegan tidak valid.');
@@ -259,7 +264,7 @@ export async function renderYouTubeOpening(language: YouTubeLanguage, frames: nu
 export async function renderYouTubeClosing(lastFrame: Buffer, startFrame: number) {
   const holdFrames = 4 * fps;
   const fadeFrames = 2 * fps;
-  const frames = holdFrames + fadeFrames;
+  const frames = YOUTUBE_CLOSING_FRAMES;
   const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-closing-'));
   try {
     const image = path.join(dir, 'last.jpg');

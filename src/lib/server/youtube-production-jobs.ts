@@ -18,7 +18,7 @@ import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, write
 import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
-import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeClosing, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
+import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeClosing, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, longFormBlockFrames, YOUTUBE_CLOSING_FRAMES, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
 // cannot claim a new-format script before that worker has been upgraded.
@@ -31,7 +31,7 @@ type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
-  portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
+  narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   suggestEditCount?: number;
@@ -64,6 +64,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
   return { ...(job.thumbnailSubmitted ? { thumbnailSubmitted: true } : {}), ...(job.thumbnails ? { thumbnails: job.thumbnails } : {}), ...(job.aiUsage ? { aiUsage: job.aiUsage } : {}), id: job.id, revision: job.revision, settings: job.settings, state: job.state,
     ...(job.scriptSource ? { scriptSource: job.scriptSource } : {}), ...(job.outline ? { outline: job.outline } : {}), blocks: scripts.docs.map(doc => doc.data() as YouTubeScriptBlock),
     completedScenes: job.renderIndex, createdAt: job.createdAt, updatedAt: job.updatedAt,
+    ...(job.timedLongForm ? { timedLongForm: true } : {}),
     progress: { images: job.imageIndex, audio: job.audioIndex, rendered: job.renderIndex, characters: job.portraitIndex,
       attempts: job.attempts, working: Boolean(job.lease && job.lease.until > Date.now()), checkedAt: Date.now() },
     ...(job.retryAt ? { retryAt: job.retryAt } : {}), ...(job.message ? { message: job.message } : {}),
@@ -396,6 +397,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           tx.set(guard, { jobKey: ref.id });
         }
         patch.openingFrames = youtubeOpeningFrames(current.settings);
+        if (current.settings.kind === 'video') patch.timedLongForm = true;
         patch.state = current.settings.characters.length ? 'characters' : 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'approve_characters') {
         if (current.state !== 'character_review' || current.portraitIndex !== current.settings.characters.length) throw new ApiError(409, 'Acuan karakter belum lengkap.');
@@ -500,7 +502,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       await commit(ref, leaseId, { portraitIndex: job.portraitIndex + 1, ...(complete ? { state: 'character_review', nextRunAt: idle } : {}) }); return;
     }
     const count = job.sceneCounts.reduce((sum, count) => sum + count, 0);
-    if (job.imageIndex < count) {
+    if (job.imageIndex < count && (!job.timedLongForm || job.audioIndex >= job.settings.minutes)) {
       const cached = await Promise.all(['photo.jpg', 'overlay.png', 'preview.jpg'].map(suffix => object(ref, `${job.imageIndex}-${suffix}`).exists()));
       if (cached.every(([exists]) => exists)) { await commit(ref, leaseId, { imageIndex: job.imageIndex + 1 }); return; }
       const location = youtubeSceneLocation(job.sceneCounts, job.imageIndex);
@@ -527,19 +529,21 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     }
     if (job.audioIndex < job.settings.minutes) {
       const block = (await blockRef(ref, job.audioIndex).get()).data() as YouTubeScriptBlock;
+      const targetFrames = job.timedLongForm ? longFormBlockFrames(job.settings.minutes, job.audioIndex, job.openingFrames ?? 0, job.cinematicClosing ? YOUTUBE_CLOSING_FRAMES : 0) : undefined;
+      const timingDirection = targetFrames ? ` Aim for ${Math.round(targetFrames / 25)} seconds for this entire passage. Use a measured documentary cadence.` : '';
       const scenes = block.scenes.map(scene => ({ lines: scene.lines.map(line => {
         const character = job.settings.characters.find(actor => actor.id === line.speakerId);
-        return { text: line.text, voice: character?.voice ?? job.settings.voice, delivery: character ? `${character.name}. ${character.delivery}` : youtubeNarratorDelivery(job.settings) };
+        return { text: line.text, voice: character?.voice ?? job.settings.voice, delivery: (character ? `${character.name}. ${character.delivery}` : youtubeNarratorDelivery(job.settings)) + timingDirection };
       }) }));
       // A retry of deterministic TTS must change the rate if the previous take missed the chapter length.
       const timedShort = job.settings.kind === 'short';
       const previousRateError = timedShort && job.attempts > 0 ? job.lastFailure?.code : undefined;
       const suggestedRate = job.lastFailure?.unit === job.audioIndex ? job.lastFailure.nextSpeakingRate : undefined;
-      let achirdSpeakingRate = 1;
+      let achirdSpeakingRate = job.timedLongForm ? (job.attempts ? suggestedRate : undefined) ?? job.narratorRate ?? 1 : 1;
       if (previousRateError === 'achird_too_short') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? .72 : .82);
       if (previousRateError === 'achird_too_long') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? 1.3 : 1.16);
       const voiceOptions = { language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
-      const delivery = youtubeNarratorDelivery(job.settings) + (timedShort && job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
+      const delivery = youtubeNarratorDelivery(job.settings) + timingDirection + (timedShort && job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
         ? ' Baca bagian ini dalam sekitar 54 detik. Jaga aliran kata di dalam frasa. Jeda antargambar disiapkan saat penyuntingan.' : '');
       const hasCharacterDialogue = block.scenes.some(scene => scene.lines.some(line => line.speakerId !== 'narrator'));
       // Older narrator-only jobs already have a usable reference in their opening scene.
@@ -556,7 +560,15 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const paced = 'continuousNarration' in voice && voice.continuousNarration
         ? { pcm: voice.pcm, sceneDurations: voice.sceneDurations }
         : paceYouTubeSpeech(voice.pcm, voice.sceneDurations, block.scenes.map(scene => scene.narration));
-      const frames = sceneFrameCounts(paced.sceneDurations, timedShort ? 59.8 : undefined);
+      if (targetFrames !== undefined) {
+        const seconds = paced.pcm.length / 48000;
+        const ratio = seconds / (targetFrames / 25);
+        if (ratio < .90 || ratio > 1.10) {
+          if (usesAchird) nextSpeakingRate = Math.max(.5, Math.min(1.5, Math.round(100 * achirdSpeakingRate * ratio) / 100));
+          throw new ApiError(503, 'Tempo narasi belum sesuai target durasi. Rekaman bagian ini perlu disesuaikan.', 'long_form_narration_pacing');
+        }
+      }
+      const frames = sceneFrameCounts(paced.sceneDurations, targetFrames !== undefined ? targetFrames / 25 : timedShort ? 59.8 : undefined);
       // Retake upstream while the recording is still replaceable. Never save a timeline
       // that requires rushing the narration or that the renderer cannot normalize.
       if (timedShort && paced.sceneDurations.some((seconds, i) => seconds * 25 / frames[i] > (hasCharacterDialogue ? 1.35 : 1.2) || seconds * 25 / frames[i] < .72)) {
@@ -573,7 +585,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       }
       if (offset !== paced.pcm.length) throw new Error('Batas dialog belum sesuai audio tersimpan.');
       const narratorScene = block.scenes.findIndex(scene => scene.lines.every(line => line.speakerId === 'narrator'));
-      await commit(ref, leaseId, { ...(referenceScene === undefined && narratorScene >= 0 ? { narratorReferenceScene: firstScene + narratorScene } : {}), audioIndex: job.audioIndex + 1, sceneFrames: [...(job.sceneFrames ?? []).slice(0, firstScene), ...frames] }, tx => frames.forEach((frameCount, i) => tx.set(sceneRef(ref, firstScene + i), { frames: frameCount, ...(job.narrativeComposition ? { caption: block.scenes[i].narration } : {}) }))); return;
+      await commit(ref, leaseId, { ...(referenceScene === undefined && narratorScene >= 0 ? { narratorReferenceScene: firstScene + narratorScene } : {}), ...(job.timedLongForm && usesAchird ? { narratorRate: achirdSpeakingRate } : {}), audioIndex: job.audioIndex + 1, sceneFrames: [...(job.sceneFrames ?? []).slice(0, firstScene), ...frames] }, tx => frames.forEach((frameCount, i) => tx.set(sceneRef(ref, firstScene + i), { frames: frameCount, ...(job.narrativeComposition ? { caption: block.scenes[i].narration } : {}) }))); return;
     }
     if (job.renderIndex < count) {
       const index = job.renderIndex;
@@ -589,6 +601,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     const narratedFrames = (job.openingFrames ?? 0) + job.totalFrames;
     const closing = job.cinematicClosing ? await renderYouTubeClosing(await bytes(ref, `${count - 1}-last.jpg`), narratedFrames) : undefined;
     const finalFrames = narratedFrames + (closing?.frames ?? 0);
+    if (job.timedLongForm && finalFrames !== job.settings.minutes * 60 * 25) throw new ApiError(409, 'Durasi hasil berbeda dari target naskah. Periksa waktu adegan sebelum menyelesaikan video.', 'long_form_duration_mismatch');
     // Stream the encoded segments in order with backpressure. No giant Buffer or browser upload.
     const source = Readable.from((async function* () {
       if (opening) yield opening.ts;
@@ -618,7 +631,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
     const phase = job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
-      : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
+      : job.timedLongForm && job.audioIndex < job.settings.minutes ? 'audio' : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
     const raw = error as { code?: unknown; status?: unknown; name?: unknown; message?: unknown };
     const code = raw.message === 'Foto perlu ruang teks yang lebih tenang. Adegan ini akan diperbaiki.' ? 'photo_layout'
       : typeof raw.code === 'string' && /^[a-z0-9_.-]{1,80}$/i.test(raw.code) ? raw.code

@@ -43,6 +43,9 @@ test('production progress distinguishes images, speech, encoding and final merge
   const item: YouTubeProduction = { id: 'test', revision: 1, settings: { ...settings, minutes: 1, kind: 'short' }, state: 'producing',
     blocks: [{ ...block(), index: 0, chapter: 'Awal' }], outline: { title: 'Judul', description: '', chapters: ['Awal'] }, completedScenes: 0, createdAt: 1, updatedAt: 2,
     progress: { images: 0, audio: 0, rendered: 0, characters: 0, attempts: 0, working: true, checkedAt: 3 } };
+  const timed = { ...item, timedLongForm: true, settings: { ...item.settings, kind: 'video' as const } };
+  assert.equal(productionProgress(timed).phase, 'audio');
+  assert.equal(productionProgress({ ...timed, progress: { ...item.progress!, audio: 1 } }).phase, 'images');
   let model = productionProgress(item);
   assert.equal(model.phase, 'images'); assert.equal(model.detail, 'Membuat gambar adegan 1 dari 4');
   assert.equal(model.done, 2); assert.equal(model.total, 12);
