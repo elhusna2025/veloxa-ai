@@ -15,6 +15,7 @@ import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, yout
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
+import { saveYouTubeThumbnail } from './youtube-thumbnail-storage';
 import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
@@ -306,7 +307,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           phase = 'generate_thumbnail';
           const image = await withYouTubeUsage(ref, () => createYouTubeThumbnail(job.outline?.title ?? job.settings.topic, story, action.slot, action.note, job.models.imageModel, original));
           phase = 'save_thumbnail_file';
-          await save(ref, 'thumb-' + token + '.jpg', image, 'image/jpeg');
+          await saveYouTubeThumbnail(object(ref, 'thumb-' + token + '.jpg'), image);
           phase = 'save_thumbnail_metadata';
           await update('save');
         } catch (error) {
