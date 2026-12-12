@@ -26,6 +26,18 @@ async function inspect(path: string) {
   return JSON.parse(stdout).streams as Array<Record<string, string | number>>;
 }
 
+// The production ffprobe build only demuxes MOV and Matroska. The local
+// synthesizer writes a canonical PCM WAV with no extension or metadata chunks.
+export function validShortScore(data: Buffer, seconds: number) {
+  if (data.length < 44 || data.toString('latin1', 0, 4) !== 'RIFF' ||
+      data.toString('latin1', 8, 16) !== 'WAVEfmt ' || data.toString('latin1', 36, 40) !== 'data') return false;
+  const rate = data.readUInt32LE(24);
+  return (rate === 44100 || rate === 48000) && data.readUInt32LE(4) === data.length - 8 &&
+    data.readUInt32LE(16) === 16 && data.readUInt16LE(20) === 1 && data.readUInt16LE(22) === 2 &&
+    data.readUInt32LE(28) === rate * 4 && data.readUInt16LE(32) === 4 && data.readUInt16LE(34) === 16 &&
+    data.readUInt32LE(40) === data.length - 44 && data.length - 44 === seconds * rate * 4;
+}
+
 // Preserve the 24 fps edit, including the closing fade. Never stretch sound to fit.
 export async function mixShort(picture: Buffer, score: Buffer, tracks: ShortTracks, seconds: number) {
   if (digestTrack(picture) !== tracks.picture || digestTrack(score) !== tracks.score ||
@@ -35,11 +47,11 @@ export async function mixShort(picture: Buffer, score: Buffer, tracks: ShortTrac
   try {
     const video = join(dir, 'picture.mp4'), audio = join(dir, 'score.wav'), final = join(dir, 'final.mp4');
     await Promise.all([writeFile(video, picture), writeFile(audio, score)]);
-    const [v, a] = await Promise.all([inspect(video), inspect(audio)]);
+    const v = await inspect(video);
     const validVideo = (s: typeof v[number]) => s?.codec_name === 'h264' && s.width === 720 && s.height === 1280 &&
       s.avg_frame_rate === '24/1' && Number(s.nb_frames) === seconds * 24 && Number(s.start_time) === 0 && Number(s.duration) === seconds;
-    if (v.length !== 1 || a.length !== 1 || !validVideo(v[0]) || a[0].codec_name !== 'pcm_s16le' ||
-        a[0].channels !== 2 || Number(a[0].duration) !== seconds) throw new Error('Periksa durasi dan format gambar atau musik.');
+    if (v.length !== 1 || !validVideo(v[0]) || !validShortScore(score, seconds))
+      throw new Error('Periksa durasi dan format gambar atau musik.');
     await exec(ffmpeg.path, ['-nostdin', '-v', 'error', '-xerror', '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0',
       '-c:v', 'copy', '-af', 'volume=' + tracks.gainDb + 'dB', '-ar', '48000', '-ac', '2', '-c:a', 'aac',
       '-b:a', '224k', '-movflags', '+faststart', final], { timeout: 60000 });
