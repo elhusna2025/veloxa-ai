@@ -47,7 +47,7 @@ export function VeloxaYouTubePublish(props: Props) {
   }); }
   const disabled = busy || locked || Boolean(operation);
   return <section className="veloxa-panel min-w-0 space-y-5 p-4 sm:p-6"><h3 className="text-lg font-semibold">Kirim video ke YouTube</h3><p className="text-base text-neutral-600">Video hasil produksi dikirim langsung dari Veloxa setelah Anda meninjau tujuan dan visibilitasnya.</p>
-    {production.settings.language === 'en-US' && <p className="text-sm text-neutral-600">Audio asli berbahasa Inggris (AS). Setelah unggah, periksa trek Indonesia di menu Bahasa di YouTube Studio. Penonton bisa memilihnya setelah trek tersedia dan diterbitkan.</p>}
+    {!production.shortFilm && production.settings.language === 'en-US' && <p className="text-sm text-neutral-600">Audio asli berbahasa Inggris (AS). Setelah unggah, periksa trek Indonesia di menu Bahasa di YouTube Studio. Penonton bisa memilihnya setelah trek tersedia dan diterbitkan.</p>}
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{error}</p>}
     {!connection ? <button className="veloxa-button-secondary" onClick={props.onManageConnection}>Hubungkan channel YouTube</button> : <p className="font-medium">Channel tujuan: {connection.title} {connection.handle}</p>}
     {permission?.pending && <div className="space-y-3 rounded-lg border p-4"><p>Izin baru dari Google untuk {permission.pending.title}. Tinjau dan simpan izin untuk channel ini.</p><button className="veloxa-button-primary" disabled={busy} onClick={() => { void run(async () => { await api.confirmPermission(permission.pending!); await load(); }); }}>Simpan izin unggah</button></div>}

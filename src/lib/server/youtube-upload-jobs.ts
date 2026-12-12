@@ -276,9 +276,13 @@ export function youtubeGeneratedUploadCreate(request: Request, productionId: str
     if (job.state !== 'ready' || !job.sourceGeneration || !job.videoBytes || !job.durationSeconds) throw new ApiError(409, 'Tinjau video yang sudah selesai sebelum menerbitkan.');
     if ((input.thumbnailId ?? null) !== (job.thumbnails?.selected ?? null)) throw new ApiError(409, 'Pilihan thumbnail berubah. Muat ulang dan tinjau sebelum mengirim.');
     const { width, height } = (await import('../youtube-production')).productionResources(job.settings);
+    // Music-only shorts have no spoken language to declare to YouTube.
+    const videoMetadata = { ...input.metadata };
+    if (job.shortFilm) delete videoMetadata.language;
+    else if (job.settings.language) videoMetadata.language = job.settings.language;
     return admitYouTubeUpload(request, { workspaceId: context.workspaceId, businessId: context.businessId,
       operationId: job.id, channelId: input.channelId, connectionRevision: input.connectionRevision,
-      kind: job.settings.kind, file: { name: 'veloxa-video.mp4', size: job.videoBytes, mimeType: 'video/mp4', chunkHashes: [] }, metadata: { ...input.metadata, ...(job.settings.language ? { language: job.settings.language } : {}) }, confirmed: true }, {},
+      kind: job.settings.kind, file: { name: 'veloxa-video.mp4', size: job.videoBytes, mimeType: 'video/mp4', chunkHashes: [] }, metadata: videoMetadata, confirmed: true }, {},
       { ...(input.thumbnailId ? { thumbnailId: input.thumbnailId } : {}), key: ref.id, generation: job.sourceGeneration, size: job.videoBytes, width, height, durationSeconds: job.durationSeconds }, ref);
   });
 }
