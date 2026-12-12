@@ -365,3 +365,39 @@ test('English narration is burned into newly approved Dawnwritten videos only', 
     assert.equal(f.store.rows.get(ref.path)?.burnInEnglishCaptions, channelId === 'UCHTF6shon-AlcxPVT6-xUVw');
   }
 });
+
+test('3D requires an intact pack and explicit choice, never falls back to paid images', async () => {
+  const f = fixture();
+  await f.create({kind:'video', minutes:1});
+  const ref = f.jobRef();
+  const saved = (await ref.get()).data()!;
+  const review = { ...saved, state:'script_review', scriptIndex:1, sceneCounts:[4] };
+  const approve = { action:'approve_3d', revision:saved.revision, confirmed:true };
+  const pack = { id:'1'.repeat(64), frames:[175,200,200,211] };
+  for (const animationPack of [null, {...pack, frames:[1]}, {...pack,id:'../bad'}]) {
+    f.store.rows.set(ref.path, { ...review, animationPack });
+    assert.equal((await f.action(approve)).status,409);
+  }
+  f.store.rows.set(ref.path, { ...review, animationPack:pack });
+  const accepted = await f.action(approve);
+  assert.equal(accepted.status,200);
+  const result = (await accepted.json()).production;
+  assert.equal(result.animation3d,true);
+  assert.equal(result.progress.images,4);
+  assert.equal(result.progress.audio,0);
+  assert.equal(result.animationPack,undefined);
+  assert.equal(result.state,'producing');
+});
+
+test('editing a scene invalidates its draft animation even if the count stays the same', async () => {
+  const f = fixture();
+  await f.create({ kind: 'video', minutes: 1 });
+  const ref = f.jobRef(), saved = (await ref.get()).data()!;
+  f.store.rows.set(ref.path, { ...saved, state: 'script_review', scriptIndex: 1, sceneCounts: [4],
+    outline: { chapters: [block().chapter] }, animationPack: { id: 'a'.repeat(64), frames: [160, 160, 160, 160] } });
+  f.store.rows.set(ref.collection('blocks').doc('000').path, { ...block() });
+  const edit = await f.action({ action: 'edit', index: 0, revision: saved.revision, block: { scenes: block().scenes } });
+  assert.equal(edit.status, 200);
+  assert.equal((await ref.get()).data()?.animationPack, null);
+  assert.equal((await f.action({ action: 'approve_3d', revision: Number(saved.revision) + 1, confirmed: true })).status, 409);
+});

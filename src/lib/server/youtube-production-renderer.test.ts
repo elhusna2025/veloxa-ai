@@ -168,3 +168,17 @@ test('long videos keep every narration sample at recorded speed and align the ne
   assert.equal(normalized.length, 51 * 960 * 2);
   assert.ok(normalized.subarray(pcm.length).every(byte => byte === 0));
 });
+
+test('3D clips follow the narration frame count through both title fade and captioned dissolve', { timeout:120000 }, async () => {
+  const binary = (await import('@ffmpeg-installer/ffmpeg')).default.path;
+  const animation = execFileSync(binary, ['-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=15:duration=1','-c:v','libx264','-threads','2','-f','mpegts','pipe:1']);
+  const input = { animation, sourceFrames:15, kind:'video' as const, index:0, startFrame:0, frames:32, pcm:Buffer.alloc(32*1920) };
+  const first = await renderYouTubeScene({ ...input, followsOpening:true });
+  const second = await renderYouTubeScene({ ...input, previousFrame:first.last, caption:'Test the timing.', startFrame:32, index:1, frames:21, pcm:Buffer.alloc(21*1920) });
+  for (const [part, frames] of [[first,32],[second,21]] as const) {
+    const count = execFileSync(ffprobe.path,['-v','error','-count_frames','-select_streams','v:0','-show_entries','stream=nb_read_frames','-of','json','pipe:0'],{ input:part.ts });
+    assert.equal(Number(JSON.parse(count.toString()).streams[0].nb_read_frames),frames);
+    assert.equal(part.audio.length,frames*1920);
+    assert.equal((await sharp(part.last).metadata()).width,1280);
+  }
+});

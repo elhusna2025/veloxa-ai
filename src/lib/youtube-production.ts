@@ -67,6 +67,7 @@ export type YouTubeProduction = {
   id: string; revision: number; settings: YouTubeProductionSettings; state: YouTubeProductionState;
   scriptSource?: 'imported'; outline?: YouTubeOutline; blocks: YouTubeScriptBlock[]; completedScenes: number;
   createdAt: number; updatedAt: number; retryAt?: number; message?: string;
+  animationAvailable?: boolean; animation3d?: boolean;
   timedLongForm?: boolean; durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];
@@ -78,7 +79,7 @@ export function productionProgress(value: YouTubeProduction) {
   const count = value.blocks.reduce((sum, block) => sum + block.scenes.length, 0), p = value.progress;
   const bounded = (n: number | undefined, total: number) => Math.max(0, Math.min(total, Number.isFinite(n) ? Math.floor(n!) : 0));
   const scripts = bounded(value.blocks.length, value.settings.minutes);
-  const images = { id: 'images', label: 'Gambar adegan', done: bounded(p?.images, count), total: count };
+  const images = { id: 'images', label: value.animation3d ? 'Klip animasi 3D' : 'Gambar adegan', done: bounded(p?.images, count), total: count };
   const audio = { id: 'audio', label: 'Narasi & dialog', done: bounded(p?.audio, value.settings.minutes), total: value.settings.minutes };
   const rows = [
     { id: 'script', label: 'Naskah', done: scripts + (value.outline ? 1 : 0), total: value.settings.minutes + 1 },

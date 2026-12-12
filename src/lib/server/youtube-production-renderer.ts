@@ -284,24 +284,31 @@ export async function renderYouTubeClosing(lastFrame: Buffer, startFrame: number
 
 /** Video and lossless timed audio are checkpointed separately. AAC is encoded once at final merge. */
 export async function renderYouTubeScene(input: {
-  photo: Buffer; overlay: Buffer; pcm: Buffer; frames: number; startFrame: number;
+  pcm: Buffer; frames: number; startFrame: number;
   index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string; followsOpening?: boolean;
-}) {
+} & ({ photo: Buffer; overlay: Buffer; animation?: never } | { animation: Buffer; sourceFrames: number })) {
+  if (input.animation && (input.kind !== 'video' || !Number.isSafeInteger(input.sourceFrames) || input.sourceFrames < 2 || input.sourceFrames > 1350))
+    throw new Error('Klip animasi tidak valid.');
   if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 90 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
   const audio = await normalizeYouTubeSceneAudio(input.pcm, input.frames);
   const width = input.kind === 'short' ? 720 : 1280, height = input.kind === 'short' ? 1280 : 720;
   const dir = await mkdtemp(path.join(tmpdir(), 'veloxa-youtube-scene-'));
   try {
-    await Promise.all([writeFile(path.join(dir, 'photo.jpg'), input.photo), writeFile(path.join(dir, 'overlay.png'), input.overlay), ...(input.previousFrame ? [writeFile(path.join(dir, 'previous.jpg'), input.previousFrame)] : [])]);
+    const inputs = input.animation ? [['motion.mp4', input.animation] as const]
+      : [['photo.jpg', input.photo] as const, ['overlay.png', input.overlay] as const];
+    await Promise.all([...inputs.map(([file, data]) => writeFile(path.join(dir, file), data)), ...(input.previousFrame ? [writeFile(path.join(dir, 'previous.jpg'), input.previousFrame)] : [])]);
     const ease = `(0.5-0.5*cos(PI*on/${Math.max(1, input.frames - 1)}))`;
     const mode = input.index % 4;
     const zoom = mode === 3 ? `1.09-.09*${ease}` : mode === 0 ? `1+.09*${ease}` : '1.09';
     const horizontal = mode === 1 ? ease : mode === 2 ? `1-${ease}` : '.5';
-    const filters = [`[0:v]scale=${width * 2}:${height * 2},zoompan=z='${zoom}':x='(iw-iw/zoom)*(${horizontal})':y='(ih-ih/zoom)*.5':d=${input.frames}:s=${width}x${height}:fps=25,setsar=1[photo]`, '[photo][1:v]overlay=shortest=0:format=yuv420[composed]'];
+    // Fit the full silent clip to the narration's exact frame budget.
+    const filters = input.animation
+      ? [`[0:v]settb=AVTB,setpts=N*${input.frames}*1000000/(${input.sourceFrames}*25),fps=25,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${input.frames},setsar=1,format=yuv420p[composed]`]
+      : [`[0:v]scale=${width * 2}:${height * 2},zoompan=z='${zoom}':x='(iw-iw/zoom)*(${horizontal})':y='(ih-ih/zoom)*.5':d=${input.frames}:s=${width}x${height}:fps=25,setsar=1[photo]`, '[photo][1:v]overlay=shortest=0:format=yuv420[composed]'];
     if (input.previousFrame && input.frames >= 4) {
       // Dissolve from the clean final camera position. Keep the full voice and caption timeline.
       const dissolveFrames = Math.min(input.kind === 'video' ? 20 : 8, Math.floor(input.frames / 4));
-      filters.push('[2:v]loop=loop=-1:size=1:start=0,setpts=N/(25*TB)[old]',
+      filters.push(`[${inputs.length}:v]loop=loop=-1:size=1:start=0,setpts=N/(25*TB)[old]`,
         `[composed]format=yuva420p,fade=t=in:s=0:n=${dissolveFrames}:alpha=1[incoming]`,
         '[old][incoming]overlay=shortest=1:format=yuv420[video]');
     } else if (input.followsOpening && input.frames >= 4) {
@@ -316,7 +323,7 @@ export async function renderYouTubeScene(input: {
     }
     const duration = input.frames / 25;
     await exec(ffmpeg.path, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-filter_complex_threads', '1',
-      '-i', path.join(dir, 'photo.jpg'), '-i', path.join(dir, 'overlay.png'),
+      ...inputs.flatMap(([file]) => ['-i', path.join(dir, file)]),
       ...(input.previousFrame ? ['-i', path.join(dir, 'previous.jpg')] : []), '-filter_complex', filters.join(';'), '-map', input.caption ? '[captioned]' : '[video]',
       '-frames:v', String(input.frames), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p', '-threads', '2', '-r', '25', '-g', '50', '-bf', '0',
       '-output_ts_offset', String(input.startFrame / 25), '-muxdelay', '0', '-mpegts_copyts', '1', '-f', 'mpegts', path.join(dir, 'scene.ts'),

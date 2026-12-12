@@ -1,3 +1,4 @@
+import { animationName, completeAnimation } from './youtube-animation';
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { youtubeWebVtt } from '../youtube-captions';
@@ -62,9 +63,12 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
     }
     const thumbnailId = /^thumb-([a-f0-9-]{36})\.jpg$/.exec(name)?.[1];
     const isThumbnail = thumbnailId && (job.thumbnails?.options?.includes(thumbnailId) || job.thumbnails?.selected === thumbnailId);
-    if (!isThumbnail && !/^(final\.mp4|opening-[0-9a-f]{64}\.wav|actor_[1-5]\.(jpg|wav)|\d{1,5}-preview\.jpg)$/.test(name) || name === 'final.mp4' && job.state !== 'ready') throw new ApiError(404, 'Media belum tersedia.');
+    const clip = /^(\d{1,5})-animation\.mp4$/.exec(name);
+    const animation = clip && (job.animation3d || job.state === 'script_review') && completeAnimation(job.animationPack, job.sceneCounts)
+      && Number(clip[1]) < job.animationPack.frames.length ? animationName(job.animationPack, Number(clip[1])) : null;
+    if (!animation && !isThumbnail && !/^(final\.mp4|opening-[0-9a-f]{64}\.wav|actor_[1-5]\.(jpg|wav)|\d{1,5}-preview\.jpg)$/.test(name) || name === 'final.mp4' && job.state !== 'ready') throw new ApiError(404, 'Media belum tersedia.');
     const actorMedia = /^(actor_[1-5])\.(jpg|wav)$/.exec(name);
-    const storageName = actorMedia ? productionMediaAccess.characterMediaName(job, actorMedia[1], actorMedia[2] as 'jpg' | 'wav') : name;
+    const storageName = animation ?? (actorMedia ? productionMediaAccess.characterMediaName(job, actorMedia[1], actorMedia[2] as 'jpg' | 'wav') : name);
     const file = name === 'final.mp4' && job.sourceGeneration
       ? productionMediaAccess.object(ref, name).bucket.file(`private-youtube-productions/${ref.id}/${name}`, { generation: job.sourceGeneration })
       : productionMediaAccess.object(ref, storageName);

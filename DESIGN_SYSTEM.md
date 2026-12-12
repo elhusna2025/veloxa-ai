@@ -181,3 +181,7 @@ Pada tinjauan video YouTube panjang, tampilkan daftar bab siap salin dengan judu
 - Gunakan komponen bersama ([VeloxaServiceStatusScreen](src/components/VeloxaServiceStatusScreen.tsx)) untuk halaman `/maintenance/`, halaman tidak ditemukan (`404`), dan batas error rute/aplikasi agar pengguna tidak melihat halaman error polos saat pemeliharaan aktif atau terjadi kendala sementara.
 - Pertahankan fondasi visual `#F6F7F9`, kartu `#FFFFFF`, badge rose lembut (`#FAF2F5` / `#A92E5D`), tombol minimal 44 px, pemilih bahasa (termasuk tata letak RTL Arab), dan larangan menampilkan persentase progres palsu, hitung mundur palsu, maupun ID proyek/infrastruktur internal.
 - Selama mode pemeliharaan aktif (`VELOXA_MAINTENANCE_MODE=true`), halaman `/terms/`, `/privacy/`, `/api/veloxa/health/`, dan webhook pembayaran tetap terbuka agar hak informasi pengguna, pemeriksaan crawler kepatuhan, dan rekonsiliasi transaksi tidak terhenti.
+
+### Animasi 3D Dawnwritten
+
+Animasi 3D merupakan gaya visual utama Dawnwritten. Saat paket privat lengkap tersedia untuk naskah yang ditinjau, tampilkan galeri klip per adegan dan tombol utama **Produksi animasi 3D**. Tampilkan **Produksi standar dengan gambar** sebagai pilihan terpisah. Jelaskan bahwa klip pratinjau belum memiliki narasi dan menyimpan perubahan naskah melepaskan paket. Jangan mengganti media secara otomatis jika klip tidak tersedia. Produksi tanpa paket tetap memakai alur standar.
