@@ -20,6 +20,7 @@ import { saveYouTubeThumbnail } from './youtube-thumbnail-storage';
 import { retakeAchirdRate } from './youtube-indonesian-voice';
 import { paceYouTubeSpeech } from './youtube-speech-pacing';
 import { generateYouTubeVoiceSample, generateYouTubeNarration, generateDialogueVoiceover, generateCharacterVoiceSample } from './reels-voice';
+import { dawnwrittenOpening, dawnwrittenNarration, mixScore } from './dawnwritten';
 import { composeYouTubeFrame, masterYouTubeNarration, renderYouTubeOpening, renderYouTubeClosing, renderYouTubeScene, remuxYouTubeVideo, normalizeYouTubeSceneAudio, longFormBlockFrames, YOUTUBE_CLOSING_FRAMES, sceneFrameCounts, YOUTUBE_LAYOUT_VERSION } from './youtube-production-renderer';
 
 // Development end-to-end runs use an isolated queue so a deployed older worker
@@ -34,7 +35,7 @@ type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
-  narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
+  dawnwritten3d?: boolean; narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   animationPack?: AnimationPack | null;
@@ -410,7 +411,10 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           tx.set(guard, { jobKey: ref.id });
         }
         patch.openingFrames = youtubeOpeningFrames(current.settings);
-        if (current.settings.kind === 'video') patch.timedLongForm = true;
+        if (current.settings.kind === 'video') {
+          patch.dawnwritten3d = !!(patch.animation3d && patch.cinematicClosing);
+          patch.timedLongForm = !patch.dawnwritten3d;
+        }
         patch.state = current.settings.characters.length ? 'characters' : 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'approve_characters') {
         if (current.state !== 'character_review' || current.portraitIndex !== current.settings.characters.length) throw new ApiError(409, 'Acuan karakter belum lengkap.');
@@ -563,7 +567,10 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const hasCharacterDialogue = block.scenes.some(scene => scene.lines.some(line => line.speakerId !== 'narrator'));
       // Older narrator-only jobs already have a usable reference in their opening scene.
       const referenceScene = job.narratorReferenceScene ?? (job.audioIndex > 0 && !job.settings.characters.length ? 0 : undefined);
-      const voice = hasCharacterDialogue || job.settings.voice === 'achird'
+      const voice = job.dawnwritten3d && !hasCharacterDialogue && job.settings.voice === 'achird'
+        ? await dawnwrittenNarration(block.scenes.map(scene => scene.narration),
+          job.audioIndex + 1 === job.settings.minutes || block.chapter !== job.outline?.chapters[job.audioIndex + 1])
+        : hasCharacterDialogue || job.settings.voice === 'achird'
         ? await generateDialogueVoiceover(scenes, { ...voiceOptions, continuousNarrator: !hasCharacterDialogue })
         : await generateYouTubeNarration(block.scenes.map(scene => scene.narration), {
           ...voiceOptions, voice: job.settings.voice, delivery,
@@ -615,7 +622,8 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
-    const opening = job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined;
+    const cinema = job.dawnwritten3d && job.openingFrames === 150 ? await dawnwrittenOpening() : undefined;
+    const opening = cinema ?? (job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined);
     const narratedFrames = (job.openingFrames ?? 0) + job.totalFrames;
     const closing = job.cinematicClosing ? await renderYouTubeClosing(await bytes(ref, `${count - 1}-last.jpg`), narratedFrames) : undefined;
     const finalFrames = narratedFrames + (closing?.frames ?? 0);
@@ -628,6 +636,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     })());
     const audio = Readable.from((async function* () {
       if (opening) yield opening.audio;
+      let tail = cinema?.tail;
       for (let index = 0; index < count; index++) {
         const file = object(ref, `${index}-render.pcm`);
         // Resume media created before continuous audio was introduced, without
@@ -636,7 +645,13 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
           const scene = (await sceneRef(ref, index).get()).data();
           await save(ref, `${index}-render.pcm`, await normalizeYouTubeSceneAudio(await bytes(ref, `${index}.pcm`), Number(scene?.frames)), 'application/octet-stream');
         }
-        for await (const chunk of file.createReadStream()) yield chunk;
+        if (tail?.length) {
+          const pcm = await bytes(ref, `${index}-render.pcm`);
+          yield mixScore(pcm, tail);
+          tail = tail.subarray(pcm.length);
+        } else {
+          for await (const chunk of file.createReadStream()) yield chunk;
+        }
       }
       if (closing) yield closing.audio;
     })());

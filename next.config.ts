@@ -41,7 +41,7 @@ const youtubeProbeFiles = [
   `./node_modules/.veloxa-youtube-ffprobe/${process.platform}-${process.arch}/ffprobe`,
   `./node_modules/.veloxa-youtube-ffprobe/${process.platform}-${process.arch}/LICENSE.txt`,
 ];
-const youtubeProductionFiles = [reelsFonts,
+const youtubeProductionFiles = [reelsFonts, './src/lib/server/dawnwritten/*',
   './node_modules/next/dist/compiled/@vercel/og/noto-sans-v27-latin-regular.ttf',
   './node_modules/@ffmpeg-installer/ffmpeg/index.js', './node_modules/@ffmpeg-installer/ffmpeg/package.json',
   './node_modules/@ffmpeg-installer/ffmpeg/lib/verify-file.js',
@@ -59,7 +59,7 @@ const nextConfig: NextConfig = {
     '/api/veloxa/youtube/productions/*': youtubeProductionFiles,
     '/api/veloxa/youtube/uploads/*/action': youtubeProbeFiles,
     '/api/veloxa/content': [reelsFonts, './node_modules/next/dist/compiled/@vercel/og/noto-sans-v27-latin-regular.ttf', './node_modules/@ffmpeg-installer/ffmpeg/index.js', './node_modules/@ffmpeg-installer/ffmpeg/package.json', './node_modules/@ffmpeg-installer/ffmpeg/lib/verify-file.js', `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/ffmpeg`, `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/package.json`, './node_modules/ffprobe-static/index.js', './node_modules/ffprobe-static/package.json', `./node_modules/ffprobe-static/bin/${process.platform}/${process.arch}/ffprobe`],
-    '/api/veloxa/autonomy/tick': [...youtubeProbeFiles, reelsFonts, './node_modules/next/dist/compiled/@vercel/og/noto-sans-v27-latin-regular.ttf', './node_modules/@ffmpeg-installer/ffmpeg/index.js', './node_modules/@ffmpeg-installer/ffmpeg/package.json', './node_modules/@ffmpeg-installer/ffmpeg/lib/verify-file.js', `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/ffmpeg`, `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/package.json`, './node_modules/ffprobe-static/index.js', './node_modules/ffprobe-static/package.json', `./node_modules/ffprobe-static/bin/${process.platform}/${process.arch}/ffprobe`],
+    '/api/veloxa/autonomy/tick': ['./src/lib/server/dawnwritten/*', ...youtubeProbeFiles, reelsFonts, './node_modules/next/dist/compiled/@vercel/og/noto-sans-v27-latin-regular.ttf', './node_modules/@ffmpeg-installer/ffmpeg/index.js', './node_modules/@ffmpeg-installer/ffmpeg/package.json', './node_modules/@ffmpeg-installer/ffmpeg/lib/verify-file.js', `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/ffmpeg`, `./node_modules/@ffmpeg-installer/${process.platform}-${process.arch}/package.json`, './node_modules/ffprobe-static/index.js', './node_modules/ffprobe-static/package.json', `./node_modules/ffprobe-static/bin/${process.platform}/${process.arch}/ffprobe`],
   },
   trailingSlash: true,
   images: {
