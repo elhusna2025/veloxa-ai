@@ -401,3 +401,28 @@ test('editing a scene invalidates its draft animation even if the count stays th
   assert.equal((await ref.get()).data()?.animationPack, null);
   assert.equal((await f.action({ action: 'approve_3d', revision: Number(saved.revision) + 1, confirmed: true })).status, 409);
 });
+
+test('Dawnwritten Shorts require a private pack and the correct channel, without exposing file hashes', async () => {
+  const f = fixture();
+  const request = { action: 'approve_film', confirmed: true, revision: 1 };
+  await f.create();
+  assert.equal((await f.action(request)).status, 409);
+  const ref = f.jobRef();
+  const shortFilm = { seconds: 59, shots: [{ at: 0, label: 'Opening' }] };
+  f.store.rows.set(ref.path, { ...(await ref.get()).data(), state: 'script_review', nextRunAt: Number.MAX_SAFE_INTEGER,
+    shortFilm, shortTracks: { picture: 'private', score: 'private', gainDb: -1.25 } });
+  assert.equal((await f.action({ ...request, action: 'approve_script' })).status, 409);
+  assert.equal((await f.action({ ...request, action: 'opening_sample', confirmed: undefined })).status, 409);
+  assert.equal((await f.action(request)).status, 409);
+  f.store.rows.set(f.workspaceRef.collection('private_youtube_connections').doc('primary').path, { channelId: 'UCHTF6shon-AlcxPVT6-xUVw' });
+  const result = await f.action(request);
+  assert.equal(result.status, 200);
+  const { production } = await result.json();
+  assert.deepEqual(production.shortFilm, shortFilm);
+  assert.equal(production.shortTracks, undefined);
+  assert.equal(production.state, 'producing');
+  assert.equal((await f.action(request)).status, 409);
+  await f.action({ ...request, revision: 2, action: 'stop' });
+  const resumed = await f.action({ ...request, revision: 3, action: 'resume' });
+  assert.equal((await resumed.json()).production.state, 'producing');
+});

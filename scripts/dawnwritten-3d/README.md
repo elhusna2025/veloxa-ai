@@ -34,3 +34,58 @@ node --import tsx scripts/dawnwritten-3d/attach.ts "$JOB_KEY" "$WORKSPACE" "$BUS
 Periksa visual-review.json serta kesesuaian adegan dengan naskah secara manual. Angka dalam similarScenes dimulai dari 1. Jika ada pasangan yang terlalu mirip, ubah aksinya dan buat paket baru. Setelah memeriksa hasil, gunakan perintah attach.ts yang sama dengan --attach. Paket baru diperiksa terhadap naskah, channel, hash setiap klip, dan kemiripan visual sebelum diunggah.
 
 Pemeriksaan lokal membandingkan transformasi objek bergerak sebelum proyeksi kamera dan sebelas sampel visual tiap klip (termasuk urutan terbalik). Objek yang jumlahnya berubah di antara sampel tidak dipakai dalam perbandingan transformasi. Ini tidak dapat menilai arti cerita secara otomatis. Periksa juga kontinuitas karakter, hubungan visual dengan kalimat narator dan kemiripan aksi yang pementasannya berbeda. Pemeriksaan berlaku dalam satu film.
+
+## Uji penyutradaraan lokal untuk film baru
+
+Alur ini opsional dan berjalan terpisah dari worker. Tidak ada unggahan, penggantian film atau panggilan TTS. Siapkan folder privat berisi scenes.json, storyboard.py, direction.json dan voice/0.pcm, voice/1.pcm dan seterusnya. Gunakan rekaman narator yang sudah ditata volumenya, mono PCM16 little endian 24 kHz tanpa musik, satu per adegan. Setiap berkas harus diperiksa terhadap naskah sebelum mencatat SHA-256 dengan `shasum -a 256`.
+
+direction.json berisi satu objek per narasi dalam urutan yang sama. Contoh satu entri:
+
+```json
+[
+  {
+    "action": "receive first order",
+    "beat": "Can a shop reach a customer across town?",
+    "delivery": "Let the two questions breathe",
+    "mood": "uncertain",
+    "rain": true,
+    "effects": [{"type": "bell", "at": 0.31}],
+    "pause": 0.95,
+    "voiceHash": "ganti dengan SHA-256 rekaman yang disetujui"
+  }
+]
+```
+
+1. Sebelum merekam, jalankan `python3 scripts/dawnwritten-3d/readthrough.py "$ROOT"`. Tinjau readthrough.md, terutama pertanyaan pembuka, keputusan tokoh, akibat dan jawaban di akhir. Tinjau kalimat berulang dan kalimat panjang. Catatan delivery dipakai saat mendengarkan dan memilih rekaman. Jika intonasi keliru, ganti rekaman adegan itu dan perbarui hash. Sistem tidak mengubah karakter suara atau memaksa panjang ucapan.
+2. Buat storyboard sendiri sesuai naskah dan jalankan director.py seperti di atas. Gunakan cinema.py untuk kontrol wajah, posisi tangan dan pencahayaan senja. Contoh fungsi adegan ada di market.py. Untuk menguji tiga adegannya, gunakan `from market import cook, order, delivery` pada storyboard lalu pasangkan ketiganya dengan teks masing-masing dan aksi `prepare martabak`, `receive first order`, `deliver in rain`. Nilai action harus sesuai review.json.
+3. Jalankan `node --import tsx scripts/dawnwritten-3d/cut.ts "$ROOT" "$ROOT/cut-01"` dengan tujuan baru. Periksa review-cut.json dan Dawnwritten.mp4. Ulangi dengan nama tujuan lain untuk membandingkan arahan tanpa merender ulang geometri.
+
+Musik yang disintesis lokal mengikuti mood warm, uncertain, hopeful atau quiet. Untuk hening, gunakan quiet tanpa rain dan effects. Efek bell, sizzle dan engine mengikuti posisi relatif at mulai 0 hingga kurang dari 1. Nilai pause adalah jeda minimum di akhir dalam detik (0–3). Waktu rekaman termasuk jeda menentukan panjang adegan. Musik mereda saat narasi masuk.
+
+Render menolak rekaman hening, perubahan hash, pengulangan narasi utuh dan waktu audio atau video yang meleset 80 ms atau lebih. Hasil harus dapat didekode sampai akhir dengan loudness antara -20 dan -12 LUFS serta puncak maksimal -0,5 dBTP. Cek manual tanda reviewPace, sinkronisasi kata, karakter dan makna visual. Cuplikan lokal memakai subtitle bakar tanpa pembuka atau penutup produksi. Jika hanya klip 3D yang dipasang melalui attach.ts, musik dan efek lokal tidak ikut terpasang.
+
+Untuk membandingkan musik dengan rekaman yang sama, tambahkan `"expressive": true` pada entri direction.json yang diinginkan dan gunakan direktori cut baru. Mode ini menguatkan efek, menambahkan harmoni dan menyisakan ruang di sekitar bel pesanan. Tanpa opsi tersebut, campuran lama tetap digunakan.
+
+Untuk karakter fiktif berulang, buat satu Cast per storyboard dan daftarkan desain seperti seller di market.py. Gunakan objek yang sama pada semua adegan. Pendaftaran ulang dengan nama yang sama dan desain berbeda akan gagal. Ganti ekspresi, arah pandang dan gerakan di fungsi adegan. Pemeriksaan ini tidak mendeteksi perubahan yang digambar di luar desain terdaftar.
+
+## Film pendek vertikal tanpa narator
+
+Contoh fiksi *The First Order* memakai sepuluh pengambilan gambar, dua karakter tetap, kilas balik, air mata, hujan dan musik stereo. Geometri, pencahayaan, teks akhir dan suara dibuat oleh kode lokal. Studio menggabungkan kedua trek yang telah ditinjau, tanpa mengubah panjang film atau memanggil layanan gambar dan narasi. Jalur ini terpisah dari paket dokumenter horizontal.
+
+Siapkan dependensi Python di requirements.txt, OpenGL 3.3, dependensi npm dan pemeriksa video YouTube milik proyek. Font Georgia Italic.ttf dan Arial Bold.ttf dicari di /System/Library/Fonts/Supplemental atau direktori DW_FONT_DIR. Dari root repositori, gunakan direktori keluaran privat baru di luar Git.
+
+```sh
+S=scripts/dawnwritten-3d/shorts
+bash "$S/render.sh" "$ROOT"
+node --import tsx "$S/prepare.ts" "$ROOT" "$S/first-order.json"
+```
+
+Tambahkan --preview pada perintah render untuk membuat review.jpg saja. Untuk produksi, tonton review.mp4 sampai selesai, periksa kecocokan shot dengan waktu di JSON dan dengarkan campurannya. Setelah versi aplikasi dan worker yang mendukung film pendek aktif, admin dapat menambahkan draf privat ke bisnis Dawnwritten yang sudah terhubung.
+
+```sh
+node --import tsx "$S/prepare.ts" "$ROOT" "$S/first-order.json" "$WORKSPACE" "$BUSINESS" --attach
+```
+
+Buka **YouTube Studio → Produksi tersimpan**, pilih film dan tekan **Produksi film pendek 3D** untuk merakit MP4. Pengiriman ke YouTube memerlukan langkah terpisah. Mengimpor paket identik lagi tidak membuat salinan produksi.
+
+Untuk cerita baru, siapkan adegan 3D, gerakan, musik, teks dan manifest tersendiri. Mengubah JSON saja tidak membuat animasi. Gunakan picture.mp4 tanpa audio (H.264, 720 × 1280, 24 fps, maksimal 96 MiB) dan rain.wav berisi seluruh musik dan efek stereo (PCM16, maksimal 20 MiB). Keduanya harus berdurasi sama, 1–60 detik bulat. Manifest berisi judul dan deskripsi Inggris, durasi dalam detik, gainDb dari -12 hingga 0 dan daftar adegan berurutan mulai detik nol. Jangan mengunggah kode Python ataupun menjalankan kode pengguna di server.

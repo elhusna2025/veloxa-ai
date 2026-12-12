@@ -54,7 +54,7 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
     const ws = job ? (await adminDb().collection('workspaces').doc(job.workspaceId).get()).data() : undefined;
     if (!job || job.ownerUid !== claims.owner || ws?.ownerUid !== claims.owner) throw new ApiError(403, 'Pratinjau tidak tersedia.');
     const name = new URL(request.url).searchParams.get('name') ?? 'final.mp4';
-    if (name === 'captions.vtt' && job.state === 'ready' && job.settings?.language === 'en-US') {
+    if (name === 'captions.vtt' && !job.shortFilm && job.state === 'ready' && job.settings?.language === 'en-US') {
       const blocks = await ref.collection('blocks').orderBy('index').get();
       const text = youtubeWebVtt(blocks.docs.map(doc => doc.data() as YouTubeScriptBlock), job.sceneFrames ?? [], job.openingFrames);
       const headers = new Headers({ 'Content-Type': 'text/vtt; charset=utf-8', 'Cache-Control': 'private, no-store' });

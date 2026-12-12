@@ -12,7 +12,7 @@ export function VeloxaYouTubePublish(props: Props) {
   const { production, onBusyChange, onDirtyChange } = props;
   const scope = useMemo(() => ({ workspaceId: props.workspaceId, businessId: props.businessId }), [props.workspaceId, props.businessId]);
   const api = useMemo(() => youtubeUploadApi(scope), [scope]);
-  const initial = useMemo<YouTubeUploadMetadata>(() => ({ title: production.outline?.title ?? '', description: (production.outline?.description ?? '') + (production.settings.language === 'en-US' ? '\n\nThis video and its narration were created with AI assistance.' : '\n\nVideo dan suara dibuat dengan bantuan AI.'), privacy: 'private', madeForKids: false, containsSyntheticMedia: true }), [production.outline?.title, production.outline?.description, production.settings.language]);
+  const initial = useMemo<YouTubeUploadMetadata>(() => ({ title: production.outline?.title ?? '', description: (production.outline?.description ?? '') + (production.shortFilm ? '' : production.settings.language === 'en-US' ? '\n\nThis video and its narration were created with AI assistance.' : '\n\nVideo dan suara dibuat dengan bantuan AI.'), privacy: 'private', madeForKids: false, containsSyntheticMedia: true }), [production.shortFilm, production.outline?.title, production.outline?.description, production.settings.language]);
   const [metadata, setMetadata] = useState(initial), [confirmed, setConfirmed] = useState(false);
   const [permission, setPermission] = useState<YouTubeUploadPermission | null>(null), [operation, setOperation] = useState<YouTubeUploadOperation | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [locked, setLocked] = useState(false);

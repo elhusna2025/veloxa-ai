@@ -41,7 +41,7 @@ const youtubeProbeFiles = [
   `./node_modules/.veloxa-youtube-ffprobe/${process.platform}-${process.arch}/ffprobe`,
   `./node_modules/.veloxa-youtube-ffprobe/${process.platform}-${process.arch}/LICENSE.txt`,
 ];
-const youtubeProductionFiles = [reelsFonts, './src/lib/server/dawnwritten/*',
+const youtubeProductionFiles = [...youtubeProbeFiles, reelsFonts, './src/lib/server/dawnwritten/*',
   './node_modules/next/dist/compiled/@vercel/og/noto-sans-v27-latin-regular.ttf',
   './node_modules/@ffmpeg-installer/ffmpeg/index.js', './node_modules/@ffmpeg-installer/ffmpeg/package.json',
   './node_modules/@ffmpeg-installer/ffmpeg/lib/verify-file.js',

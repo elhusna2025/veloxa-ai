@@ -1,0 +1,18 @@
+{
+  "title": "The First Order",
+  "description": "Her first order finally comes in. She turns to tell the one person who believed in her. An original animated short by Dawnwritten.",
+  "seconds": 59,
+  "gainDb": -1.25,
+  "shots": [
+    { "at": 0, "label": "Pesanan martabak pertama" },
+    { "at": 5, "label": "Ia menoleh untuk berbagi kabar" },
+    { "at": 11, "label": "Kursi kosong dan selendang Ibu" },
+    { "at": 16, "label": "Foto mereka berdua" },
+    { "at": 21, "label": "Kenangan bersama Ibu di kedai" },
+    { "at": 29, "label": "Kembali ke malam yang hujan" },
+    { "at": 36, "label": "Air mata jatuh" },
+    { "at": 41, "label": "Senyumnya perlahan kembali" },
+    { "at": 49, "label": "Bungkusan pertama siap" },
+    { "at": 53, "label": "We did it, Mom." }
+  ]
+}

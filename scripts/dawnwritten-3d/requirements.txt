@@ -1,2 +1,4 @@
 numpy
 moderngl==5.12.0
+Pillow
+scipy
