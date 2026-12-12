@@ -185,3 +185,5 @@ Pada tinjauan video YouTube panjang, tampilkan daftar bab siap salin dengan judu
 ### Animasi 3D Dawnwritten
 
 Animasi 3D merupakan gaya visual utama Dawnwritten. Saat paket privat lengkap tersedia untuk naskah yang ditinjau, tampilkan galeri klip per adegan dan tombol utama **Produksi animasi 3D**. Tampilkan **Produksi standar dengan gambar** sebagai pilihan terpisah. Jelaskan bahwa klip pratinjau belum memiliki narasi dan menyimpan perubahan naskah melepaskan paket. Jangan mengganti media secara otomatis jika klip tidak tersedia. Produksi tanpa paket tetap memakai alur standar.
+
+Di **Naskah & urutan adegan**, tampilkan judul bab satu kali untuk rangkaian bagian berurutan yang sama. Setiap bagian menampilkan cuplikan narasi dan bisa dibuka dengan keyboard. Nomor bagian mengikuti urutan naskah. Rentang waktu narasi hanya muncul setelah video selesai dan waktu seluruh adegan tersedia.

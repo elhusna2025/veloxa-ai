@@ -1,4 +1,5 @@
 'use client';
+import { scriptSections } from '../lib/youtube-script-sections';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VeloxaSelect } from './VeloxaSelect';
 import { VeloxaYouTubeThumbnails, type ThumbnailAction } from './VeloxaYouTubeThumbnails';
@@ -239,8 +240,22 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
           <p>{current.animationAvailable ? 'Produksi standar' : 'Produksi'} akan membuat {sceneCount} gambar sesuai bagian narasi, {resources.minutes} menit dialog, serta animasi kamera.</p><button disabled={Boolean(busy) || Boolean(editing) || Boolean(pacingIssue)} className={current.animationAvailable ? secondary : primary} onClick={() => action('approve_script')}>{current.animationAvailable ? 'Produksi standar dengan gambar' : current.settings.characters.length ? 'Naskah sesuai · buat acuan pemeran' : 'Naskah sesuai · produksi video'}</button></>}
         {!['ready', 'cancelled'].includes(current.state) && <button disabled={Boolean(busy) || Boolean(editing)} className={secondary} onClick={() => action('stop')}>Hentikan produksi</button>}
       </section>
-      {current.blocks.length > 0 && <section className={panel}><h3 className="text-lg font-semibold">Naskah & urutan adegan</h3>{current.blocks.map(block => <details key={block.index} className="min-w-0 border-t pt-4"><summary className="min-h-11 cursor-pointer font-medium">Menit {block.index + 1} · {block.chapter}</summary><div className="space-y-4 py-3"> {current.state === 'script_review' && current.settings.language === 'en-US' && !translations[block.index] && <button type="button" disabled={Boolean(busy) || Boolean(editing)} className={secondary} onClick={() => translate(block.index)}>Terjemahkan menit {block.index + 1} untuk ditinjau</button>}{block.scenes.map((scene, index) => <div key={index} className="space-y-2"><h4 className="font-semibold">{index + 1}. {scene.title}</h4>{times?.[current.blocks.slice(0, current.blocks.indexOf(block)).reduce((sum, value) => sum + value.scenes.length, 0) + index] && <p className="text-sm tabular-nums text-[#a92e5d]">{times[current.blocks.slice(0, current.blocks.indexOf(block)).reduce((sum, value) => sum + value.scenes.length, 0) + index]} · mengikuti audio adegan</p>}<p className="text-sm text-neutral-600">{scene.supporting}</p>{scene.lines.map((line, i) => <p key={i}><span className="font-medium">{line.speakerId === 'narrator' ? 'Narator' : current.settings.characters.find(actor => actor.id === line.speakerId)?.name}: </span>{line.text}</p>)} {translations[block.index]?.[index] && <p lang="id" className="border-l-2 pl-3 text-sm">Terjemahan untuk tinjauan · {translations[block.index][index]}</p>}<p className="text-sm text-neutral-500">Visual: {scene.visual}</p></div>)}{current.state === 'script_review' && <button disabled={Boolean(editing) || Boolean(busy)} className={secondary} onClick={() => openScriptEditor(block)}>Edit menit {block.index + 1}</button>}</div></details>)}</section>}
-      {editing && <section className={panel}><h3 className="text-lg font-semibold">Perubahan belum disimpan · menit {editing.index + 1}</h3>
+      {current.blocks.length > 0 && <section className={panel}><h3 className="text-lg font-semibold">Naskah & urutan adegan</h3>
+        {scriptSections(current).map(({ block, heading, firstScene, preview, time }) => (
+          <div key={block.index} className="min-w-0 border-t pt-4 [overflow-wrap:anywhere]">
+            {heading && <h4 className="mb-2 text-base font-semibold">{heading}</h4>}
+            <details>
+              <summary className="min-h-11 cursor-pointer py-2 font-medium focus-visible:outline-2 focus-visible:outline-[#a92e5d]">
+                Bagian {block.index + 1}
+                {time && <span className="ml-2 text-sm tabular-nums text-[#a92e5d]"> · {time}</span>}
+                <span className="mt-1 block font-normal text-neutral-600">{preview}</span>
+              </summary>
+              <div className="space-y-4 py-3">{current.state === 'script_review' && current.settings.language === 'en-US' && !translations[block.index] && <button type="button" disabled={Boolean(busy) || Boolean(editing)} className={secondary} onClick={() => translate(block.index)}>Terjemahkan bagian {block.index + 1} untuk ditinjau</button>}{block.scenes.map((scene, index) => <div key={index} className="space-y-2"><h4 className="font-semibold">{index + 1}. {scene.title}</h4>{times?.[firstScene + index] && <p className="text-sm tabular-nums text-[#a92e5d]">{times[firstScene + index]} · mengikuti audio adegan</p>}<p className="text-sm text-neutral-600">{scene.supporting}</p>{scene.lines.map((line, i) => <p key={i}><span className="font-medium">{line.speakerId === 'narrator' ? 'Narator' : current.settings.characters.find(actor => actor.id === line.speakerId)?.name}: </span>{line.text}</p>)} {translations[block.index]?.[index] && <p lang="id" className="border-l-2 pl-3 text-sm">Terjemahan untuk tinjauan · {translations[block.index][index]}</p>}<p className="text-sm text-neutral-500">Visual: {scene.visual}</p></div>)}{current.state === 'script_review' && <button disabled={Boolean(editing) || Boolean(busy)} className={secondary} onClick={() => openScriptEditor(block)}>Edit bagian {block.index + 1}</button>}</div>
+            </details>
+          </div>
+        ))}
+      </section>}
+      {editing && <section className={panel}><h3 className="text-lg font-semibold">Perubahan belum disimpan · bagian {editing.index + 1}</h3>
         <Label title="Catatan revisi untuk AI"><textarea autoFocus className={field} rows={3} maxLength={2000}
           disabled={Boolean(busy)} value={revisionNote} placeholder="Misalnya, buka langsung dengan peristiwa utama dan pendekkan kalimat pertama."
           onChange={event => { setRevisionNote(event.target.value); setProposal(null); setRevisionError(''); }} /></Label>
