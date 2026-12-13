@@ -6,7 +6,7 @@ import {CarouselPlanAssistant} from './CarouselPlanAssistant';
 import {carouselPlanSchema, validateCarouselPlan, type CarouselPlan} from '@/lib/carousel-plan';
 import {ReferenceBlendAssistant} from './ReferenceBlendAssistant';
 import { ReelsStylePicker } from './ReelsStylePicker';
-import type { ReelsStyle } from '@/lib/reels-style';
+import type { ReelsStyle, ReelsMusic } from '@/lib/reels-style';
 import {REELS_SPEC} from '@/lib/reels-spec';
 import type {BrandProfile} from '@/lib/veloxa-types';
 import {VeloxaSelect} from '@/components/VeloxaSelect';
@@ -27,7 +27,7 @@ import { MAX_CONTENT_REFERENCES } from '@/lib/content-reference-options';
 import { GENERATION_LABELS, type GenerationFeedback, type GenerationQuota, type VideoMotionQuota } from '@/lib/content-generation';
 import { AlertCircle, CheckCircle2, Image, Layers, Loader2, Play, Sparkles } from 'lucide-react';
 import type { BrandVaultAsset, ContentFormat, ReelsMotionMode } from '@/lib/veloxa-types';
-interface Props { brand:BrandProfile;onAssistantBusyChange?:(busy:boolean)=>void; onDirtyChange?:(dirty:boolean)=>void; onResume?:()=>void; sourceMode?:ContentSourceMode;onSourceMode?:(mode:ContentSourceMode)=>void;offerings?:BrandOfferingItem[];offeringIds?:string[];onOfferings?:(ids:string[])=>void;contentIntent?:ContentIntent;onIntent?:(intent:ContentIntent)=>void; accounts?:ChannelConnectionState[]; accountsVerified?:boolean; selectedConnectionIds?:string[]; onAccounts?:(ids:string[])=>void; brandName:string; format:ContentFormat; reelsStyle?: ReelsStyle; onReelsStyle?:(style:ReelsStyle)=>void; reelsMotionMode?:ReelsMotionMode; onReelsMotionMode?:(mode:ReelsMotionMode)=>void; reelsVoice?: 'auto' | YouTubeProductionSettings['voice']; preferredReelsVoice?: YouTubeProductionSettings['voice']; onReelsVoice?: (voice: 'auto' | YouTubeProductionSettings['voice']) => void; videoMotionQuota?:VideoMotionQuota|null; topic:string; assetIds:string[]; referenceInstruction:string; referenceRoles?:ContentReferenceRoles; onRole?:(id:string,role:ContentReferenceRole)=>void; assets:BrandVaultAsset[]; creating:boolean; feedback?:GenerationFeedback|null; quota?:GenerationQuota|null; onFormat:(value:ContentFormat)=>void; onTopic:(value:string)=>void; onAssets:(value:string[])=>void; onInstruction:(value:string)=>void; onManageAssets:()=>void; onCreate:(plan?:CarouselPlan)=>void }
+interface Props { brand:BrandProfile;onAssistantBusyChange?:(busy:boolean)=>void; onDirtyChange?:(dirty:boolean)=>void; onResume?:()=>void; sourceMode?:ContentSourceMode;onSourceMode?:(mode:ContentSourceMode)=>void;offerings?:BrandOfferingItem[];offeringIds?:string[];onOfferings?:(ids:string[])=>void;contentIntent?:ContentIntent;onIntent?:(intent:ContentIntent)=>void; accounts?:ChannelConnectionState[]; accountsVerified?:boolean; selectedConnectionIds?:string[]; onAccounts?:(ids:string[])=>void; brandName:string; format:ContentFormat; reelsMusic?: ReelsMusic; onReelsMusic?:(music:ReelsMusic)=>void; reelsStyle?: ReelsStyle; onReelsStyle?:(style:ReelsStyle)=>void; reelsMotionMode?:ReelsMotionMode; onReelsMotionMode?:(mode:ReelsMotionMode)=>void; reelsVoice?: 'auto' | YouTubeProductionSettings['voice']; preferredReelsVoice?: YouTubeProductionSettings['voice']; onReelsVoice?: (voice: 'auto' | YouTubeProductionSettings['voice']) => void; videoMotionQuota?:VideoMotionQuota|null; topic:string; assetIds:string[]; referenceInstruction:string; referenceRoles?:ContentReferenceRoles; onRole?:(id:string,role:ContentReferenceRole)=>void; assets:BrandVaultAsset[]; creating:boolean; feedback?:GenerationFeedback|null; quota?:GenerationQuota|null; onFormat:(value:ContentFormat)=>void; onTopic:(value:string)=>void; onAssets:(value:string[])=>void; onInstruction:(value:string)=>void; onManageAssets:()=>void; onCreate:(plan?:CarouselPlan)=>void }
 const formats=[{id:'single_post',label:'Post tunggal',note:'1 gambar · 4:5',icon:Image},{id:'carousel',label:'Carousel',note:'5 slide · 4:5',icon:Layers},{id:'short_video',label:'Reels',note:`${REELS_SPEC.minDurationSeconds}–${REELS_SPEC.maxDurationSeconds} dtk · 9:16`,icon:Play}] as const;
 const REELS_VOICE_LABELS: Record<YouTubeProductionSettings['voice'], string> = {
   achird: 'Achird · Bahasa Indonesia HD (Suara YouTube)',
@@ -125,7 +125,7 @@ export function VeloxaStudioComposer(props:Props){
             className={`min-h-11 rounded-lg border p-3 text-left ${motionMode === 'standard' ? 'border-[#ad6685] bg-[var(--ws-soft,#faeff4)] text-[var(--ws-action,#682943)]' : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'}`}
           >
             <span className="block text-sm font-semibold">{t('Standar Sinematik')}</span>
-            <span className="mt-0.5 block text-xs text-neutral-500">{t('Zoom & geser halus 4 adegan · 0 kredit motion')}</span>
+            <span className="mt-0.5 block text-xs text-neutral-500">{props.reelsStyle && props.reelsStyle !== 'classic' ? t('Animasi 4 adegan · 0 kredit klip') : t('Zoom & geser halus 4 adegan · 0 kredit motion')}</span>
             <span className="mt-1.5 inline-block text-xs font-medium text-neutral-700 tabular-nums">{t('Est.')} {formatCostIdr(standardReelsCost.totalIdr)}</span>
           </button>
           <button
@@ -162,7 +162,7 @@ export function VeloxaStudioComposer(props:Props){
         )}
       </div>
 
-      <ReelsStylePicker value={props.reelsStyle ?? 'classic'} disabled={props.creating} onChange={style => props.onReelsStyle?.(style)} />
+      <ReelsStylePicker music={props.reelsMusic ?? 'auto'} onMusic={music => props.onReelsMusic?.(music)} value={props.reelsStyle ?? 'classic'} disabled={props.creating} onChange={style => props.onReelsStyle?.(style)} />
       <div className="border-t border-neutral-200/80 pt-3">
         <label className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(240px,320px)]">
           <span>

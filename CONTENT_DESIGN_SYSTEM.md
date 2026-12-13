@@ -77,6 +77,8 @@ Pertahankan pertanyaan pembuka, demo yang bisa berdiri sendiri dan ajakan di set
 
 Gunakan Pop Ceria sebagai musik awal iklan baru. Sediakan juga Funk Santai, Elektro Semangat, dan Sinematik Emosional. Draf lama tetap memakai musik sinematik awalnya. Pertahankan tempo musik melintasi pergantian adegan dan beri ruang untuk suara narator. Musik iklan dipilih terpisah dari musik film.
 
-### Pembuka Reels pilihan pengguna
+### Animasi dan musik Reels
 
-Pilihan awal Langsung mempertahankan empat adegan asli. Untuk Kota Mini, Fajar Sinematik, dan Pop 3D, gunakan animasi orisinal 9:16 hingga dua detik di awal adegan pertama, maksimal 40% badan adegan. Larutkan animasi ke judul dan visual utama. Pertahankan durasi narasi, lapisan aset asli, batas gerak foto, dan hitungan kredit klip. Arahkan warna, cahaya, dan ritme empat adegan sesuai pilihan dengan tetap mengutamakan isi dan referensi bisnis. Pertahankan poster adegan utama agar mencerminkan topik Reels.
+Pilihan awal Langsung mempertahankan empat adegan asli. Untuk Kota Mini, Fajar Sinematik, dan Pop 3D, selingi visual bisnis dengan animasi vertikal di keempat adegan. Sesuaikan objek dari pustaka lokal dengan teks dan suara tiap adegan, lalu topik dan profil bisnis. Beri ruang untuk teks dan aset asli. Pertahankan poster utama, durasi narasi, dan hitungan kredit klip. Persingkat ilustrasi untuk klip Motion AI agar produk tetap terlihat.
+
+Ikuti gaya memakai Pop Ceria untuk Kota Mini, Funk Santai untuk Fajar Sinematik, Elektro Semangat untuk Pop 3D, dan tanpa musik untuk Langsung. Pilihan manual berlaku untuk seluruh video. Rendahkan musik saat narator berbicara. Simpan pilihan yang dipakai bersama draf.

@@ -4,6 +4,7 @@ import React, { useMemo, type RefObject } from 'react';
 import { Download, Megaphone, Send, Volume2 } from 'lucide-react';
 import StudioMediaPreview from '@/components/StudioMediaPreview';
 import type { BrandProfile, ContentDraft, SocialChannelId } from '@/lib/veloxa-types';
+import { musicStyles } from '@/lib/cinematic-ads/music';
 import { reelsStyles } from '@/lib/reels-style';
 import { formatCostIdr, formatCostUsd, resolveDraftCost } from '@/lib/content-cost';
 import { buildRenderedVisualSvgDataUrl } from '@/lib/veloxa-visual-renderer';
@@ -79,6 +80,11 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
             {draft.format === 'short_video' && draft.reelsStyle && reelsStyles[draft.reelsStyle] && (
               <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-sm font-medium text-neutral-700">
                 {t(reelsStyles[draft.reelsStyle].label)}
+              </span>
+            )}
+            {draft.format === 'short_video' && draft.reelsMusic && draft.reelsMusic !== 'none' && (
+              <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-sm font-medium text-neutral-700">
+                {t(musicStyles[draft.reelsMusic])}
               </span>
             )}
             {draft.format === 'short_video' && (draft.reelsMotionMode === 'hero_ai' || draft.reelsMotionMode === 'full_ai') && (

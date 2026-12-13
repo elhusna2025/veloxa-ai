@@ -6,7 +6,10 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { animatedReelsStyles, type AnimatedReelsStyle } from '../reels-style';
+import { animateReelsScene } from './reels-animation';
+import { reelsObjects, type ReelsObject } from './reels-style';
+import { reelsSoundtrack } from './reels-soundtrack';
+import { animatedReelsStyles, reelsMusicOptions, resolveReelsMusic, type ReelsMusic, type AnimatedReelsStyle } from '../reels-style';
 import { ApiError } from './http';
 import { REELS_PHOTO_MOTIONS, REELS_PHOTO_VERTICAL_ANCHOR, REELS_SPEC } from '../reels-spec';
 
@@ -31,6 +34,8 @@ export interface ReelsRenderParams {
   motionLayers?: { photo: Buffer; overlay: Buffer; video?: Buffer }[];
   fixedOverlay?: Buffer;
   style?: AnimatedReelsStyle;
+  objects?: ReelsObject[];
+  music?: ReelsMusic;
 }
 
 export interface ReelsRenderResult {
@@ -65,6 +70,8 @@ function validateParams(params: ReelsRenderParams): number {
         (layer.video !== undefined && !validVideoBytes(layer.video))))) throw INVALID_RENDER_INPUT;
   if (params.fixedOverlay !== undefined && (!params.motionLayers || !validImageBytes(params.fixedOverlay))) throw INVALID_RENDER_INPUT;
   if (params.style !== undefined && (!params.motionLayers || !animatedReelsStyles.includes(params.style))) throw INVALID_RENDER_INPUT;
+  if (params.objects && (!params.style || !Array.isArray(params.objects) || params.objects.length!==4 || params.objects.some(key=>!reelsObjects.includes(key)))) throw INVALID_RENDER_INPUT;
+  if (params.music !== undefined && !reelsMusicOptions.includes(params.music)) throw INVALID_RENDER_INPUT;
   return sourceDuration;
 }
 
@@ -328,6 +335,7 @@ async function renderMotionClips(
   deadline: number,
   fixedOverlay?: string,
   style?: AnimatedReelsStyle,
+  objects?: ReelsObject[],
 ): Promise<string> {
   // Clip bodies and short transition overlaps are encoded separately. A single
   // FFmpeg concat filter would queue full-resolution frames from later scenes.
@@ -379,21 +387,15 @@ async function renderMotionClips(
     const fadeOut = after && ramp ? `,fade=t=out:s=${body - ramp}:n=${ramp}:alpha=1` : '';
     const bodySource = sceneSource(index, 0, before, body, 'photo');
     const inputs = [bodySource.input, image.overlay];
-    const intro = index === 0 && style && body >= 12;
+    const animated = style && body >= 12;
     const filters = [
       bodySource.filter,
       `[1:v]format=yuva420p,loop=loop=${body - 1}:size=1:start=0,settb=1/${FPS},setpts=N${fadeIn}${fadeOut}[title]`,
-      `[photo][title]overlay=format=yuv420[${intro ? 'firstScene' : clipOutput}]`,
+      `[photo][title]overlay=format=yuv420[${animated ? 'product' : clipOutput}]`,
     ];
-    if (intro) {
-      // Use the existing narration clock. Short first scenes keep at least 60% for copy.
-      const frames = Math.min(2 * FPS, Math.floor(body * 0.4));
-      const fade = Math.min(10, Math.floor(frames / 2));
-      inputs.push(path.join(process.cwd(), 'public', 'reels', style + '.mp4'));
-      filters.push(
-        `[2:v]setpts=(PTS-STARTPTS)*${frames}/50,fps=${FPS},format=yuva420p,fade=t=out:s=${frames - fade}:n=${fade - 1}:alpha=1[opening]`,
-        `[firstScene][opening]overlay=format=yuv420:eof_action=pass:repeatlast=0[${clipOutput}]`,
-      );
+    if (animated) {
+      await animateReelsScene({style, object: objects?.[index] ?? 'check', scene:index, directory, fixed:fixedOverlay,
+        inputs, filters, output:clipOutput, body, video:!!image.video});
     }
     await encode(inputs, filters, body);
     if (after) {
@@ -472,7 +474,7 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
       const fixed = params.fixedOverlay ? await writeOverlay(workDir, 'fixed.png', params.fixedOverlay) : undefined;
       phase = 'encode';
       const frames = framesPerScene(weights, Math.ceil(targetDuration * FPS), weightTotal);
-      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed, params.style);
+      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed, params.style, params.objects);
       videoCodec = ['-c:v', 'copy'];
     } else {
       const concatLines = weights.map((weight, index) =>
@@ -487,6 +489,11 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
     }
 
     const audioFilters = [`aresample=48000${sourceDuration > targetDuration ? `,atempo=${(sourceDuration / targetDuration).toFixed(6)}` : ''}`, 'apad'];
+    const music = resolveReelsMusic(params.style ?? 'classic', params.music);
+    const scorePath = path.join(workDir, 'music.pcm');
+    if (music !== 'none') {
+      await writeFile(scorePath, reelsSoundtrack(music, targetDuration, weights, params.pcm));
+    }
     const outputPath = path.join(workDir, 'render.mp4');
     phase = 'encode';
     const deadlineRemaining = deadline - Date.now();
@@ -495,8 +502,11 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
       '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
       '-f', 'concat', '-safe', '0', '-i', scenesPath,
       '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', voicePath,
-      '-map', '0:v:0', '-map', '1:a:0', ...videoCodec,
-      '-af', audioFilters.join(','), '-t', targetDuration.toFixed(3),
+      ...(music === 'none' ? ['-map', '0:v:0', '-map', '1:a:0', '-af', audioFilters.join(',')] : [
+        '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', scorePath,
+        '-filter_complex', `[1:a]${audioFilters.join(',')},aformat=channel_layouts=stereo[vo];[vo][2:a]amix=inputs=2:duration=shortest:dropout_transition=0,volume=1.88[mixed]`,
+        '-map', '0:v:0', '-map', '[mixed]',
+      ]), ...videoCodec, '-t', targetDuration.toFixed(3),
       '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart',
       outputPath,
     ], deadlineRemaining);

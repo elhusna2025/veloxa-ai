@@ -211,4 +211,6 @@ Di Studio Iklan Sinematik, sediakan pilihan musik latar dan tombol untuk mendeng
 
 ### Gaya visual Reels
 
-Di Facebook & Instagram, pisahkan pemilihan gaya dari jumlah klip Motion AI. Letakkan kartu bergambar di antara gerak visual dan narator. Gunakan dua kolom pada ponsel dan empat kolom pada desktop, tanda centang dan status terpilih. Tampilkan penjelasan gaya aktif dan pratinjau pembuka vertikal atas permintaan. Membuka pratinjau tidak memulai produksi. Kembalikan pilihan ke Langsung saat bisnis berganti.
+Di Facebook & Instagram, pisahkan pemilihan gaya dari jumlah klip Motion AI. Letakkan kartu bergambar di antara gerak visual dan narator. Gunakan dua kolom pada ponsel dan empat kolom pada desktop, tanda centang dan status terpilih. Tampilkan penjelasan gaya aktif dan tombol Lihat animasi untuk memutar contoh vertikal empat adegan tanpa suara. Pratinjau tidak memulai produksi.
+
+Gunakan VeloxaSelect untuk musik latar. Sediakan Ikuti gaya, Tanpa musik, dan empat pilihan lagu. Putar cuplikan hanya atas permintaan. Hentikan audio saat pengguna mengganti gaya atau lagu, membuka pratinjau, memulai produksi, atau keluar dari Reels. Kembalikan gaya ke Langsung dan musik ke Ikuti gaya saat bisnis berganti.

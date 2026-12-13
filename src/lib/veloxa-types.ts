@@ -226,6 +226,7 @@ export interface ContentDraft {
   voiceoverModel?: string;
   reelsVoice?: string;
   reelsMotionMode?: ReelsMotionMode;
+  reelsMusic?: Exclude<import('./reels-style').ReelsMusic, 'auto'>;
   reelsStyle?: import('./reels-style').AnimatedReelsStyle;
   videoMotionModel?: string;
   aiCost?: import('./content-cost').DraftCostSummary;
