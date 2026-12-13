@@ -2,6 +2,19 @@ import type { WorkspaceCatalog } from './veloxa-workspace-copy';
 
 // Indonesian source labels; translations ordered EN, ES, AR, JA, KO.
 export const workspaceCatalog: WorkspaceCatalog = {
+  "Gaya visual Reels": ["Reels visual style","Estilo visual de Reels","النمط المرئي للريلز","リールの映像スタイル","릴스 비주얼 스타일"],
+  "Tanpa tambahan kredit klip": ["No extra clip credits","Sin créditos de clip adicionales","بدون أرصدة إضافية للمقاطع","追加のクリップクレジット不要","추가 클립 크레딧 없음"],
+  "Langsung": ["Direct","Directo","مباشر","冒頭から開始","바로 시작"],
+  "Kota Mini": ["Mini city","Miniciudad","مدينة مصغرة","ミニシティ","미니 도시"],
+  "Fajar Sinematik": ["Cinematic sunrise","Amanecer de cine","فجر سينمائي","映画のような夜明け","시네마틱 일출"],
+  "Pop 3D": ["3D pop","Pop 3D","بوب ثلاثي الأبعاد","3Dポップ","3D 팝"],
+  "Mulai dari adegan pertama tanpa animasi pembuka.": ["Start with the first scene, without an animated intro.","Empieza en la primera escena sin introducción animada.","ابدأ بالمشهد الأول دون مقدمة متحركة.","アニメーションなしで最初のシーンから開始します。","인트로 없이 첫 장면부터 시작합니다."],
+  "Ikuti rute di kota mini, lalu masuk ke adegan dengan warna segar dan gerak dinamis.": ["Follow a route through a miniature city into lively, colorful scenes.","Sigue una ruta por una miniciudad hasta escenas coloridas y dinámicas.","اتبع مسارًا في مدينة مصغرة نحو مشاهد مفعمة بالألوان والحركة.","ミニシティを進み、鮮やかで躍動感のあるシーンへ。","미니 도시의 길을 따라 생동감 넘치는 장면으로 이어집니다."],
+  "Matahari terbit di balik gunung, diikuti adegan bercahaya hangat dengan gerak lembut.": ["Sunrise over the mountains leads into warm light and gentle movement.","El sol sobre las montañas da paso a luz cálida y movimientos suaves.","شروق خلف الجبال تليه مشاهد دافئة وحركة هادئة.","山から朝日が昇り、温かな光と穏やかな動きが続きます。","산 위로 해가 뜨고 따뜻한 빛과 부드러운 움직임이 이어집니다."],
+  "Tas belanja dan ikon 3D melompat, lalu berganti ke adegan cerah dengan ritme cepat.": ["A bouncing bag and 3D icons introduce bright, fast-paced scenes.","Una bolsa y unos iconos 3D saltan antes de escenas luminosas y rápidas.","حقيبة تسوق وأيقونات ثلاثية الأبعاد تقفز قبل مشاهد مشرقة وسريعة.","買い物袋と3Dアイコンが弾み、明るくテンポの速いシーンへ。","쇼핑백과 3D 아이콘이 튀어 오른 후 밝고 빠른 장면으로 이어집니다."],
+  "Lihat pembuka": ["Preview intro","Ver introducción","معاينة المقدمة","冒頭をプレビュー","인트로 미리보기"],
+  "Contoh tanpa suara. Durasi pembuka mengikuti adegan pertama, maksimal dua detik.": ["Silent preview. The opening adapts to the first scene, up to two seconds.","Vista previa sin sonido. La introducción se adapta a la primera escena y dura hasta dos segundos.","معاينة صامتة. تتكيف المقدمة مع المشهد الأول بحد أقصى ثانيتين.","無音プレビュー。最初のシーンに合わせて最長2秒です。","무음 미리보기입니다. 인트로는 첫 장면에 맞춰 최대 2초간 재생됩니다."],
+  "Pratinjau belum tersedia.": ["Preview unavailable.","Vista previa no disponible.","المعاينة غير متاحة.","プレビューを表示できません。","미리보기를 사용할 수 없습니다."],
   "Studio Iklan Sinematik": ["Cinematic Ad Studio", "Estudio de anuncios", "استوديو الإعلانات", "広告スタジオ", "광고 스튜디오"],
   "Demo produk dengan layar asli dan narator.": ["Product demos with real screenshots and voiceover.", "Demos con capturas reales y narración.", "عروض بواجهات حقيقية وتعليق صوتي.", "実際の画面とナレーションで商品を紹介。", "실제 화면과 내레이션으로 제품을 소개합니다."],
   "Studio Sinematik": ["Cinematic Studio", "Estudio cinematográfico", "الاستوديو السينمائي", "シネマスタジオ", "시네마 스튜디오"],

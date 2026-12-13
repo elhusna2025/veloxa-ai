@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
+import { animatedReelsStyles, type AnimatedReelsStyle } from '../reels-style';
 import { ApiError } from './http';
 import { REELS_PHOTO_MOTIONS, REELS_PHOTO_VERTICAL_ANCHOR, REELS_SPEC } from '../reels-spec';
 
@@ -29,6 +30,7 @@ export interface ReelsRenderParams {
   useReviewedFrames?: boolean;
   motionLayers?: { photo: Buffer; overlay: Buffer; video?: Buffer }[];
   fixedOverlay?: Buffer;
+  style?: AnimatedReelsStyle;
 }
 
 export interface ReelsRenderResult {
@@ -62,6 +64,7 @@ function validateParams(params: ReelsRenderParams): number {
       params.motionLayers.some(layer => !layer || !validImageBytes(layer.photo) || !validImageBytes(layer.overlay) ||
         (layer.video !== undefined && !validVideoBytes(layer.video))))) throw INVALID_RENDER_INPUT;
   if (params.fixedOverlay !== undefined && (!params.motionLayers || !validImageBytes(params.fixedOverlay))) throw INVALID_RENDER_INPUT;
+  if (params.style !== undefined && (!params.motionLayers || !animatedReelsStyles.includes(params.style))) throw INVALID_RENDER_INPUT;
   return sourceDuration;
 }
 
@@ -87,8 +90,12 @@ function framesPerScene(weights: number[], totalFrames: number, weightTotal: num
   });
 }
 
-function photoMotion(index: number, input: number, start: number, frames: number, duration: number, output: string): string {
-  const ease = `(0.5-0.5*cos(PI*(on+${start})/${Math.max(1, duration - 1)}))`;
+function photoMotion(index: number, input: number, start: number, frames: number, duration: number, output: string, style?: AnimatedReelsStyle): string {
+  const smooth = `(0.5-0.5*cos(PI*(on+${start})/${Math.max(1, duration - 1)}))`;
+  // Retime the existing path without exceeding the contrast-checked crop.
+  const ease = style === 'pop' ? `(1-pow(1-${smooth},3))`
+    : style === 'city' ? `(1-pow(1-${smooth},2))`
+    : style === 'dawn' ? `(${smooth}*${smooth}*(3-2*${smooth}))` : smooth;
   const motion = REELS_PHOTO_MOTIONS[index];
   const interpolate = ([from, to]: readonly [number, number]) =>
     from === to ? String(from) : `${from}+(${to}-${from})*${ease}`;
@@ -320,6 +327,7 @@ async function renderMotionClips(
   frameCounts: number[],
   deadline: number,
   fixedOverlay?: string,
+  style?: AnimatedReelsStyle,
 ): Promise<string> {
   // Clip bodies and short transition overlaps are encoded separately. A single
   // FFmpeg concat filter would queue full-resolution frames from later scenes.
@@ -343,7 +351,7 @@ async function renderMotionClips(
     }
     return {
       input: images[index].photo,
-      filter: photoMotion(index, inputIdx, startFrame, count, durations[index], outLabel),
+      filter: photoMotion(index, inputIdx, startFrame, count, durations[index], outLabel, style),
     };
   };
 
@@ -370,11 +378,24 @@ async function renderMotionClips(
     const fadeIn = before && ramp ? `,fade=t=in:s=0:n=${ramp}:alpha=1` : '';
     const fadeOut = after && ramp ? `,fade=t=out:s=${body - ramp}:n=${ramp}:alpha=1` : '';
     const bodySource = sceneSource(index, 0, before, body, 'photo');
-    await encode([bodySource.input, image.overlay], [
+    const inputs = [bodySource.input, image.overlay];
+    const intro = index === 0 && style && body >= 12;
+    const filters = [
       bodySource.filter,
       `[1:v]format=yuva420p,loop=loop=${body - 1}:size=1:start=0,settb=1/${FPS},setpts=N${fadeIn}${fadeOut}[title]`,
-      `[photo][title]overlay=format=yuv420[${clipOutput}]`,
-    ], body);
+      `[photo][title]overlay=format=yuv420[${intro ? 'firstScene' : clipOutput}]`,
+    ];
+    if (intro) {
+      // Use the existing narration clock. Short first scenes keep at least 60% for copy.
+      const frames = Math.min(2 * FPS, Math.floor(body * 0.4));
+      const fade = Math.min(10, Math.floor(frames / 2));
+      inputs.push(path.join(process.cwd(), 'public', 'reels', style + '.mp4'));
+      filters.push(
+        `[2:v]setpts=(PTS-STARTPTS)*${frames}/50,fps=${FPS},format=yuva420p,fade=t=out:s=${frames - fade}:n=${fade - 1}:alpha=1[opening]`,
+        `[firstScene][opening]overlay=format=yuv420:eof_action=pass:repeatlast=0[${clipOutput}]`,
+      );
+    }
+    await encode(inputs, filters, body);
     if (after) {
       // App Hosting's bundled FFmpeg predates xfade. Animate the incoming
       // opacity over the outgoing visual, then composite fixed brand assets.
@@ -451,7 +472,7 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
       const fixed = params.fixedOverlay ? await writeOverlay(workDir, 'fixed.png', params.fixedOverlay) : undefined;
       phase = 'encode';
       const frames = framesPerScene(weights, Math.ceil(targetDuration * FPS), weightTotal);
-      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed);
+      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed, params.style);
       videoCodec = ['-c:v', 'copy'];
     } else {
       const concatLines = weights.map((weight, index) =>

@@ -4,6 +4,7 @@ import React, { useMemo, type RefObject } from 'react';
 import { Download, Megaphone, Send, Volume2 } from 'lucide-react';
 import StudioMediaPreview from '@/components/StudioMediaPreview';
 import type { BrandProfile, ContentDraft, SocialChannelId } from '@/lib/veloxa-types';
+import { reelsStyles } from '@/lib/reels-style';
 import { formatCostIdr, formatCostUsd, resolveDraftCost } from '@/lib/content-cost';
 import { buildRenderedVisualSvgDataUrl } from '@/lib/veloxa-visual-renderer';
 
@@ -75,6 +76,11 @@ const StudioDraftCard = React.memo(function StudioDraftCard({
                   ? `Carousel (${draft.renderedSlides?.length || draft.slides?.length || 0} slide)`
                   : t('Post Tunggal')}
             </span>
+            {draft.format === 'short_video' && draft.reelsStyle && reelsStyles[draft.reelsStyle] && (
+              <span className="rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-sm font-medium text-neutral-700">
+                {t(reelsStyles[draft.reelsStyle].label)}
+              </span>
+            )}
             {draft.format === 'short_video' && (draft.reelsMotionMode === 'hero_ai' || draft.reelsMotionMode === 'full_ai') && (
               <span className="rounded-full border border-pink-200 bg-[#faf2f5] px-2.5 py-0.5 text-sm font-medium text-[#682943]">
                 {draft.reelsMotionMode === 'full_ai' ? 'Full Motion AI' : 'Hero Motion AI'}

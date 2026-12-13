@@ -8,9 +8,25 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { renderReelsVideo } from './reels-renderer';
 import { REELS_SPEC } from '../reels-spec';
+import { animatedReelsStyles } from '../reels-style';
 
 const require = createRequire(import.meta.url);
 const ffmpegBinary = (require('@ffmpeg-installer/ffmpeg') as { path: string }).path;
+
+test('setiap pembuka Reels memiliki poster dan 50 frame potret tanpa audio', async () => {
+  const probe = (require('ffprobe-static') as { path: string }).path;
+  for (const style of animatedReelsStyles) {
+    const asset = path.join(process.cwd(), 'public', 'reels', style);
+    const poster = await sharp(asset + '.jpg').metadata();
+    assert.equal(poster.width! * 16, poster.height! * 9);
+    const { streams } = JSON.parse(execFileSync(probe, [
+      '-v', 'error', '-show_streams', '-of', 'json', asset + '.mp4',
+    ], { encoding: 'utf8' }));
+    assert.equal(streams.length, 1);
+    const { codec_name, width, height, nb_frames, avg_frame_rate } = streams[0];
+    assert.deepEqual([codec_name, width, height, nb_frames, avg_frame_rate], ['h264', 720, 1280, '50', '25/1']);
+  }
+});
 
 test('menolak jumlah gambar, audio, sampel, dan bobot adegan yang tidak valid', async () => {
   const pcm = Buffer.alloc(24000 * 2 * 20);

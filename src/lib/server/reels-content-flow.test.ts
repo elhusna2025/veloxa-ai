@@ -88,6 +88,7 @@ function fixture() {
     recoverScheduledReelsArtwork?: NonNullable<Parameters<typeof createSocialContent>[1]>['recoverScheduledReelsArtwork'];
     generateVoice?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateVoice'];
     generateHeroMotion?: NonNullable<Parameters<typeof createSocialContent>[1]>['generateHeroMotion'];
+    reelsStyle?: string;
     reelsMotionMode?: 'standard' | 'hero_ai' | 'full_ai';
     selectedConnectionIds?: string[];
     renderVideo?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderVideo'];
@@ -99,7 +100,7 @@ function fixture() {
     onProgress?: (event: { stage: string }) => void;
     generate?: NonNullable<Parameters<typeof createSocialContent>[1]>['generate'];
     renderImage?: NonNullable<Parameters<typeof createSocialContent>[1]>['renderImage'];
-  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic ?? 'Promo akhir pekan', format: options.format || 'short_video', ...(options.reelsMotionMode ? { reelsMotionMode: options.reelsMotionMode } : {}), ...(options.selectedConnectionIds ? { selectedConnectionIds: options.selectedConnectionIds } : {}), ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
+  } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, operationId: options.operationId, reelsStyle: options.reelsStyle, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic ?? 'Promo akhir pekan', format: options.format || 'short_video', ...(options.reelsMotionMode ? { reelsMotionMode: options.reelsMotionMode } : {}), ...(options.selectedConnectionIds ? { selectedConnectionIds: options.selectedConnectionIds } : {}), ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), ...(options.referenceAssetIds ? { referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction } : {}) }) }), {
     authorize: authorize as never, storage: storage as never, onProgress: options.onProgress, source: options.source,
     verifyArtwork: options.verifyArtwork ?? (async () => {}),
     recoverScheduledReelsArtwork: options.recoverScheduledReelsArtwork,
@@ -797,10 +798,12 @@ test('Hero Motion AI animates scene 0, preserves quota on provider error, and bl
   // 2. Successful Hero Motion passes video buffer on layer 0 only, records draft metadata, and consumes 1/1 Free Trial quota.
   stages.length = 0;
   const succeeded = await f.create({
+    reelsStyle: 'city',
     reelsMotionMode: 'hero_ai',
     onProgress: ({ stage }) => stages.push(stage),
     generateHeroMotion: async () => ({ mp4: fakeHeroMp4, model: 'veo-3.1-fast-generate-001' }),
     renderVideo: async params => {
+      assert.equal(params.style, 'city');
       heroLayerCount = params.motionLayers?.filter(layer => Boolean(layer.video)).length ?? 0;
       assert.deepEqual(params.motionLayers?.[0]?.video, fakeHeroMp4);
       return {
@@ -811,6 +814,7 @@ test('Hero Motion AI animates scene 0, preserves quota on provider error, and bl
     },
   });
   assert.equal(heroLayerCount, 1);
+  assert.equal(succeeded.draft.reelsStyle, 'city');
   assert.equal(succeeded.draft.reelsMotionMode, 'hero_ai');
   assert.equal(succeeded.draft.videoMotionModel, 'veo-3.1-fast-generate-001');
   assert.equal(succeeded.videoMotionQuota?.used, 1);
@@ -927,4 +931,23 @@ test('selected real IG/FB account overrides personal workspace owner name withou
   assert.equal(agentBrandName, 'Students FEST');
   assert.match(receivedTopic, /Students FEST/);
   assert.ok(!result.draft.visualText?.includes('Danu Saputra'));
+});
+
+
+test('Reels style reaches all four scenes without requesting motion credits and rejects invalid styles', async () => {
+  const f = fixture();
+  await assert.rejects(f.create({ reelsStyle: '../pop' }));
+  await assert.rejects(f.create({ format: 'single_post', reelsStyle: 'city' }), /hanya tersedia/);
+  assert.equal(f.generateCalls(), 0);
+  for (const style of ['pop', 'dawn']) {
+    const { draft, videoMotionQuota } = await f.create({ reelsStyle: style });
+    assert.equal(draft.reelsStyle, style);
+    assert.equal(draft.reelsMotionMode, undefined);
+    assert.equal(videoMotionQuota, undefined);
+    assert.equal(draft.videoScenes?.length, 4);
+    draft.videoScenes?.forEach((scene, i) => {
+      assert.match(scene.visualDirection, style === 'dawn' ? /Warm dawn/ : /Bright commercial/);
+      assert.ok(scene.visualDirection.endsWith('Adegan pelajar ' + (i + 1)));
+    });
+  }
 });

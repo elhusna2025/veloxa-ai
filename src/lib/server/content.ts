@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { assetBusiness, assertBusinessTargets } from '../business-context';
 import { resolveBusinessContext } from './business-contexts';
 import { buildVisualBusinessContext } from '../content-business-context';
+import { animatedReelsStyles } from '../reels-style';
+import { directReelsScene } from './reels-style';
 import { profileFingerprint } from '../profile-fingerprint';
 import { carouselPlanSchema, validateCarouselPlan } from '../carousel-plan';
 import { resolveContentSource } from '../content-source';
@@ -72,7 +74,7 @@ export async function uploadBrandPhoto(request: Request) {
   return persistWorkspacePhoto(ref, workspaceId, user.uid, bytes, requestedTitle || file.name.replace(/\.[^.]+$/, '').slice(0, 160),undefined,context.id,kind,mime);
 }
 
-export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), reelsMotionMode: z.enum(['standard', 'hero_ai', 'full_ai']).optional(), reelsVoice: z.union([z.literal('auto'), youtubeVoiceSchema]).optional(), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
+export const contentInput = z.object({ operationId:z.string().uuid().optional(), sourceMode:z.enum(['manual','offerings']).optional(),offeringIds:z.array(z.string().min(1).max(180)).max(30).optional(),contentIntent:z.enum(['auto','education','introduction','promotion']).optional(), workspaceId: z.string(), businessId:z.string().optional(), selectedConnectionIds: z.array(connectionIdSchema).max(MAX_PUBLISH_ACCOUNTS).refine(ids => new Set(ids).size === ids.length).optional(), topic: z.string().trim().max(1000).default(''), expectedProfileFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(), format: z.enum(['single_post', 'carousel', 'short_video']).default('single_post'), reelsStyle: z.enum(animatedReelsStyles).optional(), reelsMotionMode: z.enum(['standard', 'hero_ai', 'full_ai']).optional(), reelsVoice: z.union([z.literal('auto'), youtubeVoiceSchema]).optional(), sourceAssetId: z.string().uuid().optional(), referenceAssetIds: z.array(z.string().uuid()).max(MAX_CONTENT_REFERENCES).refine(ids => new Set(ids).size === ids.length).optional(), referenceInstruction: z.string().trim().max(1000).optional(), referenceRoles:z.record(z.string().uuid(),z.enum(['visual','logo','screenshot'])).optional(), carouselPlan: carouselPlanSchema.optional() });
 
 function fitReelsCaption(draft: ContentDraft, overflow: string[]) {
   const maxLength = 2_200;
@@ -156,6 +158,7 @@ export async function createSocialContent(request: Request, dependencies: {
   }
   if (input.sourceAssetId && input.referenceAssetIds?.length) throw new ApiError(400, 'Pilih salah satu jenis sumber visual.');
   if (input.format !== 'single_post' && input.sourceAssetId) throw new ApiError(400, 'Foto Brand Vault belum didukung untuk carousel dan Reels.');
+  if (input.reelsStyle && input.format !== 'short_video') throw new ApiError(400, 'Gaya Reels hanya tersedia untuk video pendek.');
   const motionClipCount = reelsMotionClipCount(input.reelsMotionMode);
   if (motionClipCount > 0 && input.format !== 'short_video') throw new ApiError(400, 'Video Motion AI hanya tersedia untuk format Reels.', 'invalid_reels_motion_mode');
   const { ref, workspaceId, workspace, user } = await (dependencies.authorize || requireWorkspace)(request, input.workspaceId);
@@ -256,9 +259,13 @@ export async function createSocialContent(request: Request, dependencies: {
   if(scheduledEditorial&&!generated.draft.qualityReview.passed){await scheduledCheckpoint?.rejectScript();throw new ApiError(422,'Naskah belum lolos pemeriksaan. Veloxa perlu menyusunnya ulang.','scheduled_script_rejected');}
   const draft: ContentDraft = { ...generated.draft, id: scheduledDraft?.id ?? (dependencies.studioJob ? `draft_${input.operationId}` : `draft_${randomUUID()}`), status: generated.draft.qualityReview.passed ? 'approved' : 'draft' };
   if (input.format === 'short_video' && draft.videoScenes?.length) {
-    draft.videoScenes = draft.videoScenes.map((scene, index) =>
-      index === 0 ? { ...scene, textOverlay: draft.title } : scene,
-    );
+    const style = input.reelsStyle;
+    if (style) draft.reelsStyle = style;
+    draft.videoScenes = draft.videoScenes.map((scene, index) => ({
+      ...scene,
+      ...(index === 0 ? { textOverlay: draft.title } : {}),
+      ...(style ? { visualDirection: directReelsScene(style, index, scene.visualDirection) } : {}),
+    }));
   }
   if (carouselPlan) {
     draft.slides = carouselPlan.map(({headline, body, visualDirection}, index) => ({
@@ -599,6 +606,7 @@ export async function createSocialContent(request: Request, dependencies: {
         photo, overlay, ...(sceneVideoClips.get(index) ? { video: sceneVideoClips.get(index) } : {}),
       })),
       fixedOverlay,
+      ...(input.reelsStyle ? { style: input.reelsStyle } : {}),
       pcm: voice.pcm, sampleRate: voice.sampleRate,
       sceneWeights: voice.sceneDurations ?? sceneLines.map(line => line.split(/\s+/).length),
       useReviewedFrames: scheduledEditorial,

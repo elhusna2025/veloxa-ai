@@ -208,3 +208,7 @@ Bedakan contoh, usulan AI, perubahan editor dan satu draf lokal per pengguna, wo
 Tampilkan sebagai pilihan keempat di Content Studio. Semua pilihan memakai VeloxaSelect. Konsep dimulai dari profil bisnis aktif. Bedakan usulan AI yang belum diterapkan, perubahan pengguna, draf lokal per pengguna/workspace/bisnis, dan MP4 sementara. Tampilkan penanda area aman sebelum layar ditambahkan. Sediakan penggeser untuk alternatif keyboard saat memilih titik fokus. Perlihatkan adegan, tujuan, progres dan tombol berhenti selama ekspor. Hasil harus dapat diputar dan diunduh per tujuan. Tidak ada publikasi otomatis.
 
 Di Studio Iklan Sinematik, sediakan pilihan musik latar dan tombol untuk mendengarkan atau menghentikan contoh sebelum menulis naskah. Hentikan contoh saat pilihan berganti, video diputar, produksi dimulai, atau pengguna keluar dari studio. Simpan pilihan musik bersama draf bisnis aktif.
+
+### Gaya visual Reels
+
+Di Facebook & Instagram, pisahkan pemilihan gaya dari jumlah klip Motion AI. Letakkan kartu bergambar di antara gerak visual dan narator. Gunakan dua kolom pada ponsel dan empat kolom pada desktop, tanda centang dan status terpilih. Tampilkan penjelasan gaya aktif dan pratinjau pembuka vertikal atas permintaan. Membuka pratinjau tidak memulai produksi. Kembalikan pilihan ke Langsung saat bisnis berganti.
