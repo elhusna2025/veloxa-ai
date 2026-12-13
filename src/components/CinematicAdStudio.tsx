@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { MonitorPlay, Download, Save, Play, Trash2 } from 'lucide-react';
+import { MonitorPlay, Download, Save, Play, Square, Trash2 } from 'lucide-react';
 import { VeloxaSelect } from './VeloxaSelect';
 import { veloxaApi, signedVeloxaFetch } from '@/lib/veloxa-api-client';
 import type { BrandProfile, BrandVaultAsset } from '@/lib/veloxa-types';
@@ -17,6 +17,7 @@ import {
   scoped,
   shots,
   tones,
+  timing,
   type Brief,
   type Copy,
   type Platform,
@@ -24,6 +25,8 @@ import {
 } from '@/lib/cinematic-ads/plan';
 import { crop, loadMedia, localDraft, photo, type Draft, type Still } from '@/lib/cinematic-ads/draft';
 import { prepare, renderAd } from '@/lib/cinematic-ads/render';
+import { sampleRate } from '@/lib/cinematic/music';
+import { adMusic, defaultMusic, musicStyles } from '@/lib/cinematic-ads/music';
 import { adPlayer } from '@/lib/cinematic-ads/visual';
 
 type Props = {
@@ -160,6 +163,7 @@ function start(brand: BrandProfile): Draft {
     accent: color(brand.accentColorHex, '#ffc14f'),
     speaker: 'Kore',
     tone: 'calm',
+    music: defaultMusic,
     device: 'laptop',
     platform: 'youtube',
   };
@@ -189,6 +193,12 @@ export default function CinematicAdStudio({
   const [incoming, offer] = useState<Blob>(),
     [edges, trim] = useState([0, 0, 0, 0]);
   const [assetId, selectAsset] = useState('');
+  // A saved ad without a music field was composed with the original film score.
+  const music = draft.music ?? 'cinematic';
+  const audio = useRef<AudioContext | null>(null);
+  const [listening, listen] = useState(false);
+  const [musicError, setMusicError] = useState('');
+  const videos = useRef<HTMLDivElement>(null);
   const [preview, show] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -201,7 +211,49 @@ export default function CinematicAdStudio({
   const pass = briefSchema.safeParse(b).success && !!draft.logo && !incoming;
   const issues = rows.length ? audit(rows, b) : [];
   const enabled = pass && rows.length > 0 && !issues.length && !proposal.length;
+  function stopMusic() {
+    const context = audio.current;
+    audio.current = null;
+    if (context) void context.close();
+    listen(false);
+    setMusicError('');
+  }
+  async function sampleMusic() {
+    if (audio.current) return stopMusic();
+    videos.current?.querySelectorAll('video').forEach((v) => v.pause());
+    let context: AudioContext | undefined;
+    try {
+      context = new AudioContext();
+      audio.current = context;
+      listen(true);
+      setMusicError('');
+      await context.resume();
+      if (audio.current !== context) return;
+      const cuts = timing([{ kind: 'opener', screen: 0, line: '', headline: '' }], 15, []).map((r) => r.cut);
+      const duration = 10;
+      const tracks = adMusic(music, cuts, 0, duration);
+      const buffer = context.createBuffer(2, tracks[0].length, sampleRate);
+      tracks.forEach((samples, i) => buffer.copyToChannel(samples, i));
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      const gain = context.createGain();
+      const start = context.currentTime;
+      gain.gain.setValueAtTime(0.55, start);
+      gain.gain.setValueAtTime(0.55, start + duration - 0.45);
+      gain.gain.linearRampToValueAtTime(0, start + duration);
+      source.connect(gain).connect(context.destination);
+      source.onended = () => {
+        if (audio.current === context) stopMusic();
+      };
+      source.start(start);
+    } catch {
+      if (context && context !== audio.current) return;
+      stopMusic();
+      setMusicError('Musik belum bisa diputar. Periksa izin audio browser.');
+    }
+  }
   function clear() {
+    stopMusic();
     urls.current.forEach((u) => URL.revokeObjectURL(u));
     urls.current = [];
     output([]);
@@ -234,6 +286,8 @@ export default function CinematicAdStudio({
   useEffect(
     () => () => {
       abort.current?.abort();
+      if (audio.current) void audio.current.close();
+      audio.current = null;
       urls.current.forEach((u) => URL.revokeObjectURL(u));
       onBusyChange(false);
       onDirtyChange(false);
@@ -255,6 +309,7 @@ export default function CinematicAdStudio({
   }, [key]);
   async function job(message: string, work: (signal: AbortSignal) => Promise<void>) {
     if (abort.current || !ready) return;
+    stopMusic();
     const control = new AbortController();
     abort.current = control;
     lock(true);
@@ -406,6 +461,7 @@ export default function CinematicAdStudio({
               progress(Math.floor((100 * (i + fraction)) / targets.length));
               tell(name + ' · ' + stage);
             },
+            music,
           );
           signal.throwIfAborted();
           const url = URL.createObjectURL(blob);
@@ -504,6 +560,33 @@ export default function CinematicAdStudio({
             Satu draf per bisnis di browser ini. Menyimpan akan mengganti draf sebelumnya. Video perlu diunduh
             terpisah.
           </p>
+        </div>
+        <div className={panel}>
+          <div className={group + ' items-end'}>
+            {choose('Musik latar', music, musicStyles, (value) => edit({ music: value }))}
+            <div>
+              <button type="button" className={secondary} onClick={sampleMusic}>
+                {listening ? <Square size={16} /> : <Play size={16} />}
+                {listening ? 'Hentikan musik' : 'Dengarkan 10 detik'}
+              </button>
+            </div>
+          </div>
+          <p className={help}>
+            {
+              {
+                pop: 'Petikan ceria dan perkusi ringan untuk cerita sehari-hari.',
+                funk: 'Piano elektrik dan bas berirama santai untuk demo produk.',
+                electro: 'Synth dan ketukan cepat untuk promosi singkat.',
+                cinematic: 'Piano dan gesekan senar untuk cerita yang lebih emosional.',
+              }[music]
+            }{' '}
+            Pratinjau musik tidak memakai kuota.
+          </p>
+          {musicError && (
+            <p role="alert" className="text-red-800">
+              {musicError}
+            </p>
+          )}
         </div>
         <div className={panel}>
           <h3 className={title}>Logo & layar aplikasi</h3>
@@ -882,7 +965,7 @@ export default function CinematicAdStudio({
           )}
         </div>
       )}
-      <div className={group}>
+      <div className={group} ref={videos} onPlayCapture={stopMusic}>
         {results.map((r) => (
           <div className={panel} key={r.platform}>
             <h3 className={title}>
@@ -899,7 +982,7 @@ export default function CinematicAdStudio({
               {r.count} adegan · {platforms[r.platform][1]} × {platforms[r.platform][2]} · Puncak audio
               sebelum ekspor {r.peakDb.toFixed(1)} dBFS · Bingkai akhir terdekode
             </p>
-            <a className={secondary} href={r.url} download={b.name + '-' + r.platform + '.mp4'}>
+            <a className={secondary} href={r.url} download={b.name + '-' + r.platform + '-' + music + '.mp4'}>
               <Download size={16} />
               Unduh MP4
             </a>

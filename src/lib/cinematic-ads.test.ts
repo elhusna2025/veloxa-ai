@@ -13,7 +13,9 @@ import {
   fps,
   type Brief,
 } from './cinematic-ads/plan';
-import { prepare } from './cinematic-ads/render';
+import { prepare, mixAdAudio } from './cinematic-ads/render';
+import { adMusic } from './cinematic-ads/music';
+import { score, sampleRate } from './cinematic/music';
 import type { BrandVaultAsset } from './veloxa-types';
 const b: Brief = {
   name: 'Shop',
@@ -101,4 +103,37 @@ test('charts require explicit comparable values, and a focus shot survives a sho
     variant(rows, 15, 60).map((r) => r.kind),
     ['opener', 'focus', 'end'],
   );
+});
+
+test('ad music is distinct, continuous at shot boundaries and compatible with the original score', () => {
+  const brief = { ...b, duration: 15 as const };
+  const rows = timing(story(brief), 15, [2.5, 4, 2]);
+  const cuts = rows.map((r) => r.cut);
+  const fingerprints = new Set<string>();
+  for (const style of ['pop', 'funk', 'electro'] as const) {
+    const all = adMusic(style, cuts, 0, 15 - 5 / fps);
+    fingerprints.add(all[0].slice(4000, 4010).join(','));
+    for (const { cut } of rows) {
+      const tracks = adMusic(style, cuts, cut.start, cut.seconds);
+      const start = Math.round(cut.start * sampleRate);
+      tracks.forEach((track, k) => {
+        assert.equal(track.length, Math.round(cut.seconds * sampleRate));
+        assert.ok(
+          Buffer.from(track.buffer).equals(Buffer.from(all[k].buffer, start * 4, track.byteLength)),
+          style,
+        );
+        assert.ok(track.every((v) => Math.abs(v) < 1));
+        assert.ok(track.some((v) => Math.abs(v) > 0.12));
+      });
+    }
+    assert.ok(Math.abs(all[0].at(-1)!) < 0.001);
+    const voice = new Float32Array(sampleRate).fill(0.12);
+    const spoken = mixAdAudio(rows, rows[0], style, voice);
+    const duringSpeech = Math.round((rows[0].voiceStart + 0.5) * sampleRate);
+    assert.ok(
+      Math.abs(spoken.tracks[0][duringSpeech] - 0.94 * Math.tanh(0.12 + 0.157 * all[0][duringSpeech])) < 1e-6,
+    );
+  }
+  assert.equal(fingerprints.size, 3);
+  assert.deepEqual(adMusic('cinematic', cuts, 0, 0.25), score(cuts, 0, 0.25));
 });

@@ -10,7 +10,8 @@ import {
   type Platform,
   type Scene,
 } from './plan';
-import { sampleRate, score } from '../cinematic/music';
+import { sampleRate } from '../cinematic/music';
+import { adMusic, defaultMusic, type MusicStyle } from './music';
 import { adPlayer } from './visual';
 
 function take(clip: string) {
@@ -24,38 +25,39 @@ function take(clip: string) {
   const gain = Math.min(6, 0.145 / rms);
   return Float32Array.from(data, (s) => (gain * s) / 32768);
 }
-function mix(rows: Timed[], r: Timed, voice?: Float32Array) {
-  const tracks = score(
+export function mixAdAudio(rows: Timed[], r: Timed, style: MusicStyle, voice?: Float32Array) {
+  const tracks = adMusic(
+    style,
     rows.map((s) => s.cut),
     r.cut.start,
     r.cut.seconds,
   );
-  const block = new AudioBuffer({ length: tracks[0].length, sampleRate, numberOfChannels: 2 });
+  const length = tracks[0].length;
   const start = Math.round((r.voiceStart - r.cut.start) * sampleRate);
-  if (voice && start + voice.length * 2 > block.length) throw Error('Narasi melewati batas adegan.');
+  if (voice && start + voice.length * 2 > length) throw Error('Narasi melewati batas adegan.');
   const demo = r.kind === 'demo' || r.kind === 'focus';
   let power = 0,
     peak = 0;
-  for (let i = 0; i < block.length; i++) {
+  for (let i = 0; i < length; i++) {
     const p = (i - start) / 2,
       ix = Math.floor(p);
     const speaking = voice && p >= 0 && p < voice.length;
     const speech = speaking ? (voice[ix] + (voice[ix + 1] ?? 0)) * 0.5 : 0;
     const mono = speaking && p === ix ? voice[ix] : speech;
     const duck = voice ? Math.max(0, Math.min(1, 1 + p / 4200, 1 + (voice.length - p) / 6200)) : 0;
+    const bed = style === 'cinematic' ? 0.61 - 0.455 * duck : 0.48 - 0.323 * duck;
     const t = i / sampleRate - r.cut.seconds * 0.32;
     const click = demo && t >= 0 && t < 0.12 ? 0.084 * Math.sin(5400 * t) * Math.exp(-62 * t) : 0;
     for (let k = 0; k < 2; k++) {
-      const v = 0.94 * Math.tanh(mono + click + tracks[k][i] * (voice ? 0.61 - 0.455 * duck : 0.93));
+      const v = 0.94 * Math.tanh(mono + click + tracks[k][i] * (voice ? bed : 0.93));
       tracks[k][i] = v;
       peak = Math.max(peak, Math.abs(v));
       power += v * v;
     }
   }
-  if (!(peak < 0.96 && power / block.length > 0.00001))
+  if (!(peak < 0.96 && power / length > 0.00001))
     throw Error('Periksa level audio adegan ' + (r.cut.index + 1) + '.');
-  tracks.forEach((track, k) => block.copyToChannel(track, k));
-  return { block, peak };
+  return { tracks, peak };
 }
 export function prepare(
   b: Brief,
@@ -92,6 +94,7 @@ export async function renderAd(
   batch: boolean,
   signal: AbortSignal,
   progress: (n: number, status: string) => void,
+  music: MusicStyle = defaultMusic,
 ) {
   const {
     Output,
@@ -132,9 +135,11 @@ export async function renderAd(
   try {
     for (const [i, row] of rows.entries()) {
       signal.throwIfAborted();
-      const sound = mix(rows, row, voices[i]);
+      const sound = mixAdAudio(rows, row, music, voices[i]);
+      const block = new AudioBuffer({ length: sound.tracks[0].length, sampleRate, numberOfChannels: 2 });
+      sound.tracks.forEach((track, k) => block.copyToChannel(track, k));
       peak = Math.max(peak, sound.peak);
-      await audio.add(sound.block);
+      await audio.add(block);
       for (let j = 0; j < row.frames; j++) {
         signal.throwIfAborted();
         draw(i, j / fps);

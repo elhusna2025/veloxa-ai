@@ -206,3 +206,5 @@ Bedakan contoh, usulan AI, perubahan editor dan satu draf lokal per pengguna, wo
 ### Studio Iklan Sinematik
 
 Tampilkan sebagai pilihan keempat di Content Studio. Semua pilihan memakai VeloxaSelect. Konsep dimulai dari profil bisnis aktif. Bedakan usulan AI yang belum diterapkan, perubahan pengguna, draf lokal per pengguna/workspace/bisnis, dan MP4 sementara. Tampilkan penanda area aman sebelum layar ditambahkan. Sediakan penggeser untuk alternatif keyboard saat memilih titik fokus. Perlihatkan adegan, tujuan, progres dan tombol berhenti selama ekspor. Hasil harus dapat diputar dan diunduh per tujuan. Tidak ada publikasi otomatis.
+
+Di Studio Iklan Sinematik, sediakan pilihan musik latar dan tombol untuk mendengarkan atau menghentikan contoh sebelum menulis naskah. Hentikan contoh saat pilihan berganti, video diputar, produksi dimulai, atau pengguna keluar dari studio. Simpan pilihan musik bersama draf bisnis aktif.

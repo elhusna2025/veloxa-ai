@@ -74,3 +74,5 @@ Dalam mode ekspor mandiri, tata ulang panggung sesuai sisi pendek kanvas pada 16
 Gunakan logo dan cuplikan antarmuka asli yang sudah diperiksa. Potong data privat dari sumber yang dirender sebelum animasi dimulai. Titik fokus menentukan posisi kursor dan pembesaran, sehingga seluruh area yang disimpan masih terlihat saat transisi. Hindari angka rekaan pada grafik. Bedakan simulasi klik dari rekaman aplikasi langsung.
 
 Pertahankan pertanyaan pembuka, demo yang bisa berdiri sendiri dan ajakan di setiap potongan. Gunakan satu pemeran untuk masalah dan hasil. Takar jeda dari panjang rekaman dan turunkan musik di bawah suara narator. Periksa ulang teks, gambar, suara, panjang kedua trek dan bingkai akhir per ukuran. Pengguna tetap menilai ketepatan klaim, keterbacaan dan privasi sebelum distribusi.
+
+Gunakan Pop Ceria sebagai musik awal iklan baru. Sediakan juga Funk Santai, Elektro Semangat, dan Sinematik Emosional. Draf lama tetap memakai musik sinematik awalnya. Pertahankan tempo musik melintasi pergantian adegan dan beri ruang untuk suara narator. Musik iklan dipilih terpisah dari musik film.

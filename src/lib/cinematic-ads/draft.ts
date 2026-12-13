@@ -1,3 +1,4 @@
+import type { MusicStyle } from './music';
 import { type Brief, type Scene, type Focus, type Media, type Voice, type Platform } from './plan';
 export type Still = Focus & { blob: Blob; label: string };
 export type Draft = {
@@ -10,6 +11,7 @@ export type Draft = {
   device: Media['device'];
   speaker: Voice['speaker'] | 'none';
   tone: Voice['tone'];
+  music?: MusicStyle;
   platform: Platform;
 };
 export async function photo(blob: Blob) {
