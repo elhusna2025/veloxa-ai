@@ -26,7 +26,9 @@ export function DawnwrittenReview({ film, title, src, sheet, busy, onDirty, onSa
   const [current, setCurrent] = useState(0);
   const [loop, setLoop] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [recovery, setRecovery] = useState<'idle' | 'retrying' | 'failed'>('idle');
+  const restoreAt = useRef<number | null>(null);
+  const retried = useRef(false);
   const [notes, setNotes] = useState(() => shots.map((_, i) => film.notes?.[i] ?? ''));
   const [copy, setCopy] = useState('');
   const dirty = notes.some((note, i) => note.trim() !== (film.notes?.[i] ?? ''));
@@ -41,6 +43,11 @@ export function DawnwrittenReview({ film, title, src, sheet, busy, onDirty, onSa
     if (row.top < area.top || row.bottom > area.bottom) menu.scrollTop += row.top - area.top - 4;
   }, [current]);
   useEffect(() => { onDirty(dirty); return () => onDirty(false); }, [dirty, onDirty]);
+  useEffect(() => {
+    if (recovery !== 'retrying') return;
+    const timer = setTimeout(() => player.current?.load(), 1000);
+    return () => clearTimeout(timer);
+  }, [recovery]);
   useEffect(() => {
     const video = player.current;
     if (!loop || !video) return;
@@ -65,7 +72,7 @@ export function DawnwrittenReview({ film, title, src, sheet, busy, onDirty, onSa
   }
   function follow() {
     const video = player.current;
-    if (!video || loop || video.seeking) return;
+    if (!video || loop || video.seeking || video.error || restoreAt.current !== null) return;
     const next = shots.findIndex(s => s.at > video.currentTime);
     setCurrent(next === -1 ? shots.length - 1 : Math.max(0, next - 1));
   }
@@ -81,8 +88,26 @@ export function DawnwrittenReview({ film, title, src, sheet, busy, onDirty, onSa
       <div className="min-w-0 space-y-3">
         <video ref={player} controls playsInline preload="metadata" aria-label={title} src={src}
           className="mx-auto aspect-[9/16] max-h-[52vh] w-full max-w-sm rounded-lg bg-neutral-950 object-contain md:max-h-[65vh]"
-          onLoadedMetadata={() => { setLoaded(true); setFailed(false); }}
-          onError={() => { setFailed(true); setLoaded(false); setLoop(false); }}
+          onLoadedMetadata={event => {
+            if (restoreAt.current !== null) event.currentTarget.currentTime = restoreAt.current;
+            else setLoaded(true);
+          }}
+          onCanPlay={event => {
+            const video = event.currentTarget;
+            if (video.error || video.seeking) return;
+            restoreAt.current = null;
+            retried.current = false;
+            setRecovery('idle');
+            setLoaded(true);
+          }}
+          onError={event => {
+            restoreAt.current ??= shot.at;
+            setLoaded(false);
+            setLoop(false);
+            const retry = !retried.current && event.currentTarget.error?.code === MediaError.MEDIA_ERR_NETWORK;
+            retried.current = true;
+            setRecovery(retry ? 'retrying' : 'failed');
+          }}
           onTimeUpdate={follow} onSeeked={follow}
           onEnded={() => {
             if (loop && player.current) {
@@ -90,7 +115,11 @@ export function DawnwrittenReview({ film, title, src, sheet, busy, onDirty, onSa
               void player.current.play().catch(() => setLoop(false));
             }
           }} />
-        {failed && <p role="alert">Video belum dapat dimuat. Buka ulang Studio untuk memperbarui akses.</p>}
+        {recovery === 'retrying' && <p role="status">Memuat ulang adegan…</p>}
+        {recovery === 'failed' && <div className="space-y-2">
+          <p role="alert">Video belum dapat dimuat. Catatan tetap ada di halaman ini.</p>
+          <button type="button" className={button} onClick={() => setRecovery('retrying')}>Coba muat ulang adegan</button>
+        </div>}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-sm font-medium tabular-nums">{time(shot.at)} – {time(end)}</span>
           <button type="button" disabled={!loaded} aria-pressed={loop} className={button}
