@@ -261,7 +261,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
       </>}
     </section> : <>
       {current.filmStyle && current.shortFilm && <VeloxaYouTubeUsage usage={current.aiUsage} sceneCount={0} />}
-      {current.shortFilm ? <DawnwrittenShort key={current.id} production={current} busy={Boolean(busy) || shotDirty} action={action}>
+      {current.shortFilm ? <DawnwrittenShort key={current.id} production={current} media={canPreview ? media : undefined} busy={Boolean(busy) || shotDirty} action={action}>
         {current.state === 'script_review' && current.filmStyle && current.filmPlan ?
           <DawnwrittenEditor key={current.revision} plan={current.filmPlan} style={current.filmStyle} busy={Boolean(busy)} onDirty={setShotDirty}
             save={plan => void run('Menyimpan adegan…', async () => {
