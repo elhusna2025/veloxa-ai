@@ -2,6 +2,8 @@ import type { WorkspaceCatalog } from './veloxa-workspace-copy';
 
 // Indonesian source labels; translations ordered EN, ES, AR, JA, KO.
 export const workspaceCatalog: WorkspaceCatalog = {
+  "Studio Iklan Sinematik": ["Cinematic Ad Studio", "Estudio de anuncios", "استوديو الإعلانات", "広告スタジオ", "광고 스튜디오"],
+  "Demo produk dengan layar asli dan narator.": ["Product demos with real screenshots and voiceover.", "Demos con capturas reales y narración.", "عروض بواجهات حقيقية وتعليق صوتي.", "実際の画面とナレーションで商品を紹介。", "실제 화면과 내레이션으로 제품을 소개합니다."],
   "Studio Sinematik": ["Cinematic Studio", "Estudio cinematográfico", "الاستوديو السينمائي", "シネマスタジオ", "시네마 스튜디오"],
   "Animasi dari naskah untuk video panjang dan pendek.": ["Animate scripts for long and short videos.", "Anima guiones de videos largos y cortos.", "حوّل النصوص إلى رسوم متحركة للفيديوهات الطويلة والقصيرة.", "台本を長編・短編アニメーションに。", "긴 영상과 짧은 영상의 대본을 애니메이션으로 만드세요."],
   "Dasar konten Anda": ["Your content basics", "Lo esencial de tu contenido", "أساسيات محتواك", "コンテンツの基本", "콘텐츠 기본 정보"],

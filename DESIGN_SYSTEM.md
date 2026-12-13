@@ -202,3 +202,7 @@ Selama produksi film dari ide, tampilkan urutan Naskah → Animasi 3D → Musik 
 Di Content Studio, tampilkan Studio Sinematik sesudah Facebook & Instagram dan YouTube Studio. Mode ini berdiri sendiri. Pisahkan pilihan tujuan dan ukuran, kategori, gaya otomatis, serta penggantian visual per adegan. Sediakan pratinjau dengan kontrol suara dan urutan adegan bertanda waktu. Tampilkan penyunting di samping pratinjau pada desktop lebar dan di bawahnya pada ponsel. Tunjukkan ketidaksesuaian gerakan dan data yang belum diisi sebelum ekspor.
 
 Bedakan contoh, usulan AI, perubahan editor dan satu draf lokal per pengguna, workspace dan bisnis. Menyalin teks produksi tidak mengubah sumbernya. Beri tahu bahwa ekspor MP4 berlangsung di perangkat, memerlukan tab terbuka, dan penerbitan terpisah. Hitung kemajuan dari frame yang diteruskan ke encoder. Nyatakan berkas siap hanya setelah penggabungan selesai.
+
+### Studio Iklan Sinematik
+
+Tampilkan sebagai pilihan keempat di Content Studio. Semua pilihan memakai VeloxaSelect. Konsep dimulai dari profil bisnis aktif. Bedakan usulan AI yang belum diterapkan, perubahan pengguna, draf lokal per pengguna/workspace/bisnis, dan MP4 sementara. Tampilkan penanda area aman sebelum layar ditambahkan. Sediakan penggeser untuk alternatif keyboard saat memilih titik fokus. Perlihatkan adegan, tujuan, progres dan tombol berhenti selama ekspor. Hasil harus dapat diputar dan diunduh per tujuan. Tidak ada publikasi otomatis.

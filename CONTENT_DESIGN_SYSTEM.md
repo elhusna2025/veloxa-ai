@@ -68,3 +68,9 @@ Uji render asli memakai font bundel, bounds dan overflow, kontras foto terang, s
 ## Studio Sinematik
 
 Dalam mode ekspor mandiri, tata ulang panggung sesuai sisi pendek kanvas pada 16:9, 9:16, 4:5 dan 1:1. Gunakan teks naskah, angka dan penanda lokasi dari editor. Peta berupa skema rute. Pertahankan dua identitas tokoh di semua adegan karakter. Selaraskan gestur, nada dan efek suara dengan peristiwa. Sisakan waktu untuk membaca, larutkan visual tanpa menumpuk dua teks, dan akhiri dengan pelemahan gambar dan musik. Ekspor memakai 24 fps dan musik stereo tanpa narator. Aturan empat adegan Reels standar tetap berlaku di studio sosial.
+
+## Iklan aplikasi sinematik
+
+Gunakan logo dan cuplikan antarmuka asli yang sudah diperiksa. Potong data privat dari sumber yang dirender sebelum animasi dimulai. Titik fokus menentukan posisi kursor dan pembesaran, sehingga seluruh area yang disimpan masih terlihat saat transisi. Hindari angka rekaan pada grafik. Bedakan simulasi klik dari rekaman aplikasi langsung.
+
+Pertahankan pertanyaan pembuka, demo yang bisa berdiri sendiri dan ajakan di setiap potongan. Gunakan satu pemeran untuk masalah dan hasil. Takar jeda dari panjang rekaman dan turunkan musik di bawah suara narator. Periksa ulang teks, gambar, suara, panjang kedua trek dan bingkai akhir per ukuran. Pengguna tetap menilai ketepatan klaim, keterbacaan dan privasi sebelum distribusi.

@@ -92,6 +92,7 @@ const VeloxaBrandWorkspace = dynamic(() => import('@/components/VeloxaBrandWorks
 const VeloxaBusinessSchedule = dynamic(() => import('@/components/VeloxaBusinessSchedule').then(m => m.VeloxaBusinessSchedule));
 const VeloxaBusinessAds = dynamic(() => import('@/components/VeloxaBusinessAds').then(m => m.VeloxaBusinessAds));
 const VeloxaStudioComposer = dynamic(() => import('@/components/VeloxaStudioComposer').then(m => m.VeloxaStudioComposer));
+const CinematicAdStudio = dynamic(() => import('@/components/CinematicAdStudio'));
 const CinematicStudio = dynamic(() => import('@/components/CinematicStudio'));
 const VeloxaYouTubeStudio = dynamic(() => import('@/components/VeloxaYouTubeProductionStudio').then(m => m.VeloxaYouTubeProductionStudio));
 const PublishReviewDialog = dynamic(() => import('@/components/PublishReviewDialog'));
@@ -152,7 +153,7 @@ export default function VeloxaAiPlatformPage() {
   const [youtubeDirty, setYoutubeDirty] = useState(false);
   const [adsDirty, setAdsDirty] = useState(false);
   const [studioPlanDirty, setStudioPlanDirty] = useState(false);
-  const [studioMode, setStudioMode] = useState<'social' | 'youtube' | 'cinematic'>('social');
+  const [studioMode, setStudioMode] = useState<'social' | 'youtube' | 'cinematic' | 'commercial'>('social');
   const [uploadReturn, setUploadReturn] = useState<{ workspaceId: string; businessId: string; status: 'authorized' | 'failed' } | null>(null);
   const [adsSourceDraft,setAdsSourceDraft]=useState<ContentDraft|undefined>();
   const activeBusiness:BusinessContext=businesses.find(item=>item.id===activeBusinessId)||{id:PRIMARY_BUSINESS,revision:0,brand:workspaceBrand,connectionIds:[],schedule:{connectionIds:[],timesWib:['08:00','19:00'],days:[...BUSINESS_DAYS]}};
@@ -553,11 +554,11 @@ export default function VeloxaAiPlatformPage() {
 
   const canLeaveYouTubeStudio = () => {
     if (youtubeBusy) {
-      setStatusBanner(studioMode === 'cinematic' ? 'Tunggu proses film selesai atau batalkan ekspor.' : 'Tunggu proses YouTube selesai sebelum berpindah.');
+      setStatusBanner((studioMode === 'cinematic' || studioMode === 'commercial') ? 'Tunggu proses film selesai atau batalkan ekspor.' : 'Tunggu proses YouTube selesai sebelum berpindah.');
       return false;
     }
     if (youtubeDirty) {
-      setStatusBanner(studioMode === 'cinematic' ? 'Simpan draf film atau batalkan perubahan sebelum berpindah.' : 'Tinjau atau buang isian unggahan YouTube sebelum berpindah.');
+      setStatusBanner((studioMode === 'cinematic' || studioMode === 'commercial') ? 'Simpan draf film atau batalkan perubahan sebelum berpindah.' : 'Tinjau atau buang isian unggahan YouTube sebelum berpindah.');
       return false;
     }
     return true;
@@ -582,7 +583,7 @@ export default function VeloxaAiPlatformPage() {
     setActiveTab(tab);
     return true;
   };
-  const changeStudioMode = (mode: 'social' | 'youtube' | 'cinematic') => {
+  const changeStudioMode = (mode: 'social' | 'youtube' | 'cinematic' | 'commercial') => {
     if (mode === studioMode) return true;
     if (!canLeaveYouTubeStudio()) return false;
     if (studioPlanDirty) {
@@ -609,7 +610,7 @@ export default function VeloxaAiPlatformPage() {
   };
   const businessLocked = isWorkspaceLoading || isCreatingContent || Boolean(publishingDraftId) || businessSaving || profileDirty || profileBusy || youtubeBusy || youtubeDirty || studioDirty || adsDirty;
   const hasUnsavedWorkspaceWork = Boolean(
-    authUser && (profileDirty || youtubeDirty || (studioMode === 'cinematic' && youtubeBusy) || adsDirty || studioDirty || isCreatingContent || businessSaving || Boolean(publishingDraftId)),
+    authUser && (profileDirty || youtubeDirty || ((studioMode === 'cinematic' || studioMode === 'commercial') && youtubeBusy) || adsDirty || studioDirty || isCreatingContent || businessSaving || Boolean(publishingDraftId)),
   );
   useEffect(() => {
     if (!hasUnsavedWorkspaceWork) return;
@@ -890,7 +891,11 @@ export default function VeloxaAiPlatformPage() {
               {activeTab === 'studio' && (
                 <div className="min-w-0 space-y-6">
                   <VeloxaStudioModePicker value={studioMode} onChange={changeStudioMode} busy={youtubeBusy || isCreatingContent || businessSaving || Boolean(publishingDraftId)} />
-                  {studioMode === 'cinematic' ? (
+                  {studioMode === 'commercial' ? (
+                    <CinematicAdStudio key={JSON.stringify([authUser.uid,brand.workspaceId,activeBusinessId])}
+                      uid={authUser.uid} brand={brand} businessId={activeBusinessId} assets={vaultAssets}
+                      ready={businessesReady && !isWorkspaceLoading} onBusyChange={setYoutubeBusy} onDirtyChange={setYoutubeDirty} />
+                  ) : studioMode === 'cinematic' ? (
                     <CinematicStudio key={JSON.stringify([authUser.uid,brand.workspaceId,activeBusinessId])}
                       uid={authUser.uid} workspaceId={brand.workspaceId} businessId={activeBusinessId}
                       businessName={brand.businessName} ready={businessesReady && !isWorkspaceLoading}
