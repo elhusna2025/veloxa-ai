@@ -2,6 +2,8 @@ import type { WorkspaceCatalog } from './veloxa-workspace-copy';
 
 // Indonesian source labels; translations ordered EN, ES, AR, JA, KO.
 export const workspaceCatalog: WorkspaceCatalog = {
+  "Studio Sinematik": ["Cinematic Studio", "Estudio cinematográfico", "الاستوديو السينمائي", "シネマスタジオ", "시네마 스튜디오"],
+  "Animasi dari naskah untuk video panjang dan pendek.": ["Animate scripts for long and short videos.", "Anima guiones de videos largos y cortos.", "حوّل النصوص إلى رسوم متحركة للفيديوهات الطويلة والقصيرة.", "台本を長編・短編アニメーションに。", "긴 영상과 짧은 영상의 대본을 애니메이션으로 만드세요."],
   "Dasar konten Anda": ["Your content basics", "Lo esencial de tu contenido", "أساسيات محتواك", "コンテンツの基本", "콘텐츠 기본 정보"],
   "Kenalkan bisnis Anda.": ["Introduce your business.", "Presenta tu negocio.", "عرّف بنشاطك التجاري.", "ビジネスを紹介しましょう。", "비즈니스를 소개하세요."],
   "Profil membentuk naskah dan caption. Unggah foto di Foto & referensi, lalu pilih yang ingin dipadukan di Studio.": ["Your profile shapes scripts and captions. Upload photos in Photos & references, then choose what to combine in Studio.", "Tu perfil da forma a los guiones y pies de foto. Sube fotos en Fotos y referencias y luego elige cuáles combinar en Studio.", "يساعد ملفك الشخصي في إعداد النصوص والتعليقات التوضيحية. ارفع الصور في الصور والمراجع، ثم اختر ما تريد دمجه في Studio.", "プロフィールをもとに台本やキャプションが作成されます。「写真と参考資料」に写真をアップロードし、Studioで組み合わせる写真を選びましょう。", "프로필은 스크립트와 캡션 작성에 활용됩니다. 사진 및 참고 자료에 사진을 업로드한 다음 Studio에서 함께 사용할 사진을 선택하세요."],
