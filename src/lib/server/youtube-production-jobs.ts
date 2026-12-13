@@ -1,3 +1,6 @@
+import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-story';
+import { planDawnwrittenFilm } from './youtube-production-agent';
+import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
 import { animationName, completeAnimation, type AnimationPack } from './youtube-animation';
 import { withYouTubeUsage } from './youtube-production-usage';
@@ -55,7 +58,7 @@ const blockRef = (ref: Ref, index: number) => ref.collection('blocks').doc(Strin
 const sceneRef = (ref: Ref, index: number) => ref.collection('scenes').doc(String(index).padStart(4, '0'));
 type Dependencies = {
   authorize?: typeof requireWorkspace; allowWorkspace?: (workspaceId: string) => boolean; models?: typeof resolveAdminModels;
-  reserve?: typeof reserveGenerationAttempt; plan?: typeof planYouTubeVideo; script?: typeof writeYouTubeBlock; suggest?: typeof suggestYouTubeScriptRevision;
+  filmPlan?: typeof planDawnwrittenFilm; reserve?: typeof reserveGenerationAttempt; plan?: typeof planYouTubeVideo; script?: typeof writeYouTubeBlock; suggest?: typeof suggestYouTubeScriptRevision;
 };
 async function save(ref: Ref, name: string, bytes: Buffer, contentType: string) {
   await object(ref, name).save(bytes, { resumable: false, timeout: 30_000, metadata: { contentType, cacheControl: 'private, no-store' } });
@@ -69,6 +72,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
   const scripts = await ref.collection('blocks').orderBy('index').get();
   return { ...(job.thumbnailSubmitted ? { thumbnailSubmitted: true } : {}), ...(job.thumbnails ? { thumbnails: job.thumbnails } : {}), ...(job.aiUsage ? { aiUsage: job.aiUsage } : {}), id: job.id, revision: job.revision, settings: job.settings, state: job.state,
     ...(job.scriptSource ? { scriptSource: job.scriptSource } : {}), ...(job.outline ? { outline: job.outline } : {}), blocks: scripts.docs.map(doc => doc.data() as YouTubeScriptBlock),
+    ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
     ...(job.animation3d ? { animation3d: true } : {}),
     ...(job.state === 'script_review' && completeAnimation(job.animationPack, job.sceneCounts) ? { animationAvailable: true } : {}),
@@ -169,7 +173,10 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
     }
     if (!rawId) {
       const context = await access(request, deps);
-      const input = z.object({ id: z.uuid(), channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).nullable().optional(), settings: youtubeProductionSettings, scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
+      const input = z.object({ id: z.uuid(), channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).nullable().optional(), settings: youtubeProductionSettings, filmStyle: filmStyleSchema.optional(), scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
+      if (input.filmStyle && (input.channelId !== dawnwrittenChannelId || !input.settings.language ||
+          input.settings.kind !== 'short' || input.settings.characters.length || input.scriptText || input.settings.genre !== 'fiction'))
+        throw new ApiError(400, 'Pilih film fiksi satu menit di channel Dawnwritten.');
       if (new Set(input.settings.characters.map(actor => actor.id)).size !== input.settings.characters.length) throw new ApiError(400, 'ID karakter harus unik.');
       let imported: YouTubeScriptBlock[] | undefined;
       if (input.scriptText !== undefined) {
@@ -207,11 +214,11 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         if (input.channelId !== undefined && input.settings.language) {
           const connection = (await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId))).data();
           if ((connection?.channelId ?? null) !== input.channelId) throw new ApiError(409, 'Channel tujuan berubah. Muat ulang Studio sebelum menyimpan.');
-          tx.set(channelLanguageRef(context, input.channelId), { language: input.settings.language, voice: input.settings.voice });
+          if (!input.filmStyle) tx.set(channelLanguageRef(context, input.channelId), { language: input.settings.language, voice: input.settings.voice });
         }
         const now = Date.now();
         const job: Job = { id: input.id, workspaceId: context.workspaceId, businessId: context.businessId, ownerUid: context.actor.user.uid,
-          brand: business.brand, settings: input.settings, models, narrativeComposition: true, aiUsage: { partial: false, stages: {} }, fingerprint, revision: 1, state: 'planning',
+          ...(input.filmStyle ? { filmStyle: input.filmStyle } : {}), brand: business.brand, settings: input.settings, models, narrativeComposition: true, aiUsage: { partial: false, stages: {} }, fingerprint, revision: 1, state: 'planning',
           scriptIndex: 0, portraitIndex: 0, imageIndex: 0, audioIndex: 0, renderIndex: 0, totalFrames: 0, sceneCounts: [],
           completedScenes: 0, createdAt: now, updatedAt: now, nextRunAt: now, attempts: 0, lease: null };
         if (imported) {
@@ -238,6 +245,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('review_translation'), revision: z.number().int(), index: z.number().int().min(0).max(119) }).strict(),
       z.object({ action: z.literal('thumbnail'), slot: z.union([z.literal(0), z.literal(1)]), expected: z.uuid().nullable(), note: z.string().trim().max(1000) }).strict(),
       z.object({ action: z.literal('select_thumbnail'), id: z.uuid() }).strict(),
+      z.strictObject({ action: z.literal('edit_film'), revision: z.number().int(), plan: filmPlanSchema }),
       z.object({ action: z.literal('save_shot_notes'), revision: z.number().int(),
         notes: z.array(z.string().trim().max(250)).min(1).max(60) }).strict(),
       z.object({ action: z.literal('process') }).strict(),
@@ -247,7 +255,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('edit'), revision: z.number().int(), index: z.number().int().min(0).max(119), block: youtubeBlockSchemaForEdit() }).strict(),
       z.object({ action: z.literal('revise_character'), revision: z.number().int(), characterId: z.string().regex(/^actor_[1-5]$/), appearance: z.string().trim().min(15).max(1000), voice: youtubeVoiceSchema, delivery: z.string().trim().max(500), confirmed: z.literal(true) }).strict(),
     ]).parse(await readJson(request));
-    if (job.shortFilm && !['save_shot_notes', 'approve_film', 'process', 'stop', 'resume', 'retry_now'].includes(input.action))
+    if ((job.shortFilm || job.filmStyle) && !['edit_film', 'save_shot_notes', 'approve_film', 'process', 'stop', 'resume', 'retry_now'].includes(input.action))
       throw new ApiError(409, 'Film pendek memakai paket adegan dan musik yang sudah ditinjau.');
     if (input.action === 'opening_sample' || input.action === 'review_translation') {
       if (job.state !== 'script_review' || input.revision !== job.revision) throw new ApiError(409, 'Muat ulang naskah tersimpan sebelum meninjaunya.');
@@ -385,6 +393,12 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       }
       if (current.revision !== input.revision || current.lease && current.lease.until > Date.now()) throw new ApiError(409, 'Produksi sedang berubah. Muat status terbaru.');
       const patch: Partial<Job> = { revision: current.revision + 1, updatedAt: Date.now(), attempts: 0, message: '', retryAt: 0 };
+      if (input.action === 'edit_film') {
+        if (!current.filmStyle || !current.filmPlan || current.state !== 'script_review' || current.renderIndex || current.shortTracks)
+          throw new ApiError(409, 'Adegan hanya dapat diubah sebelum produksi film otomatis.');
+        tx.update(ref, { ...patch, ...storyboard(input.plan) });
+        return;
+      }
       if (input.action === 'save_shot_notes') {
         if (!current.shortFilm || !['ready', 'script_review'].includes(current.state) ||
             input.notes.length !== current.shortFilm.shots.length)
@@ -394,7 +408,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         return;
       }
       if (input.action === 'approve_film') {
-        if (!current.shortFilm || !current.shortTracks || current.settings.kind !== 'short' || current.state !== 'script_review')
+        if (!current.shortFilm || (!current.shortTracks && !(current.filmStyle && current.filmPlan)) || current.settings.kind !== 'short' || current.state !== 'script_review')
           throw new ApiError(409, 'Paket film pendek belum siap.');
         const connection = await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId));
         if (connection.data()?.channelId !== dawnwrittenChannelId) throw new ApiError(409, 'Periksa kembali channel Dawnwritten.');
@@ -500,10 +514,28 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
   let nextSpeakingRate: number | undefined;
   try {
     if (job.shortFilm) {
-      if (!job.shortTracks || job.settings.kind !== 'short' || job.state !== 'producing')
+      if (job.settings.kind !== 'short' || job.state !== 'producing')
         throw new ApiError(409, 'Periksa paket film pendek sebelum melanjutkan.');
-      const [picture, score] = await Promise.all([bytes(ref, 'picture.mp4', 96 * 1024 ** 2), bytes(ref, 'score.wav')]);
-      const final = await mixShort(picture, score, job.shortTracks, job.shortFilm.seconds);
+      let final: Buffer;
+      let shortFilm = job.shortFilm;
+      if (job.filmStyle && job.filmPlan) {
+        const plan = filmPlanSchema.parse(job.filmPlan);
+        const name = (index: number) => 'film-' + index + '.mp4';
+        if (job.renderIndex < plan.shots.length) {
+          const clip = await renderFilmShot(plan, job.filmStyle, job.renderIndex);
+          await save(ref, name(job.renderIndex), clip, 'video/mp4');
+          await commit(ref, leaseId, { renderIndex: job.renderIndex + 1 });
+          return;
+        }
+        const result = await finishFilm(plan, job.filmStyle, i => bytes(ref, name(i)));
+        final = result.final;
+        shortFilm = { ...shortFilm, review: result.review };
+        await save(ref, 'shots.jpg', result.sheet, 'image/jpeg');
+      } else {
+        if (!job.shortTracks) throw new ApiError(409, 'Paket film pendek belum siap.');
+        const [picture, score] = await Promise.all([bytes(ref, 'picture.mp4', 96 * 1024 ** 2), bytes(ref, 'score.wav')]);
+        final = await mixShort(picture, score, job.shortTracks, job.shortFilm.seconds);
+      }
       const file = object(ref, 'final.mp4');
       // A retry or a stopped worker must never overwrite an already verified master.
       try {
@@ -513,7 +545,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const [metadata] = await file.getMetadata();
       if (metadata.metadata?.pack !== job.fingerprint || !metadata.generation || Number(metadata.size) !== final.length)
         throw new ApiError(409, 'Hasil film tidak sesuai dengan paket yang ditinjau.');
-      await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: job.shortFilm.seconds,
+      await commit(ref, leaseId, { state: 'ready', shortFilm, nextRunAt: idle, durationSeconds: job.shortFilm.seconds,
         videoBytes: final.length, sourceGeneration: String(metadata.generation), totalFrames: job.shortFilm.seconds * 24,
         renderIndex: job.shortFilm.shots.length });
       return;
@@ -536,6 +568,11 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const ws = (await workspace.get()).data()!;
       await (deps.reserve ?? reserveGenerationAttempt)(workspace, workspace.id, effectiveWorkspacePlan(ws), workspace.collection('youtube_production_quotas').doc(job.id));
       if (job.importQuotaPending) { await commit(ref, leaseId, { importQuotaPending: false }); return; }
+      if (job.filmStyle) {
+        const plan = await (deps.filmPlan ?? planDawnwrittenFilm)(job.settings, job.filmStyle, job.models.scriptModel);
+        await commit(ref, leaseId, { ...storyboard(filmPlanSchema.parse(plan)), scriptIndex: 1, state: 'script_review', nextRunAt: idle });
+        return;
+      }
       const outline = await (deps.plan ?? planYouTubeVideo)(job.settings, job.brand, job.models.scriptModel);
       await commit(ref, leaseId, { outline, state: 'scripting' }); return;
     }
@@ -705,7 +742,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     await commit(ref, leaseId, { state: 'ready', nextRunAt: idle, durationSeconds: finalFrames / 25, videoBytes: size, sourceGeneration: String(metadata.generation) });
     await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
-    const phase = job.shortFilm ? 'merge' : job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
+    const phase = job.filmPlan && job.renderIndex < job.filmPlan.shots.length ? 'render' : job.shortFilm ? 'merge' : job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
       : job.timedLongForm && job.audioIndex < job.settings.minutes ? 'audio' : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
     const raw = error as { code?: unknown; status?: unknown; name?: unknown; message?: unknown };
     const code = raw.message === 'Foto perlu ruang teks yang lebih tenang. Adegan ini akan diperbaiki.' ? 'photo_layout'

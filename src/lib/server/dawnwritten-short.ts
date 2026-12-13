@@ -8,7 +8,7 @@ import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { z } from 'zod';
 import { resolveYouTubeProbe } from './youtube-ffprobe';
 
-export const dawnwrittenChannelId = 'UCHTF6shon-AlcxPVT6-xUVw';
+export { dawnwrittenChannelId } from '../dawnwritten-story';
 export const shortPlan = z.object({
   title: z.string().trim().min(8).max(100),
   description: z.string().trim().min(1).max(4000),

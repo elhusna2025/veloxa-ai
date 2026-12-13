@@ -2,6 +2,8 @@ import { productionStageLabel, type YouTubeProduction } from '@/lib/youtube-prod
 
 export function shortStatus(job: YouTubeProduction) {
   if (job.shortFilm && job.state === 'script_review') return 'Siap ditinjau';
+  if (job.filmPlan && job.shortFilm && job.state === 'producing' && job.completedScenes < job.shortFilm.shots.length)
+    return 'Menganimasikan adegan ' + (job.completedScenes + 1) + ' dari ' + job.shortFilm.shots.length;
   if (job.shortFilm && job.state === 'producing') return 'Menggabungkan animasi dan musik';
   return productionStageLabel[job.state];
 }
@@ -39,6 +41,8 @@ export function DawnwrittenShort({ production, busy, action, children }: Props) 
     <div className="flex flex-wrap gap-3">
       {review && <button type="button" className="veloxa-button-primary min-h-11 disabled:opacity-50" disabled={busy}
         onClick={() => action('approve_film')}>Produksi film pendek 3D</button>}
+      {review && production.filmPlan && <button type="button" className="veloxa-button-secondary min-h-11" disabled={busy}
+        onClick={() => action('stop')}>Tunda draf</button>}
       {(state === 'attention' || state === 'cancelled') && <button type="button" className="veloxa-button-primary min-h-11" disabled={busy}
         onClick={() => action('resume')}>Lanjutkan produksi</button>}
       {state === 'producing' && <>

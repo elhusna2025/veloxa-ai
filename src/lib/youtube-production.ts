@@ -61,6 +61,8 @@ export type YouTubeUsageSummary = { partial: boolean; stages: Partial<Record<'sc
   calls: number; usd: number; unpriced: number; input: number; output: number; characters: number;
 }>> };
 export type YouTubeProduction = {
+  filmStyle?: import('./dawnwritten-story').FilmStyle;
+  filmPlan?: import('./dawnwritten-story').FilmPlan;
   shortFilm?: {
     seconds: number;
     shots: { at: number; label: string }[];

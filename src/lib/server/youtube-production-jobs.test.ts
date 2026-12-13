@@ -450,3 +450,43 @@ test('short review notes are versioned, validated and never replace approved med
   f.store.rows.set(ref.path, { ...fixtureJob, state: 'script_review' });
   assert.equal((await save(5, ['New idea', ''])).status, 200);
 });
+
+test('Dawnwritten automation is channel scoped, editable and gated before the first frame', async () => {
+  const f = fixture();
+  const { dawnwrittenChannelId, filmPlanSchema } = await import('../dawnwritten-story');
+  const connection = f.workspaceRef.collection('private_youtube_connections').doc('primary');
+  const input = { id:f.id, channelId:dawnwrittenChannelId, filmStyle:'rain',
+    settings:{kind:'short',minutes:1,language:'en-US',genre:'fiction',voice:'achird',topic:'The Last Letter'} };
+  const create = () => youtubeProductionApi(f.request(input),undefined,f.deps);
+  assert.equal((await create()).status,409);
+  f.store.rows.set(connection.path,{channelId:dawnwrittenChannelId});
+  assert.equal((await create()).status,200);
+  const ref=f.jobRef() as unknown as FirebaseFirestore.DocumentReference;
+  const plan=filmPlanSchema.parse({title:'The Last Letter',description:'A message arrives after a long wait.',
+    lead:{name:'Mia',skin:'brown',hair:'bun',outfit:'blue'},partner:{name:'Jo',skin:'bronze',hair:'silver',outfit:'plum'},
+    shots:Array.from({length:10},(_,i)=>({actor:'lead',place:'window',camera:'medium',action:'lift',mood:'hope',prop:'letter',caption:String(i)}))});
+  assert.equal(filmPlanSchema.safeParse({...plan,shots:plan.shots.slice(1)}).success,false);
+  assert.equal(filmPlanSchema.safeParse({...plan,lead:{...plan.lead,url:'https://example.org'}}).success,false);
+  await runYouTubeProductionStep(ref,{reserve:async()=>({mode:'standard',day:'2026-12-13',used:1,dailyLimit:3}),filmPlan:async()=>plan});
+  const saved=(await f.jobRef().get()).data()!;
+  assert.equal(saved.state,'script_review');
+  assert.equal(saved.renderIndex,0);
+  assert.equal((await f.action({action:'approve_script',confirmed:true,revision:2})).status,409);
+  plan.shots[0].caption='The letter came back.';
+  const edited=await f.action({action:'edit_film',revision:2,plan});
+  assert.equal(edited.status,200);
+  const body=(await edited.json()).production;
+  assert.equal(body.shortFilm.shots[0].label,plan.shots[0].caption);
+  assert.equal(body.shortFilm.shots[9].at,54);
+  assert.equal(body.shortFilm.seconds,60);
+  const approve=(revision:number)=>f.action({action:'approve_film',revision,confirmed:true});
+  assert.equal((await approve(2)).status,409);
+  f.store.rows.set(connection.path,{channelId:'other'});
+  assert.equal((await approve(3)).status,409);
+  f.store.rows.set(connection.path,{channelId:dawnwrittenChannelId});
+  assert.equal((await approve(3)).status,200);
+  assert.equal((await f.action({action:'edit_film',revision:4,plan})).status,409);
+  assert.equal((await f.action({action:'stop',revision:4,confirmed:true})).status,200);
+  const resumed=await f.action({action:'resume',revision:5,confirmed:true});
+  assert.equal((await resumed.json()).production.state,'producing');
+});

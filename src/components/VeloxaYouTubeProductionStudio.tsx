@@ -1,4 +1,6 @@
 'use client';
+import { dawnwrittenChannelId, filmStyles, type FilmStyle } from '@/lib/dawnwritten-story';
+import { DawnwrittenEditor } from './DawnwrittenEditor';
 import { scriptSections } from '../lib/youtube-script-sections';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VeloxaSelect } from './VeloxaSelect';
@@ -33,6 +35,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   const [maxMinutes, setMaxMinutes] = useState<number>(MAX_YOUTUBE_VIDEO_MINUTES);
   const [sample, setSample] = useState('');
   const [translations, setTranslations] = useState<Record<number, string[]>>({});
+  const [filmStyle, setFilmStyle] = useState<FilmStyle | null>(null);
   const [ownScript, setOwnScript] = useState(false);
   const [scriptText, setScriptText] = useState('');
   const preview = useMemo(() => {
@@ -42,7 +45,8 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
       return { minutes: blocks.length, error: settings.kind === 'short' && blocks.length > 1 ? 'Pilih Video YouTube untuk naskah lebih dari satu menit.' : '' };
     } catch (failure) { return { minutes: 0, error: (failure as Error).message }; }
   }, [ownScript, scriptText, settings.kind, settings.characters]);
-  const formSettings = ownScript ? { ...settings, topic: settings.topic.trim() || 'Naskah pribadi', minutes: preview.minutes } : settings;
+  const formSettings = filmStyle ? { ...defaults, kind: 'short' as const, genre: 'fiction' as const, language: settings.language,
+    topic: settings.topic, voice: settings.voice, delivery: '' } : ownScript ? { ...settings, topic: settings.topic.trim() || 'Naskah pribadi', minutes: preview.minutes } : settings;
   const [productions, setProductions] = useState<YouTubeProduction[]>([]), [selected, setSelected] = useState<string | null>(null);
   const [editing, setEditing] = useState<YouTubeScriptBlock | null>(null);
   const [revisionNote, setRevisionNote] = useState('');
@@ -65,7 +69,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
     return [item, ...items.filter(saved => saved.id !== item.id)].sort((a, b) => b.createdAt - a.createdAt);
   }), []);
   useEffect(() => { onBusyChange(Boolean(busy)); return () => onBusyChange(false); }, [busy, onBusyChange]);
-  const dirty = Boolean(editing) || Boolean(actorEdit) || thumbnailDirty || publishDirty || shotDirty || !selected && Boolean(scriptText) || !selected && JSON.stringify(settings) !== JSON.stringify(formDefaults);
+  const dirty = Boolean(editing) || Boolean(actorEdit) || thumbnailDirty || publishDirty || shotDirty || !selected && Boolean(scriptText || filmStyle) || !selected && JSON.stringify(settings) !== JSON.stringify(formDefaults);
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   useEffect(() => {
     if (loading || selected || !focusNewVideo.current) return;
@@ -77,7 +81,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
     const controller = new AbortController(); if (!props.ready) return;
     setLoading(true);
     void veloxaApi<{ productions: YouTubeProduction[]; maxMinutes?: number; defaults?: { channelId: string | null; language: YouTubeLanguage; voice: YouTubeProductionSettings['voice'] | null } }>(endpoint(), { signal: controller.signal, redirect: 'error' })
-      .then(result => { if (!controller.signal.aborted) { setScriptText(''); setOwnScript(false); setProductions(result.productions); setSelected(result.productions[0]?.id ?? null); const language = result.defaults?.language ?? 'id-ID';
+      .then(result => { if (!controller.signal.aborted) { setFilmStyle(null); setShotDirty(false); setScriptText(''); setOwnScript(false); setProductions(result.productions); setSelected(result.productions[0]?.id ?? null); const language = result.defaults?.language ?? 'id-ID';
         const initial = { ...defaults, language, delivery: youtubeDeliveryDefaults[language], voice: result.defaults?.voice ?? (language === 'en-US' ? 'achird' : result.productions[0]?.settings.voice ?? defaults.voice) };
         setChannelId(result.defaults?.channelId ?? null); setMaxMinutes(typeof result.maxMinutes === 'number' && result.maxMinutes >= 1 ? result.maxMinutes : MAX_YOUTUBE_VIDEO_MINUTES); setFormDefaults(initial); setSettings(initial); } })
       .catch(failure => { if (!controller.signal.aborted) setError(failure.message); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
@@ -131,12 +135,12 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   }
   function create() { void run(ownScript ? 'Menyimpan naskah…' : 'Menyimpan rencana…', async () => {
     const parsed = youtubeProductionSettings.parse(formSettings);
-    const payload = { channelId, settings: parsed, ...(ownScript ? { scriptText } : {}) };
+    const payload = { channelId, settings: parsed, ...(filmStyle ? { filmStyle } : ownScript ? { scriptText } : {}) };
     const body = JSON.stringify(payload);
     if (!pending.current || pending.current.body !== body) pending.current = { id: crypto.randomUUID(), body };
     const result = await veloxaApi<{ production: YouTubeProduction }>(endpoint(), { method: 'POST', body: JSON.stringify({ id: pending.current.id, ...payload }), redirect: 'error' });
     apply(result.production); setSelected(result.production.id); const next = { ...defaults, language: parsed.language, delivery: youtubeDeliveryDefaults[parsed.language ?? 'id-ID'], voice: parsed.voice };
-    setFormDefaults(next); setSettings(next); pending.current = null; setScriptText(''); setOwnScript(false);
+    setFormDefaults(next); setSettings(next); pending.current = null; setFilmStyle(null); setScriptText(''); setOwnScript(false);
   }); }
   function action(value: 'approve_film' | 'approve_3d' | 'approve_script' | 'approve_characters' | 'stop' | 'resume' | 'retry_now') { if (!current) return; void run('Menyimpan pilihan…', async () => {
     const result = await veloxaApi<{ production: YouTubeProduction }>(endpoint(current.id), { method: 'POST', body: JSON.stringify({ action: value, revision: current.revision, confirmed: true }), redirect: 'error' }); apply(result.production);
@@ -205,7 +209,26 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-base text-red-800">{error}</p>}
     {loading ? <p role="status" className={panel}>Memuat produksi tersimpan…</p> : !current ? <section className={panel}>
       <div className="space-y-2"><h3 ref={newVideoHeading} tabIndex={-1} className="scroll-mt-24 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-[#a92e5d]">Buat video baru</h3><p className="text-base text-neutral-600">Pilih format video dan sumber naskah Anda.</p></div>
-      <div role="group" aria-label="Jenis video" className="grid gap-3 sm:grid-cols-2">{(['short', 'video'] as const).map(kind => <button type="button" key={kind} aria-pressed={settings.kind === kind} onClick={() => setSettings(value => ({ ...value, kind, minutes: kind === 'short' ? 1 : Math.min(15, maxMinutes) }))} className={`${secondary} text-start ${settings.kind === kind ? 'border-[#bd416e] bg-[#faf2f5] text-[#682943]' : ''}`}>{kind === 'short' ? 'YouTube Shorts · 9:16' : 'Video YouTube · 16:9'}</button>)}</div>
+      <div role="group" aria-label="Jenis video" className={channelId === dawnwrittenChannelId ? 'grid gap-3 md:grid-cols-3' : 'grid gap-3 sm:grid-cols-2'}>{(['short', 'video'] as const).map(kind => <button type="button" key={kind} aria-pressed={!filmStyle && settings.kind === kind} onClick={() => { setFilmStyle(null); setSettings(value => ({ ...value, kind, minutes: kind === 'short' ? 1 : Math.min(15, maxMinutes) })); }} className={`${secondary} text-start ${!filmStyle && settings.kind === kind ? 'border-[#bd416e] bg-[#faf2f5] text-[#682943]' : ''}`}>{kind === 'short' ? 'YouTube Shorts · 9:16' : 'Video YouTube · 16:9'}</button>)}
+        {channelId === dawnwrittenChannelId && <button type="button" aria-pressed={Boolean(filmStyle)} className={secondary + (filmStyle ? ' border-[#bd416e] bg-[#faf2f5] text-[#682943]' : '')}
+          onClick={() => setFilmStyle(filmStyle ?? 'rain')}>Film pendek 3D · 9:16</button>}
+      </div>
+      {filmStyle ? <>
+        <p className="text-base text-neutral-600">Fiksi orisinal · 60 detik · 10 adegan · Musik dan efek suara tanpa narator</p>
+        <Label title="Ide cerita"><textarea className={field} rows={4} maxLength={4000} value={settings.topic}
+          placeholder="Contoh: Seorang penjual bunga menemukan surat ibunya di antara halaman buku lama."
+          onChange={e => setSettings({ ...settings, topic: e.target.value })} /></Label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Label title="Suasana visual"><VeloxaSelect aria-label="Suasana visual" value={filmStyle} onValueChange={v => setFilmStyle(v as FilmStyle)}>
+            {Object.entries(filmStyles).map(([id,label]) => <option key={id} value={id}>{label}</option>)}
+          </VeloxaSelect></Label>
+          <Label title="Bahasa teks film"><VeloxaSelect aria-label="Bahasa teks film" value={settings.language ?? 'en-US'} onValueChange={v => setSettings({ ...settings, language: v as YouTubeLanguage })}>
+            {youtubeLanguages.map(v => <option key={v} value={v}>{youtubeLanguageLabels[v]}</option>)}
+          </VeloxaSelect></Label>
+        </div>
+        <p className="rounded-lg bg-[#faf2f5] p-4 text-[#682943]">AI menyusun cerita untuk dua tokoh dengan pilihan latar dapur, toko, jendela kota, dan taman. Anda bisa mengedit setiap adegan sebelum animasi dibuat.</p>
+        <button type="button" className={primary} disabled={Boolean(busy) || !props.ready || !youtubeProductionSettings.safeParse(formSettings).success} onClick={create}>{busy || 'Susun adegan dengan AI'}</button>
+      </> : <>
       <fieldset className="space-y-2"><legend className="text-sm font-medium">Sumber naskah</legend>
         <div className="grid gap-3 sm:grid-cols-2">{['Susun dari topik', 'Tempel naskah sendiri'].map((label, index) =>
           <button key={label} type="button" aria-pressed={ownScript === Boolean(index)} onClick={() => setOwnScript(Boolean(index))}
@@ -235,12 +258,22 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
       <Label title="Pembawaan narator"><textarea rows={2} maxLength={800} value={settings.delivery} onChange={event => setSettings(value => ({ ...value, delivery: event.target.value }))} className={field} /></Label>
       <div className="space-y-4 border-t pt-5"><h3 className="text-lg font-semibold">Pemeran (opsional)</h3><p className="text-sm text-neutral-600">Satu gambar acuan dan suara tetap untuk setiap karakter. Maksimal lima pemeran.</p>{settings.characters.map((actor, index) => <fieldset key={actor.id} className="min-w-0 space-y-3 rounded-lg border p-4"><legend className="px-1 text-sm font-semibold">Karakter {index + 1}</legend><Label title="Nama"><input className={field} maxLength={60} value={actor.name} onChange={event => character(actor.id, { name: event.target.value })} /></Label><Label title="Ciri wajah, rambut, usia dan pakaian"><textarea rows={3} className={field} value={actor.appearance} maxLength={1000} onChange={event => character(actor.id, { appearance: event.target.value })} /></Label><Label title="Suara tetap">{voiceSelect(actor.voice, voice => character(actor.id, { voice }), `Suara karakter ${index + 1}`)}</Label><Label title="Gaya bicara"><textarea rows={2} className={field} value={actor.delivery} maxLength={500} onChange={event => character(actor.id, { delivery: event.target.value })} /></Label><button type="button" className={secondary} onClick={() => setSettings(value => ({ ...value, characters: value.characters.filter(item => item.id !== actor.id) }))}>Hapus karakter {index + 1}</button></fieldset>)}<button type="button" disabled={settings.characters.length >= 5} className={secondary} onClick={() => { const id = [1, 2, 3, 4, 5].find(i => !settings.characters.some(actor => actor.id === `actor_${i}`))!; setSettings(value => ({ ...value, characters: [...value.characters, { id: `actor_${id}`, name: '', appearance: '', voice: youtubeVoices[id], delivery: '' }] })); }}>Tambah karakter</button></div>
       <p className="rounded-lg bg-[#faf2f5] p-4 text-base text-[#682943]">{ownScript ? 'Tinjau dan edit naskah setelah disimpan. Untuk produksi, siapkan 105–125 kata per menit.' : `Target ${resources.minutes} menit · jumlah gambar mengikuti isi naskah · sekitar ${resources.minWords.toLocaleString('id-ID')}–${resources.maxWords.toLocaleString('id-ID')} kata.`} Gambar dan suara dibuat setelah naskah ditinjau.</p><p className="text-sm text-neutral-600">Suara menggunakan AI. Pilihan suara dan pembawaan belum meniru rekaman suara pribadi.</p><button type="button" className={primary} disabled={Boolean(busy) || !props.ready || Boolean(preview.error) || !youtubeProductionSettings.safeParse(formSettings).success} onClick={create}>{busy || (ownScript ? 'Simpan untuk ditinjau' : 'Susun naskah dengan AI')}</button>
+      </>}
     </section> : <>
+      {current.filmStyle && current.shortFilm && <VeloxaYouTubeUsage usage={current.aiUsage} sceneCount={0} />}
       {current.shortFilm ? <DawnwrittenShort key={current.id} production={current} busy={Boolean(busy) || shotDirty} action={action}>
-        {current.state === 'script_review' && film?.review ? reviewFilm ?? <p role="status">Menyiapkan pratinjau privat…</p> : null}
+        {current.state === 'script_review' && current.filmStyle && current.filmPlan ?
+          <DawnwrittenEditor key={current.revision} plan={current.filmPlan} style={current.filmStyle} busy={Boolean(busy)} onDirty={setShotDirty}
+            save={plan => void run('Menyimpan adegan…', async () => {
+              const result = await veloxaApi<{ production: YouTubeProduction }>(endpoint(current.id), { method: 'POST',
+                body: JSON.stringify({ action: 'edit_film', revision: current.revision, plan }), redirect: 'error' });
+              apply(result.production); setShotDirty(false);
+            })} /> :
+          current.state === 'script_review' && film?.review ? reviewFilm ?? <p role="status">Menyiapkan pratinjau privat…</p> : null}
       </DawnwrittenShort> :
       <section className={panel}><p className="text-sm font-medium text-[#a92e5d]">{productionStageLabel[current.state]}</p><h3 className="text-xl font-semibold">{current.outline?.title || current.settings.topic}</h3><p>{youtubeLanguageLabels[current.settings.language ?? 'id-ID']} · {current.settings.minutes} menit · {current.settings.kind === 'short' ? '9:16' : '16:9'}{current.settings.genre && current.settings.genre !== 'auto' && ` · ${youtubeGenreLabels[current.settings.genre]}`}</p>
-        <VeloxaYouTubeProgress production={current} />
+        {current.filmStyle ? <p role="status">{current.message || (current.state === 'planning' ? 'Menyusun cerita dan 10 adegan film pendek 3D…' : productionStageLabel[current.state])}</p> :
+          <VeloxaYouTubeProgress production={current} />}
         <VeloxaYouTubeUsage usage={current.aiUsage} sceneCount={current.animation3d || current.settings.characters.length ? 0 : sceneCount} />
         {(current.state === 'attention' || current.state === 'cancelled') && <button disabled={Boolean(busy)} className={primary} onClick={() => action('resume')}>Lanjutkan produksi yang sama</button>}
         {viewer && <VeloxaYouTubeSceneGallery key={current.id} production={current} media={media} />}
