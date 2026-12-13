@@ -426,3 +426,27 @@ test('Dawnwritten Shorts require a private pack and the correct channel, without
   const resumed = await f.action({ ...request, revision: 3, action: 'resume' });
   assert.equal((await resumed.json()).production.state, 'producing');
 });
+
+test('short review notes are versioned, validated and never replace approved media', async () => {
+  const f = fixture();
+  await f.create();
+  const save = (revision: number, notes: string[]) => f.action({ action: 'save_shot_notes', notes, revision });
+  assert.equal((await save(1, ['wrong production'])).status, 409);
+  const ref = f.jobRef();
+  const shortFilm = { seconds: 10, shots: [{ at: 0, label: 'Shop' }, { at: 4, label: 'Smile' }] };
+  const fixtureJob = { ...(await ref.get()).data(), shortFilm, state: 'ready', nextRunAt: Number.MAX_SAFE_INTEGER,
+    durationSeconds: 10, sourceGeneration: '12345', videoBytes: 98765, revision: 5 };
+  f.store.rows.set(ref.path, fixtureJob);
+  assert.equal((await save(5, ['only one'])).status, 409);
+  assert.equal((await save(5, ['x'.repeat(251), ''])).status, 400);
+  const response = await save(5, ['', '  Hold this shot  ']);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).production.shortFilm.notes, ['', 'Hold this shot']);
+  assert.equal((await save(5, ['old tab', ''])).status, 409);
+  const saved = (await ref.get()).data()!;
+  assert.deepEqual(saved, { ...fixtureJob, revision: 6, updatedAt: saved.updatedAt, shortFilm: { ...shortFilm, notes: ['', 'Hold this shot'] } });
+  f.store.rows.set(ref.path, { ...fixtureJob, state: 'producing' });
+  assert.equal((await save(5, ['', ''])).status, 409);
+  f.store.rows.set(ref.path, { ...fixtureJob, state: 'script_review' });
+  assert.equal((await save(5, ['New idea', ''])).status, 200);
+});

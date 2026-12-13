@@ -9,10 +9,11 @@ export function shortStatus(job: YouTubeProduction) {
 type Props = {
   production: YouTubeProduction;
   busy: boolean;
+  children?: React.ReactNode;
   action: (name: 'approve_film' | 'resume' | 'retry_now' | 'stop') => void;
 };
 
-export function DawnwrittenShort({ production, busy, action }: Props) {
+export function DawnwrittenShort({ production, busy, action, children }: Props) {
   const { shortFilm, state, outline, message, progress } = production;
   if (!shortFilm) return null;
   const review = state === 'script_review';
@@ -22,14 +23,14 @@ export function DawnwrittenShort({ production, busy, action }: Props) {
       <h3 className="break-words text-xl font-semibold">{outline?.title}</h3>
       <p>{shortFilm.seconds} detik · 9:16 · {shortFilm.shots.length} adegan · Stereo</p>
     </header>
-    <details open={review} className="border-y py-3">
+    {children ?? (state !== 'ready' && <details open={review} className="border-y py-3">
       <summary className="min-h-11 cursor-pointer py-2 font-medium">Urutan adegan</summary>
       <ol className="space-y-2 py-2">{shortFilm.shots.map(shot =>
         <li key={shot.at} className="flex gap-4">
           <span className="shrink-0 tabular-nums text-neutral-600">00:{String(Math.floor(shot.at)).padStart(2, '0')}</span>
           <span className="min-w-0 break-words">{shot.label}</span>
         </li>)}</ol>
-    </details>
+    </details>)}
     <div role="status" className="space-y-2">
       <p className="font-medium">{shortStatus(production)}</p>
       {review && <p>Veloxa akan menggabungkan animasi 3D dengan musik dan efek suara asli. Film tanpa narator ini tetap privat sampai Anda memilih untuk menerbitkannya.</p>}

@@ -89,3 +89,11 @@ node --import tsx "$S/prepare.ts" "$ROOT" "$S/first-order.json" "$WORKSPACE" "$B
 Buka **YouTube Studio → Produksi tersimpan**, pilih film dan tekan **Produksi film pendek 3D** untuk merakit MP4. Pengiriman ke YouTube memerlukan langkah terpisah. Mengimpor paket identik lagi tidak membuat salinan produksi.
 
 Untuk cerita baru, siapkan adegan 3D, gerakan, musik, teks dan manifest tersendiri. Mengubah JSON saja tidak membuat animasi. Gunakan picture.mp4 tanpa audio (H.264, 720 × 1280, 24 fps, maksimal 96 MiB) dan rain.wav berisi seluruh musik dan efek stereo (WAV PCM16 standar tanpa metadata, 44,1 atau 48 kHz, maksimal 20 MiB). Keduanya harus berdurasi sama, 1–60 detik bulat. Manifest berisi judul dan deskripsi Inggris, durasi dalam detik, gainDb dari -12 hingga 0 dan daftar adegan berurutan mulai detik nol. Jangan mengunggah kode Python ataupun menjalankan kode pengguna di server.
+
+### Tinjauan film pendek
+
+Perintah prepare.ts tanpa flag juga membuat review-small.mp4 (360 × 640, audio dari hasil tinjauan), shots.jpg, dan shot-review.json. Simpan bersama sumber privat. Periksa semua potongan sebelum --attach. Studio menyajikan pratinjau ringan saat draf dan master asli setelah produksi. Catatan tiap adegan disimpan tersendiri dan dapat disalin beserta waktu untuk revisi manual. Mengubah catatan tidak merender ulang video.
+
+Pemeriksaan lokal membandingkan lima sampel tiap potongan pada resolusi 72 × 128, termasuk urutan terbalik. Indikasi pengulangan atau minim gerak perlu ditinjau, terutama pada kilas balik. Periksa wajah, makna adegan, serta kesinambungan emosi secara manual. Studio menandai volume di luar -20 hingga -12 LUFS atau puncak di atas -0,5 dBTP.
+
+Untuk melengkapi tinjauan film yang sudah selesai, gunakan --add-review sebagai pengganti --attach dengan paket asli dan laporan hasil pemeriksaan. Hanya gambar kecil dan laporan yang ditambahkan ke film dengan sidik berkas, channel dan pemilik yang cocok. Master, catatan dan status publikasi tetap tersimpan.

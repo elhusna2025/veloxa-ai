@@ -238,6 +238,8 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('review_translation'), revision: z.number().int(), index: z.number().int().min(0).max(119) }).strict(),
       z.object({ action: z.literal('thumbnail'), slot: z.union([z.literal(0), z.literal(1)]), expected: z.uuid().nullable(), note: z.string().trim().max(1000) }).strict(),
       z.object({ action: z.literal('select_thumbnail'), id: z.uuid() }).strict(),
+      z.object({ action: z.literal('save_shot_notes'), revision: z.number().int(),
+        notes: z.array(z.string().trim().max(250)).min(1).max(60) }).strict(),
       z.object({ action: z.literal('process') }).strict(),
       z.object({ action: z.enum(['approve_film', 'approve_3d', 'approve_script', 'approve_characters', 'stop', 'resume', 'retry_now']), revision: z.number().int(), confirmed: z.literal(true) }).strict(),
       z.object({ action: z.literal('suggest_edit'), revision: z.number().int(), index: z.number().int().min(0).max(119),
@@ -245,7 +247,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('edit'), revision: z.number().int(), index: z.number().int().min(0).max(119), block: youtubeBlockSchemaForEdit() }).strict(),
       z.object({ action: z.literal('revise_character'), revision: z.number().int(), characterId: z.string().regex(/^actor_[1-5]$/), appearance: z.string().trim().min(15).max(1000), voice: youtubeVoiceSchema, delivery: z.string().trim().max(500), confirmed: z.literal(true) }).strict(),
     ]).parse(await readJson(request));
-    if (job.shortFilm && !['approve_film', 'process', 'stop', 'resume', 'retry_now'].includes(input.action))
+    if (job.shortFilm && !['save_shot_notes', 'approve_film', 'process', 'stop', 'resume', 'retry_now'].includes(input.action))
       throw new ApiError(409, 'Film pendek memakai paket adegan dan musik yang sudah ditinjau.');
     if (input.action === 'opening_sample' || input.action === 'review_translation') {
       if (job.state !== 'script_review' || input.revision !== job.revision) throw new ApiError(409, 'Muat ulang naskah tersimpan sebelum meninjaunya.');
@@ -383,6 +385,14 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       }
       if (current.revision !== input.revision || current.lease && current.lease.until > Date.now()) throw new ApiError(409, 'Produksi sedang berubah. Muat status terbaru.');
       const patch: Partial<Job> = { revision: current.revision + 1, updatedAt: Date.now(), attempts: 0, message: '', retryAt: 0 };
+      if (input.action === 'save_shot_notes') {
+        if (!current.shortFilm || !['ready', 'script_review'].includes(current.state) ||
+            input.notes.length !== current.shortFilm.shots.length)
+          throw new ApiError(409, 'Catatan tidak cocok dengan film yang sedang ditinjau.');
+        tx.update(ref, { shortFilm: { ...current.shortFilm, notes: input.notes },
+          revision: current.revision + 1, updatedAt: Date.now() });
+        return;
+      }
       if (input.action === 'approve_film') {
         if (!current.shortFilm || !current.shortTracks || current.settings.kind !== 'short' || current.state !== 'script_review')
           throw new ApiError(409, 'Paket film pendek belum siap.');

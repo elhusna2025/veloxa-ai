@@ -61,7 +61,12 @@ export type YouTubeUsageSummary = { partial: boolean; stages: Partial<Record<'sc
   calls: number; usd: number; unpriced: number; input: number; output: number; characters: number;
 }>> };
 export type YouTubeProduction = {
-  shortFilm?: { seconds: number; shots: { at: number; label: string }[] };
+  shortFilm?: {
+    seconds: number;
+    shots: { at: number; label: string }[];
+    notes?: string[];
+    review?: { loudness: number; peak: number; warnings: string[] };
+  };
   thumbnailSubmitted?: boolean;
   thumbnails?: { options: (string | null)[]; selected: string | null };
   aiUsage?: YouTubeUsageSummary;
