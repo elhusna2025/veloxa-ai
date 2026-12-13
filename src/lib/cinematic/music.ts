@@ -8,17 +8,23 @@ const chords = {
   light: [36, 43, 52, 55, 62, 67],
   bright: [41, 48, 53, 57, 60, 65],
 };
-// One bounded block per cut. The previous harmony resolves underneath the next attack.
-export function score(cut: Cut, previous?: Cut, last = false) {
-  const { seconds: d, index, mood, style, action } = cut;
-  const n = d * sampleRate,
-    a = new Float32Array(n),
-    b = new Float32Array(n),
-    tau = 2 * Math.PI;
-  let seed = index + 11;
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 2147483648 - 1;
+// Render any window on one continuous sample clock. Include the dry signal
+// needed by the longest stereo delay, even after seeking into the film.
+const echoFrames = 12761;
+const barSeconds = 6;
+export function score(cuts: readonly Cut[], startSecond: number, seconds: number) {
+  const endCut = cuts[cuts.length - 1];
+  const total = endCut.start + endCut.seconds;
+  const first = Math.round(startSecond * sampleRate) - echoFrames;
+  const n = Math.round(seconds * sampleRate) + echoFrames;
+  const a = new Float32Array(n),
+    b = new Float32Array(n);
+  const tau = 2 * Math.PI;
+  // Indexed noise keeps overlapping note attacks identical in adjacent windows.
+  function noise(i: number) {
+    let x = Math.imul(i ^ (i >>> 16), 0x45d9f3b);
+    x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+    return (x ^ (x >>> 16)) / 2147483648;
   }
   function note(
     at: number,
@@ -28,7 +34,7 @@ export function score(cut: Cut, previous?: Cut, last = false) {
     pan: number,
     voice: 'strings' | 'piano' | 'glass' | 'beat' = 'piano',
   ) {
-    const start = Math.round(at * sampleRate),
+    const start = Math.round(at * sampleRate) - first,
       stop = Math.min(n, start + Math.round(span * sampleRate)),
       omega = tau * 440 * 2 ** ((key - 69) / 12);
     for (let i = Math.max(start, 0); i < stop; i++) {
@@ -51,28 +57,33 @@ export function score(cut: Cut, previous?: Cut, last = false) {
             0.37 * Math.sin(x * 1.0019) +
             Math.exp(-t * 0.93) *
               (0.43 * Math.sin(x * 2.0003) + 0.18 * Math.sin(3.002 * x) + 0.06 * Math.sin(5.01 * x)) +
-            0.045 * random() * Math.exp(-t * 67)) *
+            0.045 * noise(i + first) * Math.exp(-t * 67)) *
           Math.exp(-t * 0.84);
-      q *= volume * Math.min(1, t * 172, (span - t) * 4);
+      q *= volume * Math.min(1, t * (voice === 'piano' ? 80 : 172), (span - t) * 4);
       a[i] += q * (1 - pan);
       b[i] += q * (1 + pan);
     }
   }
-  const chord = chords[mood],
-    soft = mood === 'sad' || mood === 'tense';
-  if (previous)
-    chords[previous.mood].slice(1, 4).forEach((key, i) => note(-1.5, key, 0.039, 2.94, (i - 1) * 0.41, 'strings'));
-  const touch = style === 'acting' && action === 'touch',
-    give = style === 'acting' && action === 'give';
-  const delay = touch ? d * 0.43 : 0;
-  for (let bar = 0; bar < d - delay; bar += 6) {
-    const at = delay + bar;
+  // Phrases stay in tempo even across short or irregularly timed shots.
+  // The outgoing strings sustain under the next chord for over three seconds.
+  const end = startSecond + seconds;
+  const firstBar = Math.max(0, Math.floor((first / sampleRate - 10) / barSeconds));
+  let scene = 0;
+  for (let index = firstBar; index * barSeconds < end; index++) {
+    const at = index * barSeconds;
+    while (scene + 1 < cuts.length && cuts[scene + 1].start <= at) scene++;
+    const cut = cuts[scene];
+    const mood = cut.mood,
+      chord = chords[mood];
+    const soft = mood === 'sad' || mood === 'tense';
+    const touch = cut.style === 'acting' && cut.action === 'touch';
+    const last = at + barSeconds >= total;
     chord
       .slice(0, 5)
       .forEach((key, i) =>
-        note(at + i * 0.062, key, soft ? 0.048 : 0.059, Math.min(6.8, d - at + 0.7), (i - 2) * 0.26, 'strings'),
+        note(at + i * 0.062, key, (soft ? 0.043 : 0.052) * (touch ? 0.7 : 1), 9.6, (i - 2) * 0.26, 'strings'),
       );
-    note(at + 0.03, chord[0], 0.146, 4, 0.06);
+    if (!touch) note(at + 0.03, chord[0], 0.125, 4.8, 0.06);
     const phrase = last
       ? [5, 4, 3, 2]
       : soft
@@ -86,45 +97,69 @@ export function score(cut: Cut, previous?: Cut, last = false) {
           ? [2, 3, 4, 5, 4, 3]
           : [2, 4, 3, 5, 4];
     phrase.forEach((key, i) => {
-      if ((i === 3 && mood === 'sad') || (index === 2 && i === 1)) return;
+      if ((touch && i < 3) || (i === 3 && mood === 'sad') || (index === 2 && i === 1)) return;
       note(
         at + [0.11, 0.91, 1.69, 3.03, 3.81, 4.6][i],
         chord[key] + ((i === 4 && !soft) || (i === 0 && index % 3 === 2) ? 12 : 0),
-        0.128 - i * 0.009,
-        4,
+        0.121 - i * 0.008,
+        4.7,
         ((i % 3) - 1) * 0.22,
       );
     });
     if (mood === 'tense') for (let i = 0; i < 4; i++) note(at + i * 1.5, 33, 0.116, 1, 0.02, 'beat');
   }
-  if (give || style === 'product' || (style === 'shop' && mood === 'bright')) {
-    const at = give ? d * 0.57 : d * 0.29;
-    note(at, 87, 0.056, 0.93, 0.27, 'glass');
-    note(at + 0.096, 81, 0.026, 0.8, -0.15, 'glass');
+  // Foley stays locked to the actual gesture, independently of the score.
+  for (const cut of cuts) {
+    const { seconds: d, start, style, action, mood } = cut;
+    if (start >= end) break;
+    if (start + d + 3.5 <= first / sampleRate) continue;
+    const give = style === 'acting' && action === 'give';
+    if (give || style === 'product' || (style === 'shop' && mood === 'bright')) {
+      const at = start + (give ? d * 0.57 : d * 0.29);
+      note(at, 87, 0.056, 0.93, 0.27, 'glass');
+      note(at + 0.096, 81, 0.026, 0.8, -0.15, 'glass');
+    }
+    if (style === 'map') note(start + d * 0.87, 79, 0.053, 1, 0.36, 'glass');
+    if (style === 'acting' && action === 'touch') note(start + d * 0.437, 81, 0.085, 3.5, 0.23);
   }
-  if (style === 'map') note(d * 0.87, 79, 0.053, 1, 0.36, 'glass');
-  if (last) note(d * 0.66, chord[0] + 24, 0.11, d * 0.34, -0.16);
-  if (touch) note(d * 0.437, 81, 0.085, 3.5, 0.23);
+  const closing = Math.min(2.04, total * 0.34);
+  note(total - closing, chords[endCut.mood][0] + 24, 0.11, closing, -0.16);
+
+  // Read the unprocessed taps in reverse to avoid feeding the output back
+  // into itself. A window boundary therefore cannot reset the reverb.
+  for (let i = n - 1; i >= echoFrames; i--) {
+    a[i] += 0.23 * b[i - 11033] + 0.13 * a[i - 5119];
+    b[i] += 0.24 * a[i - echoFrames] + 0.12 * b[i - 4871];
+  }
   let air = 0;
+  scene = 0;
   for (let i = 0; i < n; i++) {
-    const t = i / sampleRate,
-      v = t / d;
-    air = 0.94 * air + 0.06 * random();
+    air = 0.94 * air + 0.06 * noise(first + i);
+    if (i < echoFrames) continue;
+    const t = (first + i) / sampleRate;
+    while (scene + 1 < cuts.length && cuts[scene + 1].start <= t) scene++;
+    const { start, seconds: d, style, action } = cuts[scene];
+    const local = t - start,
+      v = local / d;
+    const touch = style === 'acting' && action === 'touch';
+    const give = style === 'acting' && action === 'give';
     const rustle = touch || give ? Math.exp(-(((v - (touch ? 0.36 : 0.49)) * 19) ** 2)) : 0;
     const wash = style === 'city' || style === 'map' ? Math.sin(v * Math.PI) ** 6 : 0;
-    const noise = air * (0.026 + rustle * 0.18 + wash * 0.21 + (style === 'rain' ? 0.2 : 0));
-    if (i > 12761) {
-      a[i] += 0.19 * b[i - 11033] + 0.11 * a[i - 5119];
-      b[i] += 0.2 * a[i - 12761] + 0.1 * b[i - 4871];
-    }
-    const env = ease(t / 0.012) * ease((d - t) / (last ? 1.68 : 0.09));
-    a[i] = 0.89 * env * Math.tanh((a[i] + noise) * 1.69);
-    b[i] = 0.89 * env * Math.tanh((b[i] + noise) * 1.69);
+    const rain = style === 'rain' ? ease(Math.min(local, d - local) / 0.65) : 0;
+    const room = air * (0.026 + rustle * 0.18 + wash * 0.21 + rain * 0.2);
+    const env = 0.89 * ease(t / 0.012) * ease((total - t) / 1.68);
+    a[i] = env * Math.tanh((a[i] + room) * 1.69);
+    b[i] = env * Math.tanh((b[i] + room) * 1.69);
   }
-  return [a, b];
+  return [a.subarray(echoFrames), b.subarray(echoFrames)];
 }
-export function soundtrack(cut: Cut, previous?: Cut, last = false) {
-  const buffer = new AudioBuffer({ length: cut.seconds * sampleRate, sampleRate, numberOfChannels: 2 });
-  score(cut, previous, last).forEach((data, i) => buffer.copyToChannel(data, i));
+
+export function soundtrack(cuts: readonly Cut[], start: number, seconds: number) {
+  const buffer = new AudioBuffer({
+    length: Math.round(seconds * sampleRate),
+    sampleRate,
+    numberOfChannels: 2,
+  });
+  score(cuts, start, seconds).forEach((data, i) => buffer.copyToChannel(data, i));
   return buffer;
 }

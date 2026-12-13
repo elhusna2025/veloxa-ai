@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 import { formats, stamp, duration, type Cut, type Film } from '@/lib/cinematic/director';
 import { player } from '@/lib/cinematic/frame';
-import { soundtrack } from '@/lib/cinematic/music';
+import { sampleRate } from '@/lib/cinematic/music';
 export function CinematicPreview({
   film,
   cuts,
@@ -19,7 +19,8 @@ export function CinematicPreview({
     context = useRef<AudioContext | null>(null);
   const [playing, setPlaying] = useState(false),
     [position, setPosition] = useState(cuts[selected].start),
-    [warning, setWarning] = useState('');
+    [warning, setWarning] = useState(''),
+    [preparing, setPreparing] = useState(false);
   const [, w, h] = formats[film.format],
     total = duration(film);
   const origin = useRef(0);
@@ -42,35 +43,102 @@ export function CinematicPreview({
     const canvas = ref.current!;
     const draw = player(canvas.getContext('2d', { alpha: false })!, film, cuts);
     if (still !== null) {
+      setPreparing(false);
       const cut = locate(still);
       // Present a representative still when a cut is selected.
       draw(cut, still === cut.start ? cut.seconds * 0.56 : Math.max(0, still - cut.start));
       return;
     }
-    const audio = context.current!,
-      at = origin.current;
+    const audio = context.current!;
+    const originFrame = Math.round(origin.current * sampleRate);
+    const finalFrame = total * sampleRate;
+    const sounds = new Set<AudioBufferSourceNode>();
+    const queued: AudioBuffer[] = [];
+    const requestedAt = audio.currentTime;
+    let preload = 4;
+    setPreparing(true);
     let frame = 0,
       latest = -1;
-    const begin = audio.currentTime + 0.12;
-    const sounds: AudioBufferSourceNode[] = [];
-    let next = locate(at).index;
+    let begin: number | undefined;
+    let next = originFrame,
+      pending = false;
+    const failed = () => {
+      setPlaying(false);
+      setWarning('Musik pratinjau tidak dapat dimuat. Coba putar kembali.');
+    };
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('../lib/cinematic/music.worker.ts', import.meta.url));
+    } catch {
+      failed();
+      return;
+    }
+    worker.onerror = failed;
+    function prepare() {
+      if (pending || next >= finalFrame) return;
+      pending = true;
+      worker.postMessage({
+        cuts: next === originFrame ? cuts : undefined,
+        first: next,
+        frames: Math.min(sampleRate * 2, finalFrame - next),
+      });
+    }
+    worker.onmessage = ({
+      data,
+    }: MessageEvent<{
+      first: number;
+      left: Float32Array<ArrayBuffer>;
+      right: Float32Array<ArrayBuffer>;
+    }>) => {
+      const { first, left, right } = data;
+      const buffer = audio.createBuffer(2, left.length, sampleRate);
+      buffer.copyToChannel(left, 0);
+      buffer.copyToChannel(right, 1);
+      queued.push(buffer);
+      next = first + left.length;
+      pending = false;
+      // On a busy device wait for one more block before starting the clock.
+      if (first === originFrame && audio.currentTime - requestedAt > 1) preload = 6;
+      if (begin === undefined && next < Math.min(finalFrame, originFrame + preload * sampleRate)) {
+        prepare();
+        return;
+      }
+      const initial = begin === undefined;
+      begin ??= audio.currentTime + 0.08;
+      for (const block of queued) {
+        const source = audio.createBufferSource();
+        source.buffer = block;
+        source.connect(audio.destination);
+        sounds.add(source);
+        source.onended = () => {
+          sounds.delete(source);
+          source.disconnect();
+        };
+        // Never skip notes if the device temporarily falls behind.
+        const elapsed = (scheduled - originFrame) / sampleRate;
+        if (begin + elapsed < audio.currentTime) begin = audio.currentTime + 0.04 - elapsed;
+        source.start(begin + elapsed);
+        scheduled += block.length;
+      }
+      queued.length = 0;
+      if (initial) {
+        setPreparing(false);
+        tick();
+      }
+    };
+    let scheduled = originFrame;
     function tick() {
-      const time = at + Math.max(0, audio.currentTime - begin);
+      if (begin === undefined) return;
+      const time = Math.min(
+        scheduled / sampleRate,
+        originFrame / sampleRate + Math.max(0, audio.currentTime - begin),
+      );
       if (time >= total) {
         setPlaying(false);
         setPosition(0);
         return;
       }
-      if (next < cuts.length && cuts[next].start < time + 1) {
-        const clip = cuts[next],
-          source = audio.createBufferSource();
-        source.buffer = soundtrack(clip, cuts[next - 1], next === cuts.length - 1);
-        source.connect(audio.destination);
-        source.start(begin + Math.max(0, clip.start - at), Math.max(0, at - clip.start));
-        sounds.push(source);
-        next++;
-        if (sounds.length > 3) sounds.shift()?.disconnect();
-      }
+      if (next / sampleRate < time + preload + 2) prepare();
       if (Math.floor(time * 24) !== latest) {
         latest = Math.floor(time * 24);
         const cut = locate(time);
@@ -83,8 +151,9 @@ export function CinematicPreview({
       if (document.hidden) setPlaying(false);
     };
     document.addEventListener('visibilitychange', hide);
-    tick();
+    prepare();
     return () => {
+      worker.terminate();
       document.removeEventListener('visibilitychange', hide);
       cancelAnimationFrame(frame);
       sounds.forEach((s) => {
@@ -100,7 +169,8 @@ export function CinematicPreview({
       return;
     }
     try {
-      context.current ??= new AudioContext();
+      setWarning('');
+      context.current ??= new AudioContext({ sampleRate });
       await context.current.resume();
       origin.current = position;
       setPlaying(true);
@@ -159,6 +229,11 @@ export function CinematicPreview({
           {stamp(position)} / {stamp(total)}
         </span>
       </div>
+      {preparing && (
+        <p role="status" className="text-sm text-neutral-600">
+          Menyiapkan musik…
+        </p>
+      )}
       {warning && <p role="alert">{warning}</p>}
     </div>
   );

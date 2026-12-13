@@ -53,7 +53,7 @@ export async function encode(
     try {
       for (const cut of cuts) {
         signal.throwIfAborted();
-        const block = soundtrack(cut, cuts[cut.index - 1], cut.index === cuts.length - 1);
+        const block = soundtrack(cuts, cut.start, cut.seconds);
         await audio.add(block);
         for (let i = 0; i < cut.seconds * fps; i++) {
           signal.throwIfAborted();
