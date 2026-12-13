@@ -2,6 +2,8 @@ import camera as c,stage as g
 from stage import box,ball,rod,limb,mat,I,ease,sin,cos,pi
 from cinema import pitch,reach
 from cast import Character
+if c.performance:
+ import acting
 from PIL import Image,ImageDraw
 import numpy as np,sys,time,subprocess,random
 from math import sqrt
@@ -9,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 girl=Character("CC8052","D66234","301F2B","241929","095051")
 mom=Character("BA6B45","603351","976868","6A5053","702735")
+if c.performance:girl,mom=acting.daughter,acting.mother
 gold,white,wood,dark,red,teal="FFCB5B","F9DCAA","93452C","251425","AF3238","105054"
 def roll(a):
  m=mat();m[:2,:2]=[[cos(a),-sin(a)],[sin(a),cos(a)]];return m
@@ -83,6 +86,7 @@ def face(m,t,look,smile,pain,closed,who,mem):
  if not mem:
   tear(m,-.098,(t-30.8)/8.3);tear(m,.092,(t-33.4)/9.5)
 def actor(t,who=girl,photo=False):
+ if c.performance:return acting.actor(t,who,photo,flower,scarf)
  elder=who==mom;mem=photo or 21<=t<29
  if mem:
   x=.03 if elder else -.51
@@ -193,7 +197,7 @@ def shop(t,mem):
  box(m,(0,.002,.03),(.155,.175,.002),"00FF00")
  # Mourning ribbon
  box(m@mat(.128,.143,.036)@roll(.785),(0,0,0),(.065,.011,.002),dark)
- p=step(t,49.4,52.4)
+ p=acting.push(t) if c.performance else step(t,49.4,52.4)
  m=mat(-.41,1.042,.426+.195*p)
  box(m,(0,0,0),(.217,.06,.168),"D18953")
  box(m,(0,.055,0),(.222,.014,.172),white)
@@ -237,6 +241,7 @@ def frame(t):
   return cam([.57-.85*u,1.77-.034*u,1.49-.25*u],[-.385,1.736,.048],43-u*3,fs=9)
  if t<41:
   u=step(t,36,41)
+  if c.performance:return cam([-.61+.25*u,1.585+.09*u,1.02],[-.396,1.693,.16],41.5,fs=8)
   return cam([-.69+.23*u,1.535+.11*u,.962],[-.443,1.657,.155],40,fs=7)
  if t<49:
   u=step(t,41,49)

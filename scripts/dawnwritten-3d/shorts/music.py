@@ -1,6 +1,8 @@
 import numpy as np
 import scipy.signal as sig
 import wave
+import os
+performance = os.environ.get("DW_ACTING") == "1"
 from math import pi
 rng=np.random.default_rng(580)
 R=44100
@@ -78,6 +80,9 @@ chord(42.68,[50,57,62,66],.055,6.9)
 chord(47.53,[43,50,59,62],.051,6.61)
 chord(51.32,[38,57,62,66],.037,6.52)
 phrase(53.21,[(0,50,.72),(.09,57,.44),(.27,66,.54),(.75,69,.53),(1.75,74,.66)],.135)
+if performance:
+ from underscore import conduct, foley
+ conduct(room,R,add,clock,wind,env,hz,piano)
 # Room reflections in stereo
 t=clock(3.58)
 for side in (0,1):
@@ -113,6 +118,10 @@ q=clock(1.11)
 add(11.23,.032*np.sin(2*pi*(q*322+q*q*17)+.58*np.sin(q*32))*env(q,1.11,.27,.7),.5,audio)
 q=clock(.45)
 add(52.24,.076*np.sin(2*pi*146*q)*np.exp(-q*23),-.22,audio)
+if performance:
+ foley(audio,add,clock,wind,env)
+ # Gentle saturation catches the combined piano and string transients.
+ audio = .71*np.tanh(audio/.71)
 audio*=env(t,59,.54,2.34)[:,None]
 print('peak/rms',abs(audio).max(),np.mean(audio**2)**.5)
 with wave.open('rain.wav','wb') as w:

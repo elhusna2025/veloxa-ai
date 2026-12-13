@@ -1,4 +1,9 @@
 from fonts import font
+from pathlib import Path
+import os
+
+performance = os.environ.get("DW_ACTING") == "1"
+eye_shader = Path(__file__).with_name("eyes.glsl").read_text() if performance else ""
 import stage as g
 import numpy as np, moderngl as gl
 from math import tan,pi
@@ -20,6 +25,7 @@ void main(){
  vec3 n=normalize(N), v=normalize(eye-P);
  vec3 l=vec3(-.88,2.46,1.07)-P;
  float light=max(.0,dot(n,normalize(l))+.14)*2.6/(1.+dot(l,l));
+ """ + eye_shader + """
  float edge=pow(1.-max(0.,dot(n,v)),3.);
  vec3 r=normalize(vec3(.85,.44,-.59));
  vec3 blue=mix(vec3(.19,.59,.90),vec3(1.,.58,.21),day);

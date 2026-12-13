@@ -2,12 +2,21 @@
 # Run only trusted local storyboards. Never pass an uploaded script to Python.
 set -euo pipefail
 base="$(cd "$(dirname "$0")" && pwd)"
+export DW_ACTING=0
+preview=0
+for flag in "${@:2}"; do
+  case "$flag" in
+    --performance) export DW_ACTING=1 ;;
+    --preview) preview=1 ;;
+    *) echo "Unknown option: $flag" >&2; exit 2 ;;
+  esac
+done
 export PYTHONPATH="$base/..:${PYTHONPATH:-}"
 ff="$(cd "$base/../../.." && node -p "require('@ffmpeg-installer/ffmpeg').path")"
 mkdir "${1:?Specify a new output directory}"
 cd "$1"
 python3 -B "$base/film.py"
-if [[ "${2:-}" == "--preview" ]]; then exit 0; fi
+if [[ "$preview" == 1 ]]; then exit 0; fi
 python3 -B "$base/title.py"
 python3 -B "$base/music.py"
 python3 -B "$base/film.py" full

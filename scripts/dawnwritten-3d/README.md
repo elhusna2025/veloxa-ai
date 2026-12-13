@@ -97,3 +97,21 @@ Perintah prepare.ts tanpa flag juga membuat review-small.mp4 (360 × 640, audio 
 Pemeriksaan lokal membandingkan lima sampel tiap potongan pada resolusi 72 × 128, termasuk urutan terbalik. Indikasi pengulangan atau minim gerak perlu ditinjau, terutama pada kilas balik. Periksa wajah, makna adegan, serta kesinambungan emosi secara manual. Studio menandai volume di luar -20 hingga -12 LUFS atau puncak di atas -0,5 dBTP.
 
 Untuk melengkapi tinjauan film yang sudah selesai, gunakan --add-review sebagai pengganti --attach dengan paket asli dan laporan hasil pemeriksaan. Hanya gambar kecil dan laporan yang ditambahkan ke film dengan sidik berkas, channel dan pemilik yang cocok. Master, catatan dan status publikasi tetap tersimpan.
+
+### Akting dan musik untuk The First Order
+
+Mode ini hanya berlaku untuk paket film pendek. Gunakan folder baru agar versi lama tetap tersedia. Tanpa `--performance`, perintah render tetap menggunakan akting dan musik lama.
+
+```sh
+S=scripts/dawnwritten-3d/shorts
+bash "$S/render.sh" "$ROOT" --performance
+node --import tsx "$S/prepare.ts" "$ROOT" "$S/first-order.json"
+PYTHONPATH="$S/.." python3 -B -m unittest discover -s "$S"
+```
+
+Untuk mengecek gambar saja tambahkan `--preview` saat render. Gunakan direktori lain untuk proses penuh. Siapkan judul khusus tinjauan di salinan manifest sebelum menjalankan prepare.ts bila beberapa versi perlu dibedakan di Studio. Gunakan manifest yang sama untuk pemeriksaan dan pemasangan privat.
+
+- `performance.py` mendefinisikan identitas tokoh serta waktu tatapan, kedipan, postur dan emosi. Gunakan satu desain per peran untuk semua kamera, foto, dan kilas balik. `eyes.glsl` membatasi iris sesuai bukaan kelopak.
+- `acting.py` menghitung siku dari bahu dan pergelangan. Saat bungkusan bergeser, kedua tangan dan kotak mengikuti kurva waktu yang sama.
+- `underscore.py` memakai waktu emosi yang sama untuk mengatur dinamika, melodi cello sintetis, napas, dan denyut. Dengarkan transisi dari kursi kosong ke foto serta saat kenangan berakhir.
+- Untuk film baru, buat pemeran, gerakan dan komposisi musik sesuai alur cerita baru. Waktu akting dan nada di contoh ini khusus untuk cerita 59 detik tersebut. Pemeriksaan otomatis belum menilai kewajaran ekspresi atau kontak tangan dengan benda.
