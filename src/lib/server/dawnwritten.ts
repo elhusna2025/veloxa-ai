@@ -1,6 +1,9 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { join } from 'node:path';
-import { renderYouTubeOpening } from './youtube-production-renderer';
 import { synthesizeAchird } from './youtube-indonesian-voice';
 
 const bytesPerFrame = 1920; // 24 kHz PCM16 at 25 fps
@@ -14,14 +17,47 @@ export function dawnwrittenTitleAsset(narration: string) {
       /\bDecember 2010\b/i.test(text) && /\bVirginia\b/i.test(text) &&
       /(?:\btwo dollars|\$2) a case\b/i.test(text)) return 'wine-auction.mpegts';
   if (/\bstadium\b/i.test(text) && /\b(?:soccer|football|world cup)\b/i.test(text)) return 'opening.mpegts';
+  if (/\bKarura Forest\b/i.test(text) && /\bNairobi\b/i.test(text) &&
+      /\b(?:entrance|gates?)\b/i.test(text)) return 'karura.mpegts';
   return null;
 }
 
-export async function dawnwrittenOpening(narration: string) {
+// Reuse the approved animation before subtitle burn-in. This keeps the opener
+// on-topic without another generation request, a still card, or a looping clip.
+type OpeningClip = () => Promise<{ animation: Buffer; sourceFrames: number }>;
+
+async function sceneTitle(dir: string, load: OpeningClip) {
+  const { animation, sourceFrames } = await load();
+  if (!Number.isSafeInteger(sourceFrames) || sourceFrames <= 0) throw Error('Durasi klip pembuka tidak valid.');
+  const cwd = await mkdtemp(join(tmpdir(), 'dawnwritten-title-'));
+  try {
+    await writeFile(join(cwd, 'source.mp4'), animation);
+    // The first 3D scene can be shorter than the 150-frame opening. Resample
+    // just the title copy. The first narrated shot retains its original speed.
+    const speed = Math.max(1, 150 / sourceFrames);
+    const graph = [
+      '[0:v]settb=AVTB,setpts=(PTS-STARTPTS)*' + speed + ',fps=25,tpad=stop_mode=clone:stop_duration=6,' +
+        'scale=1280:720,setsar=1,crop=1010:720:0:0,pad=1280:720:270:0:color=0x040c16,' +
+        'eq=contrast=1.08:brightness=-0.06:saturation=0.87[scene]',
+      '[scene][1:v]overlay=0:0:format=yuv420,fade=in:0:8,fade=out:139:10[title]',
+    ].join(';');
+    await promisify(execFile)(ffmpeg.path, [
+      '-v', 'error', '-nostdin', '-i', 'source.mp4', '-i', join(dir, 'title-overlay.png'),
+      '-filter_complex_threads', '1', '-filter_complex', graph, '-map', '[title]', '-an', '-frames:v', '150',
+      '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '17', '-pix_fmt', 'yuv420p',
+      '-r', '25', '-g', '50', '-bf', '0', '-muxdelay', '0', '-mpegts_copyts', '1', '-f', 'mpegts', 'opening.ts',
+    ], { cwd, timeout: 40000 });
+    return await readFile(join(cwd, 'opening.ts'));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+export async function dawnwrittenOpening(narration: string, load: OpeningClip) {
   const dir = join(process.cwd(), 'src/lib/server/dawnwritten');
   const asset = dawnwrittenTitleAsset(narration);
   const [ts, score] = await Promise.all([
-    asset ? readFile(join(dir, asset)) : renderYouTubeOpening('en-US', 150).then(card => card.ts),
+    asset ? readFile(join(dir, asset)) : sceneTitle(dir, load),
     readFile(join(dir, 'score.pcm')),
   ]);
   if (score.length !== 11 * 48000 || !ts.length || ts.length % 188) throw new Error('Pembuka Dawnwritten tidak lengkap.');

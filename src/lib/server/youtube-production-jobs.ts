@@ -776,12 +776,13 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const narratorScene = block.scenes.findIndex(scene => scene.lines.every(line => line.speakerId === 'narrator'));
       await commit(ref, leaseId, { ...(referenceScene === undefined && narratorScene >= 0 ? { narratorReferenceScene: firstScene + narratorScene } : {}), ...(job.timedLongForm && usesAchird ? { narratorRate: achirdSpeakingRate } : {}), audioIndex: job.audioIndex + 1, sceneFrames: [...(job.sceneFrames ?? []).slice(0, firstScene), ...frames] }, tx => frames.forEach((frameCount, i) => tx.set(sceneRef(ref, firstScene + i), { frames: frameCount, ...(job.narrativeComposition ? { caption: block.scenes[i].narration } : {}) }))); return;
     }
+    const animationSource = (index: number) => job.documentary3d
+        ? bytes(ref, documentaryName(index, job.documentaryVersion)).then(animation => ({ animation, sourceFrames: job.sceneFrames![index] }))
+        : bytes(ref, animationName(job.animationPack!, index)).then(animation => ({ animation, sourceFrames: job.animationPack!.frames[index] }));
     if (job.renderIndex < count) {
       const index = job.renderIndex;
-      const source = job.documentary3d
-        ? bytes(ref, documentaryName(index, job.documentaryVersion)).then(animation => ({ animation, sourceFrames: job.sceneFrames![index] }))
-        : job.animation3d
-        ? bytes(ref, animationName(job.animationPack!, index)).then(animation => ({ animation, sourceFrames: job.animationPack!.frames[index] }))
+      const source = job.documentary3d || job.animation3d
+        ? animationSource(index)
         : Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`)]).then(([photo, overlay]) => ({ photo, overlay }));
       const [visual, pcm, previousFrame, scene] = await Promise.all([source, bytes(ref, `${index}.pcm`), index && !job.documentary3d ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
@@ -794,7 +795,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
     const cinema = job.dawnwritten3d && job.openingFrames === 150
-      ? await dawnwrittenOpening((await blockRef(ref, 0).get()).data()?.scenes?.[0]?.narration ?? '')
+      ? await dawnwrittenOpening((await blockRef(ref, 0).get()).data()?.scenes?.[0]?.narration ?? '', () => animationSource(0))
       : undefined;
     const opening = cinema ?? (job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined);
     const narratedFrames = (job.openingFrames ?? 0) + job.totalFrames;
