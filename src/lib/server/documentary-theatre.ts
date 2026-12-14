@@ -157,7 +157,11 @@ function room(g: Camera, s: DirectedShot, t: number) {
     { set, variant: v } = s;
   const color = schemes[set],
     day = has(set, 'news', 'school', 'office', 'kitchen', 'home', 'workshop', 'lobby');
-  box(0, -0.059, -2, 23, 0.11, 14, wood);
+  if ((s.action === 'bid' || (set === 'desk' && s.action === 'write')) && v > 0) {
+    // Short floorboards avoid clipping a single oversized triangle behind the camera.
+    for (let j = -5; j <= 5; j++)
+      for (let k = -4; k <= 1; k++) box(j, -0.055, k, 1.002, 0.11, 1.002, (j + k) % 2 ? 0x764636 : wood);
+  } else box(0, -0.059, -2, 23, 0.11, 14, wood);
   box(0, 2, -2.74, 21, 9, 0.26, color);
   for (const d of [-1, 1]) {
     box(0, 1 + d * 0.66, -2.535, 20, 0.063, 0.136, oak);
@@ -244,6 +248,84 @@ function room(g: Camera, s: DirectedShot, t: number) {
     rod([0, 2.041, -2.31], [-0.12, 2.21, -2.31], 0.02, ink);
   }
 }
+// Returning to a room should reveal a different piece of the story.
+function tabletop(g: Camera, s: DirectedShot, t: number) {
+  const { box, rod, ball } = g;
+  if (s.set === 'kitchen') {
+    if (s.variant === 0) {
+      // A bowl of fruit on the counter.
+      rod([0, 0.96, 0.75], [0, 1.185, 0.75], 0.19, 0x307473, 0.371, 32);
+      rod([0, 1.185, 0.75], [0, 1.207, 0.75], 0.373, cream, 0.373, 32);
+      for (let j = 0; j < 7; j++) {
+        const x = 0.225 * cos((j * 2 * PI) / 7),
+          z = 0.75 + 0.225 * sin((j * 2 * PI) / 7);
+        ball(x, 1.232, z, 0.11, 0.106, 0.109, j % 2 ? red : brass, 16);
+        rod([x, 1.33, z], [x + 0.019, 1.388, z], 0.009, wood);
+      }
+      ball(0, 1.304, 0.75, 0.127, 0.126, 0.128, leaf, 16);
+      cup(g, -0.625, 0.955, 0.81);
+    } else {
+      // An unoccupied place at breakfast, steam rising from the cup.
+      cup(g, 0.22, 0.955, 0.86);
+      for (let i = 0; i < 2; i++) {
+        const line = (u: number): [number, number, number] => [
+          0.196 + i * 0.046 + 0.024 * sin(u * 8 - 12 * t + i),
+          1.13 + 0.24 * u,
+          0.86,
+        ];
+        for (let j = 0; j < 14; j++) rod(line(j / 14), line((j + 1) / 14), 0.006 - j * 0.00036, 0xffead8);
+      }
+      rod([-0.215, 0.955, 0.8], [-0.215, 0.982, 0.8], 0.219, cream, 0.224, 28);
+      box(-0.216, 1.007, 0.8, 0.207, 0.051, 0.165, oak, 0.24);
+      box(-0.236, 1.051, 0.827, 0.212, 0.048, 0.17, brass, -0.115);
+    }
+    return true;
+  }
+  if (s.set === 'home') {
+    // A key left on the partly signed papers.
+    papers(g, 0, 0.96, 0.771);
+    for (let i = 0; i < 24; i++) {
+      const point = (j: number): [number, number, number] => [
+        -0.135 + 0.071 * cos((j * PI) / 12),
+        1.001,
+        0.761 + 0.071 * sin((j * PI) / 12),
+      ];
+      rod(point(i), point(i + 1), 0.014, brass);
+    }
+    rod([-0.071, 1.001, 0.761], [0.195, 1.001, 0.761], 0.015, brass);
+    for (const x of [0.115, 0.172]) box(x, 1.001, 0.799, 0.027, 0.027, 0.075, brass);
+    return true;
+  }
+  if (s.set === 'library' && s.variant !== 0) {
+    if (s.variant === 1) {
+      // A photograph in a brass frame.
+      box(0, 1.247, 0.739, 0.807, 0.586, 0.056, brass);
+      box(0, 1.247, 0.771, 0.742, 0.524, 0.02, cream);
+      box(0, 1.247, 0.789, 0.675, 0.456, 0.012, 0x86abbb);
+      ball(0.175, 1.365, 0.804, 0.064, 0.064, 0.01, 0xffdf91);
+      for (let i = 0; i < 3; i++)
+        ball(
+          -0.175 + i * 0.17,
+          1.158,
+          0.821 + i * 0.009,
+          0.16,
+          0.096 + (i % 2) * 0.043,
+          0.015,
+          i === 0 ? 0x38666a : leaf,
+        );
+      box(0, 1.059, 0.86, 0.676, 0.08, 0.03, 0x466456);
+    } else {
+      book(g, 0, 1.009, 0.731, ink, 1.7);
+      for (const side of [-1, 1]) {
+        box(side * 0.211, 1.151, 0.743, 0.453, 0.119, 0.489, cream);
+        for (let j = 0; j < 6; j++) box(side * 0.211, 1.216, 0.584 + j * 0.056, 0.327, 0.006, 0.013, wood);
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
 function furniture(g: Camera, s: DirectedShot, t: number) {
   const { box, ball, rod } = g,
     set = s.set;
@@ -264,6 +346,7 @@ function furniture(g: Camera, s: DirectedShot, t: number) {
     }
     return;
   }
+  if (s.action === 'empty' && tabletop(g, s, t)) return;
   if (s.action === 'dossier' || s.action === 'empty') {
     if (s.action === 'dossier') {
       papers(g, 0, 0.975, 0.879);
@@ -348,6 +431,12 @@ export async function theatre(shot: DirectedShot) {
       sky[o + 1] = min(255, 138 + 82 * k + 59 * sun);
       sky[o + 2] = 175 + 24 * k;
     }
+  }
+  // Wide side angles may look past the back wall. Extend its studio colour
+  // behind the set instead of exposing the outdoor sky.
+  if (!outside) {
+    const color = schemes[set];
+    sky.fill(Buffer.from([color >> 16, (color >> 8) & 255, color & 255]));
   }
   const g = camera(await studioHead(), sky);
   const title = await caption(shot.emphasis);
@@ -439,13 +528,47 @@ export async function theatre(shot: DirectedShot) {
               : shot.cast
                 ? ax + dir * 0.21 + 0.192 * pan
                 : 0.324 * pan;
-    g.begin(
-      [cx, focus + 0.031 * pan, action === 'dossier' ? 0.778 : shot.cast ? 0.182 : 0.161],
-      radius,
-      angle,
-      tilt,
-      1075 + pan * (wide ? 135 : 165),
-    );
+    if (action === 'empty' && (set === 'home' || set === 'kitchen' || (set === 'library' && v !== 0))) {
+      const top = set === 'home' || (set === 'library' && v === 2);
+      g.begin(
+        [pan * 0.132, top ? 1.07 : 1.211, 0.756],
+        set === 'home' ? 0.892 : 1.404,
+        pan * 0.413,
+        top ? 1.112 : 0.24,
+        1080 + 100 * pan,
+      );
+    } else if (action === 'bid' && v > 0) {
+      g.begin(
+        [ax + 0.134, 1.519, 0.119],
+        v === 1 ? 2.173 : 1.98,
+        (v === 1 ? 0.714 : -0.683) + pan * 0.2,
+        v === 1 ? 0.354 : -0.169,
+        1080 + 75 * pan,
+      );
+    } else if (action === 'write' && set === 'desk' && v > 0) {
+      g.begin(
+        [ax + 0.035 + 0.065 * pan, 1.043, 0.635],
+        v === 1 ? 1.071 : 1.25,
+        v === 1 ? 0.753 : -0.558,
+        v === 1 ? 0.834 : 1.122,
+        1070 + pan * 125,
+      );
+    } else if (action === 'sample' && shot.wineStory) {
+      g.begin(
+        [ax + 0.185, 1.483, 0.275],
+        2.03 + 0.106 * v,
+        pan * 0.34 + [-0.55, -0.1, 0.204][v],
+        0.112,
+        1110 + pan * 105,
+      );
+    } else
+      g.begin(
+        [cx, focus + 0.031 * pan, action === 'dossier' ? 0.778 : shot.cast ? 0.182 : 0.161],
+        radius,
+        angle,
+        tilt,
+        1075 + pan * (wide ? 135 : 165),
+      );
     if (outside) vista(g, shot, t);
     else room(g, shot, t);
     if (!wide) {
@@ -457,7 +580,7 @@ export async function theatre(shot: DirectedShot) {
     }
     if (shot.cast) {
       performer(g, shot, ax, 0.071, role, t);
-      if (action === 'bid') {
+      if (action === 'bid' && v !== 2) {
         performer(g, shot, -1.012, -0.203, 4, t, true);
         performer(g, shot, 0.967, -0.264, 0, t, true);
       }

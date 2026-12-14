@@ -180,6 +180,19 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
     box(x, h, front, 0.447, 0.309, 0.024, a === 'file' ? 0x985938 : cream, 0, -0.24);
     if (a !== 'file')
       for (let j = -2; j <= 2; j++) box(x, h + 0.038 * j, front + 0.016 - j * 0.009, 0.276, 0.008, 0.008, 0x806453);
+  } else if (a === 'sample' && shot.wineStory) {
+    // Lift the stem, circle the glass and set it back down.
+    const lift = beat * (0.33 + 0.012 * sin(16 * t));
+    right = [x + 0.358 + beat * 0.056 * cos(21 * t), 1.057 + lift, front + beat * 0.043 * sin(21 * t)];
+    const [u, h, w] = right;
+    const stem = u - 0.053;
+    rod([stem, h - 0.101, w], [stem, h - 0.09, w], 0.083, cream, 0.065, 24);
+    rod([stem, h - 0.09, w], [stem, h + 0.078, w], 0.012, cream);
+    rod([stem, h + 0.078, w], [stem, h + 0.15, w], 0.024, 0x6e1635, 0.106, 24);
+    rod([stem, h + 0.15, w], [stem, h + 0.238, w], 0.106, 0xa41d43, 0.093, 24);
+    rod([stem, h + 0.238, w], [stem, h + 0.246, w], 0.095, cream, 0.094, 24);
+    rod([stem, h + 0.246, w], [stem, h + 0.248, w], 0.086, 0x591432, 0.086, 24);
+    ball(stem + 0.038, h + 0.183, w + 0.092, 0.009, 0.035, 0.007, cream);
   } else if (a === 'inspect' || a === 'sample' || a === 'serve') {
     right = [x + 0.371 + 0.048 * beat, 1.102 + beat * (a === 'serve' ? 0.12 : 0.19), front - 0.043 * beat];
     if (shot.wineStory && (a !== 'serve' || /wine|glass|bottle|pour|dinner/i.test(shot.words))) {

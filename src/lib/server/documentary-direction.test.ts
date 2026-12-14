@@ -90,3 +90,38 @@ test('the worker animates the studio cast and refuses mismatched shot timings', 
   assert.equal(frames.length, size * 10);
   assert.notDeepEqual(frames.subarray(0, size), frames.subarray(-size));
 });
+
+test('different actions and returning sets change the rendered subject with lens preset, words and seed held constant', async () => {
+  const { theatre } = await import('./documentary-theatre');
+  const [[base]] = planDocumentary([block(0, 'Wine bottles in the cellar.')], [200]);
+  const render = async (shot: Partial<DirectedShot>) => {
+    const draw = await theatre({ ...base, emphasis: '', lens: 1, ...shot });
+    return Buffer.from(draw(100));
+  };
+  for (const [a, b] of [
+    [
+      { set: 'shop', action: 'sample', cast: true },
+      { set: 'shop', action: 'inspect', cast: true },
+    ],
+    [
+      { set: 'kitchen', action: 'empty', cast: false, variant: 0 },
+      { set: 'kitchen', action: 'empty', cast: false, variant: 1 },
+    ],
+    [
+      { set: 'home', action: 'empty', cast: false },
+      { set: 'cellar', action: 'empty', cast: false },
+    ],
+  ] as const) {
+    const first = await render(a);
+    const second = await render(b);
+    // Ignore the backdrop and uniform colour grading. Count large changes in the centre.
+    let changes = 0;
+    for (let y = 200; y < 520; y += 4) {
+      for (let x = 320; x < 960; x += 4) {
+        const offset = (y * 1280 + x) * 3;
+        if (Math.abs(first[offset] - second[offset]) > 45) changes++;
+      }
+    }
+    assert.ok(changes > 250, 'Expected a visibly different foreground for ' + a.action + ' in ' + a.set);
+  }
+});
