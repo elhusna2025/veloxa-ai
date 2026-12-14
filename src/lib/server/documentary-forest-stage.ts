@@ -1,3 +1,4 @@
+import { forestDetail } from './documentary-forest-details';
 import type { DirectedShot } from '../documentary-direction';
 import type { Camera, V } from './documentary-camera';
 import { performer, sapling } from './documentary-company';
@@ -8,6 +9,10 @@ export function forestStage(g: Camera, s: DirectedShot, t: number) {
   const { forest: k, variant: v, lens } = s;
   const u = t * t * (3 - 2 * t),
     pan = (u - 0.5) * (s.seed % 2 ? 1 : -1);
+  if (k) {
+    const detail = forestDetail(g, k, t, pan);
+    if (detail) return detail;
+  }
   const macro = k === 'spawn' || k === 'sprout' || k === 'medal';
   const stream = k === 'spring' || k === 'spawn';
   const park = k === 'park' || k === 'bench' || k === 'gathering' || k === 'fence' || k === 'vigil';

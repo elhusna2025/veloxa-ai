@@ -46,3 +46,30 @@ test('forest cutaways follow the script and open the gate on the return', async 
     assert.notDeepEqual(start, draw(100), forest);
   }
 });
+test('specific activities replace repeated establishing shots without moving narration', () => {
+  const words = [
+    'black tadpoles darting over the earth',
+    'the stream had disappeared',
+    'fire to cook',
+    'fruit trees',
+    'corn and beans',
+    'keep the trees watered',
+    'the first rain came',
+    'a small container of water',
+    'living boundaries',
+    'field reports',
+    'taken to the hospital',
+    'a bus brought watering cans',
+  ];
+  const scenes = words.map((words, i) => ({ ...shot, words, start: i * 200, end: (i + 1) * 200 }));
+  assert.deepEqual(forestCoverage([scenes]), [scenes]);
+  const plan = forestCoverage([[shot], scenes])[1];
+  assert.deepEqual(
+    plan.map((s) => s.forest ?? s.action),
+    ['tadpoles', 'dry', 'hearth', 'fruit', 'seeds', 'watering', 'rain', 'water', 'fields', 'survey', 'ward', 'travel'],
+  );
+  assert.deepEqual(
+    plan.map(({ start, end, words }) => [start, end, words]),
+    scenes.map(({ start, end, words }) => [start, end, words]),
+  );
+});

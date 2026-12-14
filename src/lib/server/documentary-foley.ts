@@ -70,7 +70,7 @@ export function documentaryFoley(plan: DirectedShot[][]) {
         const duration = Math.min(seconds, (offset + shot.end) / 25 - start / rate);
         if (duration > 0) cues.push({ start, sound: synth(effect, duration, shot.seed + start) });
       };
-      if (shot.forest === 'spring' || shot.forest === 'spawn') add('water', .04, .83*frames/25);
+      if (shot.forest === 'spring' || shot.forest === 'spawn' || shot.forest === 'tadpoles' || shot.forest === 'rain' || shot.forest === 'watering') add('water', .04, .83*frames/25);
       switch (shot.insert?.kind) {
         case 'pour':
           for (const phase of [0.16, 0.55]) add('water', phase, (0.263 * frames) / 25);
