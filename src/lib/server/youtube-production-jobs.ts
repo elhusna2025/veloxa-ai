@@ -2,6 +2,7 @@ import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-stor
 import { planDawnwrittenFilm } from './youtube-production-agent';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
+import { documentaryScore } from './documentary-score';
 import { joinDocumentaryParts, partFrames, renderDocumentaryClip } from './documentary-render';
 import { documentaryName, animationName, completeAnimation, type AnimationPack } from './youtube-animation';
 import { withYouTubeUsage } from './youtube-production-usage';
@@ -769,6 +770,9 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     const audio = Readable.from((async function* () {
       if (opening) yield opening.audio;
       let tail = cinema?.tail;
+      const score = job.documentary3d
+        ? documentaryScore(job.outline?.chapters ?? [], job.sceneCounts!, job.sceneFrames!, closing?.frames ?? 0, (tail?.length ?? 0) / 2)
+        : undefined;
       for (let index = 0; index < count; index++) {
         const file = object(ref, `${index}-render.pcm`);
         // Resume media created before continuous audio was introduced, without
@@ -777,15 +781,16 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
           const scene = (await sceneRef(ref, index).get()).data();
           await save(ref, `${index}-render.pcm`, await normalizeYouTubeSceneAudio(await bytes(ref, `${index}.pcm`), Number(scene?.frames)), 'application/octet-stream');
         }
-        if (tail?.length) {
+        if (tail?.length || score) {
           const pcm = await bytes(ref, `${index}-render.pcm`);
-          yield mixScore(pcm, tail);
-          tail = tail.subarray(pcm.length);
+          const mixed = tail?.length ? mixScore(pcm, tail) : pcm;
+          yield score ? score(mixed) : mixed;
+          tail = tail?.subarray(pcm.length);
         } else {
           for await (const chunk of file.createReadStream()) yield chunk;
         }
       }
-      if (closing) yield closing.audio;
+      if (closing) yield score ? score(closing.audio) : closing.audio;
     })());
     const final = object(ref, 'final.mp4');
     await remuxYouTubeVideo(source, audio, final.createWriteStream({ resumable: true, metadata: { contentType: 'video/mp4', cacheControl: 'private, no-store' } }), finalFrames);
