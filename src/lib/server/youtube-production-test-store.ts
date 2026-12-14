@@ -22,6 +22,7 @@ class Query {
   orderBy(field: string) { return new Query(this.store, this.path, { ...this.sorts, field }); }
   startAt(low: string) { return new Query(this.store, this.path, { ...this.sorts!, low }); }
   endAt(high: string) { return new Query(this.store, this.path, { ...this.sorts!, high }); }
+  select(..._fields: string[]) { return this; }
   limit(limit: number) { return new Query(this.store, this.path, { ...this.sorts!, limit }); }
   async get() {
     const prefix = this.path + '/';

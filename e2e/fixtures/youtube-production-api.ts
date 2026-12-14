@@ -12,9 +12,27 @@ const item = { thumbnails: { options: [null, null] as (string | null)[], selecte
   progress: { images: ['audio','render','merge'].includes(requestedState) ? 60 : requestedState === 'cancelled' ? 10 : requestedState === 'producing' ? 2 : 0, audio: ['render','merge'].includes(requestedState) ? 15 : 0, rendered: requestedState === 'merge' ? 60 : requestedState === 'render' ? 2 : 0, characters: 5, attempts: requestedState === 'retry' ? 3 : 0, working: requestedState !== 'retry', checkedAt: Date.now() },
   ...(requestedState === 'retry' ? { retryAt: Date.now() + 60000 } : {}),
   portraits: characters.map(actor => actor.id), completedScenes: 0, createdAt: 1, updatedAt: 1, durationSeconds: 900 };
+let failedOpen = false;
 let imported: YouTubeProduction | undefined;
 export async function veloxaApi(path: string, init?: RequestInit) {
   if (path.includes('/media/')) return { ready: true };
+  if (requestedState === 'history') {
+    const history = Array.from({ length: 17 }, (_, i) => ({
+      id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),
+      title: i === 16 ? 'A Quiet Winter in Virginia' : 'Kisah usaha ' + (i + 1),
+      createdAt: Date.UTC(2026, 11, 14 - i), state: 'ready', minutes: 15,
+    }));
+    const selected = history.find(row => path.includes(row.id));
+    const row = selected ?? history[0];
+    const production = { ...item, ...row, outline: { ...item.outline, title: row.title }, settings: { ...item.settings, characters: [] } };
+    if (selected) {
+      await new Promise(resolve => setTimeout(resolve, 200));
+      if (!failedOpen) { failedOpen = true; throw new Error('Offline'); }
+      return { production };
+    }
+    if (!path.includes('history=1')) throw new Error('Missing history flag');
+    return { history, productions: [production] };
+  }
   if (init?.method === 'POST') {
     const body = JSON.parse(String(init.body));
     if (body.action === 'opening_sample') return { name: 'opening-' + 'a'.repeat(64) + '.wav' };

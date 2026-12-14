@@ -490,3 +490,30 @@ test('Dawnwritten automation is channel scoped, editable and gated before the fi
   const resumed=await f.action({action:'resume',revision:5,confirmed:true});
   assert.equal((await resumed.json()).production.state,'producing');
 });
+
+test('history includes older titles in this scope and only hydrates the latest production', async () => {
+  const f = fixture();
+  const list = async () => (await youtubeProductionApi(new Request(f.request().url + '&history=1'), undefined, f.deps)).json();
+  assert.deepEqual((await list()).history, []);
+  await f.create();
+  const ref = f.jobRef(), job = (await ref.get()).data()!;
+  const prefix = String(job.listKey).split(':')[0];
+  const older = [];
+  for (let n = 1; n <= 16; n++) {
+    const id = randomUUID(), createdAt = Number(job.createdAt) - n;
+    const path = ref.path.replace(f.id, id);
+    older.push(id);
+    f.store.rows.set(path, { ...job, id, state: 'ready', createdAt, outline: { title: 'Story ' + n },
+      listKey: prefix + ':' + (9_999_999_999_999 - createdAt) + ':' + id });
+    f.store.rows.set(path + '/blocks/000', block());
+  }
+  f.store.rows.set('private_youtube_productions/foreign', { ...job, id: randomUUID(), listKey: 'other:1' });
+  const result = await list();
+  assert.deepEqual(result.history.map((row: { id: string }) => row.id), [f.id, ...older]);
+  assert.equal(result.history[16].title, 'Story 16');
+  assert.equal(result.productions.length, 1);
+  assert.equal(result.productions[0].id, f.id);
+  assert.ok(!('blocks' in result.history[16]) && !('brand' in result.history[16]));
+  const detail = await (await youtubeProductionApi(f.request(), older[15], f.deps)).json();
+  assert.equal(detail.production.blocks[0].chapter, block().chapter);
+});

@@ -16,7 +16,7 @@ import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
-import { youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
+import { productionSummary, youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
@@ -160,16 +160,27 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       const context = await access(request, deps);
       const prefix = digest([context.workspaceId, context.businessId, context.actor.user.uid]) + ':';
       const planId = effectiveWorkspacePlan(context.actor.workspace);
+      // listKey is already newest first, with the production ID as a stable tie-breaker.
+      const scoped = context.actor.ref.firestore.collection(collection).orderBy('listKey').startAt(prefix).endAt(prefix + '\uf8ff');
+      const history = new URL(request.url).searchParams.get('history') === '1';
       const [docs, defaults, ytPolicy] = await Promise.all([
-        context.actor.ref.firestore.collection(collection).orderBy('listKey').startAt(prefix).endAt(prefix + '\uf8ff').limit(8).get(),
+        history
+          ? scoped.select('id', 'state', 'createdAt', 'settings.topic', 'settings.minutes', 'outline.title', 'shortFilm.seconds').get()
+          : scoped.limit(8).get(), // Legacy clients and Cinematic Studio ask for recent complete scripts.
         studioLanguage(context),
         youtubeMaxMinutesPolicy(context.actor.ref, context.workspaceId, planId),
       ]);
-      const items = docs.docs.map(doc => ({ ref: doc.ref, job: doc.data() as Job })).sort((a, b) => b.job.createdAt - a.job.createdAt).slice(0, 8);
       const maxMinutes = ytPolicy.source === 'plan' && context.actor.workspace.subscriptionPlanId === undefined
         ? MAX_YOUTUBE_VIDEO_MINUTES
         : (ytPolicy.maxMinutes ?? MAX_YOUTUBE_VIDEO_MINUTES);
-      return noStoreJson({ defaults, maxMinutes, productions: await Promise.all(items.map(({ ref, job }) => dto(ref, job))) });
+      if (history) {
+        const summaries = docs.docs.map(doc => productionSummary(doc.data() as Job));
+        const latest = await docs.docs[0]?.ref.get();
+        const job = latest?.data() as Job | undefined;
+        const productions = latest && job?.ownerUid === context.actor.user.uid ? [await dto(latest.ref, job)] : [];
+        return noStoreJson({ defaults, maxMinutes, history: summaries, productions });
+      }
+      return noStoreJson({ defaults, maxMinutes, productions: await Promise.all(docs.docs.map(doc => dto(doc.ref, doc.data() as Job))) });
     }
     if (!rawId) {
       const context = await access(request, deps);

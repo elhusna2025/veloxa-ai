@@ -7,13 +7,15 @@ const { chromium } = require('playwright');
 const artifacts = '/private/tmp/veloxa-youtube-studio-20261122/production-ui';
 fs.mkdirSync(artifacts, { recursive: true });
 let server, browser;
-const watchdog = setTimeout(() => process.exit(124), 50_000);
+const watchdog = setTimeout(() => process.exit(124), 180_000);
 (async () => {
   const output = path.join(artifacts, 'fixture.js');
   await build({ entryPoints: ['e2e/fixtures/YouTubeProductionPage.tsx'], bundle: true, outfile: output, jsx: 'automatic', platform: 'browser', alias: {
     '@/lib/veloxa-api-client': path.resolve('e2e/fixtures/youtube-production-api.ts'), '@/lib/youtube-upload-client': path.resolve('e2e/fixtures/youtube-production-api.ts'),
   } });
-  const css = fs.readdirSync('.next/static/css').filter(name => name.endsWith('.css')).map(name => fs.readFileSync('.next/static/css/' + name, 'utf8')).join('\n');
+  const css = (await require('postcss')([require('tailwindcss')]).process(
+    fs.readFileSync('src/app/globals.css', 'utf8'), { from: 'src/app/globals.css' },
+  )).css;
   server = http.createServer((req, res) => {
     if (req.url.startsWith('/fixture.js')) { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); return res.end(fs.readFileSync(output)); }
     if (req.url.startsWith('/api/')) { res.setHeader('Content-Type', 'image/svg+xml'); return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#eae4ef"/><circle cx="200" cy="160" r="70" fill="#ad87a2"/><text x="100" y="310" font-size="28">Acuan simulasi</text></svg>'); }
@@ -21,10 +23,37 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
   });
   await new Promise(resolve => server.listen(8793, '127.0.0.1', resolve));
   browser = await chromium.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, timeout: 10_000 });
-  const page = await browser.newPage(); page.setDefaultTimeout(5000);
-  const errors = []; page.on('pageerror', error => errors.push(error.message));
+  let page;
+  const errors = [];
   for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 1000 });
+    page = await browser.newPage({ viewport: { width, height: 1000 } });
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('http://127.0.0.1:8793/?state=history');
+    const history = page.getByRole('region', { name: 'Produksi tersimpan' });
+    const search = history.getByRole('searchbox', { name: 'Cari judul produksi' });
+    await history.getByText('12 dari 17 produksi').waitFor({ timeout: 12000 });
+    const more = history.getByRole('button', { name: 'Tampilkan lebih banyak' });
+    await more.press('Enter');
+    await history.getByText('17 dari 17 produksi').waitFor();
+    assert.ok(await history.getByRole('button', { name: /^Kisah usaha 13 / }).evaluate(el => el === document.activeElement));
+    await search.fill('kosong');
+    await history.getByText(/Judul tidak ditemukan/).waitFor();
+    await search.fill('VIRGINIA');
+    await history.getByText('1 hasil dari 17 produksi').waitFor();
+    const old = history.getByRole('button', { name: /A Quiet Winter/ });
+    await old.press('Enter');
+    await history.getByText('Membuka produksi…').waitFor();
+    await history.getByRole('alert').waitFor();
+    await old.press('Enter');
+    await page.getByRole('heading', { name: 'A Quiet Winter in Virginia' }).waitFor();
+    await page.waitForFunction(() => document.activeElement.id === 'youtube-final-preview');
+    assert.equal(await old.getAttribute('aria-pressed'), 'true');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await history.screenshot({ path: `${artifacts}/history-search-${width}.png` });
+    await search.fill('');
+    await history.getByText('12 dari 17 produksi').waitFor({ timeout: 12000 });
+    await history.screenshot({ path: `${artifacts}/history-${width}.png` });
     for (const state of ['empty', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready']) {
       await page.goto(`http://127.0.0.1:8793/?state=${state}`, { waitUntil: 'networkidle' });
       await page.getByRole('heading', { name: 'Studio video AI', exact: true }).waitFor();
@@ -56,9 +85,9 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
         await page.getByRole('textbox', { name: 'Naskah lengkap' }).fill('Menit 1 — Pagi di toko\nNarator: Nisa membuka pintu.\nVisual: Sebuah toko kecil.');
         await page.getByRole('button', { name: 'Simpan untuk ditinjau' }).click();
         await page.getByText('Naskah siap ditinjau', { exact: true }).waitFor();
-        await page.getByText('Menit 1 · Pagi di toko').click();
+        await page.locator('summary').filter({ hasText: /Bagian 1(?![0-9])/ }).first().click();
         await page.getByText('Narator: Nisa membuka pintu.').waitFor();
-        await page.getByRole('button', { name: 'Edit menit 1' }).click();
+        await page.getByRole('button', { name: 'Edit bagian 1' }).click();
         await page.getByRole('textbox', { name: 'Dialog 1 · Narator' }).fill('Pintu toko itu terbuka.');
         await page.getByRole('button', { name: 'Simpan naskah' }).click();
         await page.getByText('Narator: Pintu toko itu terbuka.').waitFor();
@@ -74,14 +103,14 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
         await page.getByRole('button', { name: 'Simpan untuk ditinjau' }).click();
         await page.getByRole('button', { name: 'Dengarkan cuplikan pembuka' }).click();
         await page.getByLabel('Cuplikan pembuka').waitFor();
-        await page.getByText('Menit 1 · At dawn').click();
-        await page.getByRole('button', { name: 'Terjemahkan menit 1 untuk ditinjau' }).click();
+        await page.locator('summary').filter({ hasText: /Bagian 1(?![0-9])/ }).first().click();
+        await page.getByRole('button', { name: 'Terjemahkan bagian 1 untuk ditinjau' }).click();
         await page.getByText(/Terjemahan untuk tinjauan · Saat fajar/).waitFor();
         await page.getByText('Narator: At dawn the decision had been made.').waitFor();
       }
       if (state === 'script_review') {
-        await page.locator('summary').filter({ hasText: /^Menit 1 ·/ }).click();
-        await page.getByRole('button', { name: 'Edit menit 1', exact: true }).click();
+        await page.locator('summary').filter({ hasText: /Bagian 1(?![0-9])/ }).first().click();
+        await page.getByRole('button', { name: 'Edit bagian 1', exact: true }).click();
         const note = page.getByRole('textbox', { name: 'Catatan revisi untuk AI' });
         assert.ok(await note.evaluate(el => el === document.activeElement));
         await note.fill('Perjelas pembukaan.');
@@ -97,7 +126,7 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
       if (state === 'ready') {
         const field = page.getByRole('textbox', { name: 'Bab video YouTube' });
         const expected = 'Bab video\n00:00 Bengkel keluarga\n00:45 Kebakaran di pabrik\n01:35 Membangun kembali';
-        await page.getByText('Menit 1 · Bengkel keluarga', { exact: true }).press('Enter');
+        await page.locator('summary').filter({ hasText: /Bagian 1(?![0-9])/ }).first().press('Enter');
         await page.getByText('0:06.0–0:45.6 · mengikuti audio adegan', { exact: true }).waitFor();
         assert.equal(await field.inputValue(), expected);
         await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -139,8 +168,9 @@ const watchdog = setTimeout(() => process.exit(124), 50_000);
       if (state === 'merge') await page.getByText('Menggabungkan adegan menjadi video akhir', { exact: true }).waitFor();
       await page.screenshot({ path: `${artifacts}/${state}-${width}.png`, fullPage: true });
     }
+    await page.close();
   }
   assert.deepEqual(errors, []);
-  fs.writeFileSync(`${artifacts}/results.json`, JSON.stringify({ passed: true, widths: [1440, 390], states: ['empty-five-characters', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready'], keyboard: 'Voice dropdown Down/Enter; five character maximum', externalWrites: false }, null, 2));
+  fs.writeFileSync(`${artifacts}/results.json`, JSON.stringify({ passed: true, widths: [1440, 390], states: ['history', 'empty-five-characters', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready'], keyboard: 'Voice dropdown Down/Enter; five character maximum', externalWrites: false }, null, 2));
   console.log('Production Studio: desktop, 390px, keyboard and final chapter copy passed.');
-})().catch(error => { console.error(error.message); process.exitCode = 1; }).finally(async () => { await browser?.close(); server?.close(); clearTimeout(watchdog); });
+})().catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(async () => { await browser?.close(); server?.close(); clearTimeout(watchdog); });

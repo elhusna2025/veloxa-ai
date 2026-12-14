@@ -82,6 +82,15 @@ export type YouTubeProduction = {
   openingFrames?: number;
   progress?: { images: number; audio: number; rendered: number; characters: number; attempts: number; working: boolean; checkedAt: number };
 };
+// Keep this in sync with the field projection in the history query.
+export function productionSummary(job: Pick<YouTubeProduction, 'id' | 'state' | 'createdAt' | 'settings' | 'outline' | 'shortFilm'>) {
+  return {
+    id: job.id, state: job.state, createdAt: job.createdAt,
+    title: job.outline?.title || job.settings.topic, minutes: job.settings.minutes,
+    seconds: job.shortFilm?.seconds,
+  };
+}
+export type ProductionSummary = ReturnType<typeof productionSummary>;
 export type ProductionProgressStep = { id: string; label: string; done: number; total: number; status: 'complete' | 'current' | 'waiting' };
 export function productionProgress(value: YouTubeProduction) {
   const count = value.blocks.reduce((sum, block) => sum + block.scenes.length, 0), p = value.progress;
