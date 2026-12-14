@@ -35,6 +35,7 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
     assert.equal(await progress3d.getByText('Gambar adegan').count(), 0);
     await page.locator('summary').filter({ hasText: /Bagian 1(?![0-9])/ }).first().press('Enter');
     await page.getByText('Rencana visual · 8 bidikan 3D').waitFor();
+    await page.getByText(/Pemeran 3D fiktif.*dari 8 bidikan/).waitFor();
     assert.equal(await page.getByText(/Ilustrasikan isi narasi berikut/).count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
     await progress3d.screenshot({ path: `${artifacts}/3d-${width}.png` });

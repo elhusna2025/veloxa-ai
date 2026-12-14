@@ -77,7 +77,7 @@ export type YouTubeProduction = {
   id: string; revision: number; settings: YouTubeProductionSettings; state: YouTubeProductionState;
   scriptSource?: 'imported'; outline?: YouTubeOutline; blocks: YouTubeScriptBlock[]; completedScenes: number;
   createdAt: number; updatedAt: number; retryAt?: number; message?: string;
-  animationAvailable?: boolean; animation3d?: boolean; documentary3d?: boolean;
+  animationAvailable?: boolean; animation3d?: boolean; documentary3d?: boolean; documentaryVersion?: 2;
   timedLongForm?: boolean; durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];

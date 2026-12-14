@@ -3,7 +3,8 @@ import { planDawnwrittenFilm } from './youtube-production-agent';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
 import { documentaryScore } from './documentary-score';
-import { joinDocumentaryParts, partFrames, renderDocumentaryClip } from './documentary-render';
+import { planDocumentary, type DirectedShot } from '../documentary-direction';
+import { directedPartFrames, joinDocumentaryParts, partFrames, renderDocumentaryClip } from './documentary-render';
 import { documentaryName, animationName, completeAnimation, type AnimationPack } from './youtube-animation';
 import { withYouTubeUsage } from './youtube-production-usage';
 import { createHash, randomUUID } from 'node:crypto';
@@ -78,6 +79,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
     ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
     ...(job.documentary3d ? { documentary3d: true } : {}),
+    ...(job.documentaryVersion === 2 ? { documentaryVersion: 2 } : {}),
     ...(job.animation3d ? { animation3d: true } : {}),
     ...(job.state === 'script_review' && completeAnimation(job.animationPack, job.sceneCounts) ? { animationAvailable: true } : {}),
     completedScenes: job.renderIndex, createdAt: job.createdAt, updatedAt: job.updatedAt,
@@ -460,6 +462,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
             if (!supportsDawnwrittenClips(current.settings, connection.data()?.channelId))
               throw new ApiError(409, 'Dokumenter 3D memerlukan video Dawnwritten berbahasa Inggris dengan narator saja.');
             patch.documentary3d = true;
+            patch.documentaryVersion = 2;
             patch.animation3d = true;
             patch.narrativeComposition = true;
           }
@@ -634,11 +637,31 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const frames = job.sceneFrames?.slice(first, first + job.sceneCounts[blockIndex]);
       if (!frames || !job.animation3d) throw new Error('Waktu narasi dokumenter belum tersedia.');
       const part = job.documentaryPart ?? 0;
-      const offset = part * partFrames;
-      const length = Math.min(partFrames, frames[sceneIndex] - offset);
-      const chunk = await renderDocumentaryClip(block, frames, sceneIndex, { offset, length });
+      const directed = job.documentaryVersion === 2;
+      const limit = directed ? directedPartFrames : partFrames;
+      const offset = part * limit;
+      const length = Math.min(limit, frames[sceneIndex] - offset);
+      let shots: DirectedShot[] | undefined;
+      if (directed) {
+        // Freeze the whole film once after recording. Every part and retry reads
+        // the same decisions, even if a cut crosses chapter or lease boundaries.
+        const path = 'documentary-v2/direction.json';
+        let plan: DirectedShot[][];
+        if (index === 0 && part === 0) {
+          const blocks = (await ref.collection('blocks').orderBy('index').get()).docs.map(d => d.data() as YouTubeScriptBlock);
+          if (blocks.length !== job.sceneCounts.length || blocks.some((b,i)=>b.index !== i || b.scenes.length !== job.sceneCounts![i]) || job.sceneFrames?.length !== count)
+            throw Error('Naskah dan waktu narasi belum lengkap.');
+          plan = planDocumentary(blocks, job.sceneFrames);
+          await save(ref, path, Buffer.from(JSON.stringify(plan)), 'application/json');
+        } else {
+          plan = JSON.parse((await bytes(ref, path)).toString());
+        }
+        shots = plan[blockIndex];
+        if (!shots?.length) throw Error('Rencana adegan tidak tersedia.');
+      }
+      const chunk = await renderDocumentaryClip(block, frames, sceneIndex, { offset, length }, shots);
       if ((await ref.get()).data()?.lease?.id !== leaseId) return;
-      const partName = (i: number) => `documentary-v1/parts/${index}-${i}.mp4`;
+      const partName = (i: number) => `documentary-v${job.documentaryVersion ?? 1}/parts/${index}-${i}.mp4`;
       if (offset + length < frames[sceneIndex]) {
         await save(ref, partName(part), chunk, 'video/mp4');
         await commit(ref, leaseId, { documentaryPart: part + 1 });
@@ -646,7 +669,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       }
       const names = Array.from({ length: part }, (_, i) => partName(i));
       const clip = part ? await joinDocumentaryParts([...await Promise.all(names.map(name => bytes(ref, name))), chunk]) : chunk;
-      await save(ref, documentaryName(index), clip, 'video/mp4');
+      await save(ref, documentaryName(index, job.documentaryVersion), clip, 'video/mp4');
       await commit(ref, leaseId, { imageIndex: index + 1, documentaryPart: 0 });
       if (part)
         await Promise.allSettled(names.map(name => object(ref, name).delete({ ignoreNotFound: true })));
@@ -743,7 +766,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     if (job.renderIndex < count) {
       const index = job.renderIndex;
       const source = job.documentary3d
-        ? bytes(ref, documentaryName(index)).then(animation => ({ animation, sourceFrames: job.sceneFrames![index] }))
+        ? bytes(ref, documentaryName(index, job.documentaryVersion)).then(animation => ({ animation, sourceFrames: job.sceneFrames![index] }))
         : job.animation3d
         ? bytes(ref, animationName(job.animationPack!, index)).then(animation => ({ animation, sourceFrames: job.animationPack!.frames[index] }))
         : Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`)]).then(([photo, overlay]) => ({ photo, overlay }));

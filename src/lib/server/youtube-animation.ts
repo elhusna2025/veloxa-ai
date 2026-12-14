@@ -11,7 +11,7 @@ export function animationName(pack: AnimationPack, index: number) {
   return `animation-${pack.id}/${index}.mp4`;
 }
 
-export function documentaryName(index: number) {
+export function documentaryName(index: number, version: 1 | 2 = 1) {
   if (!Number.isSafeInteger(index) || index < 0) throw new Error('Indeks visual tidak valid.');
-  return `documentary-v1/${index}.mp4`;
+  return `documentary-v${version}/${index}.mp4`;
 }

@@ -66,7 +66,7 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
     const isThumbnail = thumbnailId && (job.thumbnails?.options?.includes(thumbnailId) || job.thumbnails?.selected === thumbnailId);
     const clip = /^(\d{1,5})-animation\.mp4$/.exec(name);
     const animation = clip && job.documentary3d && job.animation3d && Number(clip[1]) < job.imageIndex
-      ? documentaryName(Number(clip[1]))
+      ? documentaryName(Number(clip[1]), job.documentaryVersion)
       : clip && (job.animation3d || job.state === 'script_review') && completeAnimation(job.animationPack, job.sceneCounts)
       && Number(clip[1]) < job.animationPack.frames.length ? animationName(job.animationPack, Number(clip[1])) : null;
     const reviewAsset = job.shortFilm?.review && (name === 'shots.jpg' ||

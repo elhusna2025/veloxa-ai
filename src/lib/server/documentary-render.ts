@@ -4,12 +4,16 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
+import type { DirectedShot } from '../documentary-direction';
+import { theatre } from './documentary-theatre';
 import { documentaryShots } from '../documentary-shots';
 import type { YouTubeScriptBlock } from '../youtube-production';
 import { documentaryStage, width, height } from './documentary-stage';
 
 // One worker lease renders at most 20 seconds of animation.
 export const partFrames = 25 * 20;
+// Keep the original lease boundaries for jobs already in progress.
+export const directedPartFrames = 25 * 7;
 export async function joinDocumentaryParts(parts: Buffer[]) {
   const dir = await mkdtemp(join(tmpdir(), 'veloxa-parts-'));
   try {
@@ -47,6 +51,7 @@ export async function renderDocumentaryClip(
   durations: number[],
   index: number,
   range?: { offset: number; length: number },
+  directed?: DirectedShot[],
 ) {
   if (
     durations.length !== block.scenes.length ||
@@ -66,7 +71,13 @@ export async function renderDocumentaryClip(
     throw new Error('Rentang klip tidak valid.');
   const start = durations.slice(0, index).reduce((a, b) => a + b, offset),
     end = start + length;
-  const shots = documentaryShots(block, durations).filter((s) => s.end > start && s.start < end);
+  if (
+    directed &&
+    (directed.at(-1)?.end !== durations.reduce((sum, f) => sum + f, 0) ||
+      directed.some((s, i) => s.start !== (directed[i - 1]?.end ?? 0) || s.start >= s.end))
+  )
+    throw Error('Rencana visual tidak sesuai waktu rekaman.');
+  const shots = (directed ?? documentaryShots(block, durations)).filter((s) => s.end > start && s.start < end);
   const dir = await mkdtemp(join(tmpdir(), 'veloxa-documentary-'));
   try {
     const file = join(dir, 'clip.mp4');
@@ -116,7 +127,7 @@ export async function renderDocumentaryClip(
     proc.stdin.on('error', () => proc.kill());
     try {
       for (const shot of shots) {
-        const draw = await documentaryStage(shot);
+        const draw = 'action' in shot ? await theatre(shot as DirectedShot) : await documentaryStage(shot);
         for (let f = Math.max(shot.start, start); f < Math.min(shot.end, end); f++) {
           const frame = draw(f);
           await new Promise<void>((resolve, reject) => proc.stdin.write(frame, (e) => (e ? reject(e) : resolve())));

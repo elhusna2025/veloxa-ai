@@ -534,6 +534,7 @@ test('documentary approval checks the active channel and starts audio with no pa
   const result = (await ref.get()).data()!;
   assert.equal(result.state, 'producing');
   assert.equal(result.documentary3d, true);
+  assert.equal(result.documentaryVersion, 2);
   assert.equal(result.dawnwritten3d, true);
   assert.equal(result.animation3d, true);
   assert.equal(result.imageIndex, 0);
