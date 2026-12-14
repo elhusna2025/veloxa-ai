@@ -217,13 +217,24 @@ export async function translateYouTubeReview(block: YouTubeScriptBlock, model: s
   return result.scenes;
 }
 
-export async function createYouTubeThumbnail(title: string, story: string, slot: number, note: string, model: string, previous?: Buffer) {
-  const prompt = [
-    'Design a single landscape YouTube documentary thumbnail readable at 160 pixels. Feature a clear focal subject and short, legible, high-contrast headline. Keep lettering inside generous safe margins.',
+export function youtubeThumbnailPrompt(title: string, story: string, slot: number, note: string, documentary3d: boolean) {
+  const style = documentary3d
+    ? [
+        'Design one landscape thumbnail for a cinematic 3D animated documentary. Render the entire composition as stylized 3D animation, including the characters. Avoid photographic faces, live-action cutouts and flat icons. On edits, redraw any mismatched source art in 3D.',
+        'Show a large expressive face reacting to one story-specific object. Use sculpted hair, expressive eyes, tactile materials, warm rim light and a soft, deep blue background. Keep the bottom right clear for the duration badge.',
+        'Unless the editor specifies different wording, reproduce the complete supplied title verbatim once. Divide it at a natural phrase or sentence break into a headline and a contrasting subtitle without adding words. Use bold white lettering, emphasize the key phrase in gold, and keep both readable on mobile inside safe margins.',
+      ]
+    : ['Design a single landscape YouTube documentary thumbnail readable at 160 pixels. Feature a clear focal subject and short, legible, high-contrast headline. Keep lettering inside generous safe margins.'];
+  return [
+    ...style,
     'Use the language of the title unless the editor requests another language. Only use facts from the story. Avoid invented documents, quotes, watermarks and unrelated branding.',
     slot === 0 ? 'Concept A emphasizes the protagonist and a pivotal choice.' : 'Concept B emphasizes the stakes, using a distinctive composition.',
     JSON.stringify({ title, story, editorNotes: note }),
   ].join('\n');
+}
+
+export async function createYouTubeThumbnail(title: string, story: string, slot: number, note: string, model: string, previous?: Buffer, documentary3d = false) {
+  const prompt = youtubeThumbnailPrompt(title, story, slot, note, documentary3d);
   const params = { model, prompt, n: 1, quality: 'medium' as const, output_format: 'jpeg' as const, size: '1536x864' as '1536x1024' };
   const images = client().images;
   let response: Awaited<ReturnType<typeof images.generate>>;

@@ -4,7 +4,7 @@ import { BRAND_PRESETS } from '../veloxa-engine';
 import { youtubeProductionSettings } from '../youtube-production';
 import sharp from 'sharp';
 import { parseYouTubeScript } from '../youtube-script-import';
-import { createYouTubePhoto, youtubeShotContext, writeYouTubeBlock } from './youtube-production-agent';
+import { createYouTubePhoto, youtubeThumbnailPrompt, youtubeShotContext, writeYouTubeBlock } from './youtube-production-agent';
 
 test('the storyboard illustrates the finished spoken script without rewriting or reordering it', async t => {
   const key = process.env.OPENAI_API_KEY;
@@ -111,4 +111,19 @@ test('landscape import holds short narrator fragments together and respects a di
   assert.equal(landscape.scenes.map(scene => scene.narration).join(' '), phrases.join(' ') + ' Ia akhirnya berangkat.');
   assert.match(landscape.scenes.at(-1)!.visual, /kereta meninggalkan stasiun/);
   assert.equal(parseYouTubeScript(input, [], 'short')[0].scenes.length, 15);
+});
+
+test('3D documentary covers keep both title phrases, concept and editor instructions on revisions', () => {
+  const title = 'The workshop was empty. Then came the first order.';
+  const note = 'Keep the wooden toy.';
+  const prompt = youtubeThumbnailPrompt(title, 'A small workshop.', 0, note, true);
+  assert.match(prompt, /stylized 3D animation/);
+  assert.match(prompt, /complete supplied title verbatim/);
+  assert.match(prompt, /headline and a contrasting subtitle/);
+  assert.match(prompt, /Concept A/);
+  assert.deepEqual(JSON.parse(prompt.split('\n').at(-1)!), { title, story: 'A small workshop.', editorNotes: note });
+  const other = youtubeThumbnailPrompt(title, '', 1, '', false);
+  assert.match(other, /Concept B/);
+  assert.match(other, /short, legible/);
+  assert.doesNotMatch(other, /stylized 3D animation/);
 });

@@ -347,7 +347,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           phase = 'load_previous_thumbnail';
           const original = action.expected ? await bytes(ref, 'thumb-' + action.expected + '.jpg') : undefined;
           phase = 'generate_thumbnail';
-          const image = await withYouTubeUsage(ref, () => createYouTubeThumbnail(job.outline?.title ?? job.settings.topic, story, action.slot, action.note, job.models.imageModel, original));
+          const image = await withYouTubeUsage(ref, () => createYouTubeThumbnail(job.outline?.title ?? job.settings.topic, story, action.slot, action.note, job.models.imageModel, original, job.documentary3d));
           phase = 'save_thumbnail_file';
           await saveYouTubeThumbnail(object(ref, 'thumb-' + token + '.jpg'), image);
           phase = 'save_thumbnail_metadata';
