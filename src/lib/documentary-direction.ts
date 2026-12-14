@@ -58,7 +58,14 @@ export const sets = {
   site: 'Lokasi pembangunan',
 } as const;
 export type SetName = keyof typeof sets;
-export type DirectedShot = Shot & { set: SetName; action: Action; cast: boolean; variant: number; wineStory: boolean };
+export type DirectedShot = Shot & {
+  set: SetName;
+  action: Action;
+  cast: boolean;
+  variant: number;
+  reframed?: boolean;
+  wineStory: boolean;
+};
 type Option = [SetName, Action];
 type Topic = [RegExp, ...Option[]];
 const topics: Topic[] = [
@@ -349,6 +356,25 @@ export function directDocumentary(
       for (const k of [pick.set + '/' + family(pick), 'a' + family(pick), 's' + pick.set]) counts.set(k, count(k) + 1);
       history.push(pick);
       return pick;
+    }),
+  );
+}
+
+export type ShotReview = {
+  checked: number;
+  total: number;
+  changes: { index: number; lens: number; variant: number }[];
+  similar: number[];
+};
+
+export function reviewedPlan(plan: DirectedShot[][], review?: ShotReview) {
+  if (!review?.changes.length) return plan;
+  const edits = new Map(review.changes.map((change) => [change.index, change]));
+  let index = 0;
+  return plan.map((block) =>
+    block.map((shot) => {
+      const edit = edits.get(index++);
+      return edit ? { ...shot, reframed: true, lens: edit.lens, variant: edit.variant } : shot;
     }),
   );
 }

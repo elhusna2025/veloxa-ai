@@ -1,7 +1,7 @@
 'use client';
 import { dawnwrittenChannelId, filmStyles, type FilmStyle } from '@/lib/dawnwritten-story';
 import { DawnwrittenEditor } from './DawnwrittenEditor';
-import { planDocumentary, shotLabel, type DirectedShot } from '@/lib/documentary-direction';
+import { planDocumentary, reviewedPlan, shotLabel, type DirectedShot } from '@/lib/documentary-direction';
 import { documentaryShots, lenses, motifs } from '@/lib/documentary-shots';
 import { scriptSections } from '../lib/youtube-script-sections';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,7 +31,7 @@ const Label = ({ title, children }: { title: string; children: React.ReactNode }
 const historyStep = 12;
 const createdDate = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
 
-function DocumentaryPlan({ block, frames, directed }: { block: YouTubeScriptBlock; frames?: number[]; directed?: DirectedShot[] }) {
+function DocumentaryPlan({ block, frames, directed, firstShot }: { firstShot: number; block: YouTubeScriptBlock; frames?: number[]; directed?: DirectedShot[] }) {
   const recorded = frames?.length === block.scenes.length;
   const shots = directed ?? documentaryShots(block, frames);
   const clock = (frame: number) => (frame / 25).toLocaleString('id-ID', { maximumFractionDigits: 1 });
@@ -39,7 +39,7 @@ function DocumentaryPlan({ block, frames, directed }: { block: YouTubeScriptBloc
     <h5 className="font-semibold">Rencana visual · {shots.length} bidikan 3D</h5>
     <p className="text-sm text-neutral-600">{recorded ? 'Waktu mengikuti narasi tersimpan.' : 'Perkiraan waktu dari awal bagian. Batas bidikan mengikuti durasi suara saat produksi.'}</p>
     <ol className="divide-y rounded-lg border px-3">{shots.map((shot, i) => <li key={shot.start} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-3 text-sm">
-      <span className="w-28 tabular-nums text-[#a92e5d]">{clock(shot.start)}–{clock(shot.end)} dtk</span>
+      <span className="w-28 tabular-nums text-[#a92e5d]">{directed && <span className="block font-medium">Bidikan {firstShot + i}</span>}{clock(shot.start)}–{clock(shot.end)} dtk</span>
       <span className="font-medium">{directed ? shotLabel(directed[i]) : motifs[shot.motif][0]}</span>
       <span className="text-neutral-600">{lenses[shot.lens]}</span>
       {shot.emphasis && <span className="break-words font-medium text-[#682943]">“{shot.emphasis}”</span>}
@@ -290,7 +290,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   const plannedShots = mode === 'planned' || mode === 'documentary';
   const direction = useMemo(() => {
     if (!current || !(mode === 'planned' || (mode === 'documentary' && current.documentaryVersion === 2))) return;
-    return planDocumentary(current.blocks, current.sceneFrames);
+    return reviewedPlan(planDocumentary(current.blocks, current.sceneFrames), current.shotReview);
   }, [mode, current]);
   const resources = productionResources(current?.settings ?? formSettings);
   const pacingIssue = current?.scriptSource === 'imported' && current.state === 'script_review' ? importPacingIssue(current.blocks) : '';
@@ -380,6 +380,10 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
       <section className={panel}><p className="text-sm font-medium text-[#a92e5d]">{productionStageLabel[current.state]}</p><h3 className="text-xl font-semibold">{current.outline?.title || current.settings.topic}</h3><p>{youtubeLanguageLabels[current.settings.language ?? 'id-ID']} · {current.settings.minutes} menit · {current.settings.kind === 'short' ? '9:16' : '16:9'}{current.settings.genre && current.settings.genre !== 'auto' && ` · ${youtubeGenreLabels[current.settings.genre]}`}</p>
         {current.filmStyle ? <p role="status">{current.message || (current.state === 'planning' ? 'Menyusun cerita dan 10 adegan film pendek 3D…' : productionStageLabel[current.state])}</p> :
           <VeloxaYouTubeProgress production={current} channelId={channelId} />}
+        {current.shotReview && current.shotReview.total > 0 && current.shotReview.checked === current.shotReview.total && <div className="space-y-1 text-sm text-neutral-600">
+          <p>Veloxa memeriksa {current.shotReview.checked} bidikan dan menyesuaikan {current.shotReview.changes.length} komposisi kamera.</p>
+          {current.shotReview.similar.length > 0 && <p className="text-amber-900">Tinjau kembali bidikan {current.shotReview.similar.map(i => i + 1).join(', ')}. Komposisinya masih mirip dengan bidikan sebelumnya.</p>}
+        </div>}
         <VeloxaYouTubeUsage usage={current.aiUsage} sceneCount={mode !== 'images' || current.settings.characters.length ? 0 : sceneCount} />
         {(current.state === 'attention' || current.state === 'cancelled') && <button disabled={Boolean(busy)} className={primary} onClick={() => action('resume')}>Lanjutkan produksi yang sama</button>}
         {viewer && <VeloxaYouTubeSceneGallery key={current.id} production={current} media={media} />}
@@ -389,7 +393,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
         {current.state === 'script_review' && <><div className="space-y-2">{sample && viewer ? <audio controls aria-label="Cuplikan pembuka" className="w-full" src={media(sample)} /> : <button type="button" disabled={Boolean(busy) || Boolean(editing)} className={secondary} onClick={requestSample}>{busy === 'Membuat cuplikan suara…' ? busy : 'Dengarkan cuplikan pembuka'}</button>}</div>{pacingIssue && <p role="status" className="text-amber-900">{pacingIssue}</p>}
           {mode === 'planned' && <section className="space-y-3 rounded-lg border p-4" aria-label="Dokumenter 3D">
             <h4 className="font-semibold">Dokumenter 3D · sekitar 8 detik per bidikan</h4>
-            <p>Veloxa menyusun bidikan dari seluruh naskah dan memeriksa pengulangan antarbagian. Buka tiap bagian untuk meninjau lokasi, aktivitas dan sudut kamera.</p>
+            <p>Veloxa menyusun bidikan dari seluruh naskah. Setelah suara siap, Veloxa membandingkan contoh gambar dan mencoba komposisi lain untuk bidikan yang mirip. Buka tiap bagian untuk meninjau lokasi, aktivitas dan sudut kamera.</p>
             <p className="text-sm text-neutral-600">Pemeran 3D fiktif memperagakan aktivitas pendukung dalam sekitar {direction?.flat().filter(shot => shot.cast).length} dari {direction?.flat().length} bidikan. Kuota produksi, suara AI dan pemrosesan server tetap berlaku.</p>
             <button type="button" disabled={navigationLocked || Boolean(pacingIssue)} className={primary} onClick={() => action('approve_documentary')}>Produksi dokumenter 3D</button>
           </section>}
@@ -422,7 +426,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
                 {time && <span className="ml-2 text-sm tabular-nums text-[#a92e5d]"> · {time}</span>}
                 <span className="mt-1 block font-normal text-neutral-600">{preview}</span>
               </summary>
-              {plannedShots && <DocumentaryPlan block={block} directed={direction?.[block.index]} frames={current.sceneFrames?.slice(firstScene, firstScene + block.scenes.length)} />}
+              {plannedShots && <DocumentaryPlan block={block} firstShot={1 + (direction?.slice(0, block.index).reduce((sum, shots) => sum + shots.length, 0) ?? 0)} directed={direction?.[block.index]} frames={current.sceneFrames?.slice(firstScene, firstScene + block.scenes.length)} />}
               <div className="space-y-4 py-3">{current.state === 'script_review' && current.settings.language === 'en-US' && !translations[block.index] && <button type="button" disabled={Boolean(busy) || Boolean(editing)} className={secondary} onClick={() => translate(block.index)}>Terjemahkan bagian {block.index + 1} untuk ditinjau</button>}{block.scenes.map((scene, index) => <div key={index} className="space-y-2">{!plannedShots && <h4 className="font-semibold">{index + 1}. {scene.title}</h4>}{times?.[firstScene + index] && <p className="text-sm tabular-nums text-[#a92e5d]">{times[firstScene + index]} · mengikuti audio adegan</p>}{!plannedShots && <p className="text-sm text-neutral-600">{scene.supporting}</p>}{scene.lines.map((line, i) => <p key={i}><span className="font-medium">{line.speakerId === 'narrator' ? 'Narator' : current.settings.characters.find(actor => actor.id === line.speakerId)?.name}: </span>{line.text}</p>)} {translations[block.index]?.[index] && <p lang="id" className="border-l-2 pl-3 text-sm">Terjemahan untuk tinjauan · {translations[block.index][index]}</p>}{!plannedShots && <p className="text-sm text-neutral-500">Visual: {scene.visual}</p>}</div>)}{current.state === 'script_review' && <button disabled={Boolean(editing) || Boolean(busy)} className={secondary} onClick={() => openScriptEditor(block)}>Edit bagian {block.index + 1}</button>}</div>
             </details>
           </div>

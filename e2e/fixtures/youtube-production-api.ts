@@ -25,7 +25,8 @@ export async function veloxaApi(path: string, init?: RequestInit) {
     if (init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
       if (body.action !== 'approve_documentary' || !body.confirmed) throw new Error('Incorrect media approval');
-      return { production: { ...production, state: 'attention', documentary3d: true, animation3d: true,
+      return { production: { ...production, state: 'attention', documentary3d: true, animation3d: true, documentaryVersion: 2,
+        shotReview: { checked: 8, total: 8, changes: [{index: 2, lens: 1, variant: 2}], similar: [4] },
         sceneFrames: [375, 375, 375, 375], progress: { ...item.progress, images: 2, audio: 1 } } };
     }
     return { defaults: { channelId: dawnwrittenChannelId, language: 'en-US' }, productions: [production] };

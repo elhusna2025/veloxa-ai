@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ShotReview } from './documentary-direction';
 import { documentaryShots } from './documentary-shots';
 import { dawnwrittenChannelId } from './dawnwritten-story';
 
@@ -78,6 +79,7 @@ export type YouTubeProduction = {
   scriptSource?: 'imported'; outline?: YouTubeOutline; blocks: YouTubeScriptBlock[]; completedScenes: number;
   createdAt: number; updatedAt: number; retryAt?: number; message?: string;
   animationAvailable?: boolean; animation3d?: boolean; documentary3d?: boolean; documentaryVersion?: 2;
+  shotReview?: ShotReview;
   timedLongForm?: boolean; durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];
@@ -142,6 +144,8 @@ export function productionProgress(value: YouTubeProduction, channelId?: string 
   const phase = first < 0 ? 'complete' : rows[first].id;
   let detail = phase === 'script' ? value.outline ? `Menulis naskah menit ${Math.min(scripts + 1, value.settings.minutes)} dari ${value.settings.minutes}` : 'Menyusun alur dan kerangka video'
     : phase === 'characters' ? `Membuat acuan karakter dan contoh suara ${Math.min((p?.characters ?? 0) + 1, value.settings.characters.length)} dari ${value.settings.characters.length}`
+    : phase === 'images' && procedural && value.shotReview && (!value.shotReview.total || value.shotReview.checked < value.shotReview.total)
+      ? `Memeriksa kemiripan visual · ${value.shotReview.checked} dari ${images.total} bidikan`
     : phase === 'images' && procedural ? `Merender bidikan 3D · ${images.done} dari ${images.total} selesai`
     : phase === 'images' && mode !== 'images' ? 'Menunggu kelengkapan klip animasi 3D.'
     : phase === 'images' ? p ? `Membuat gambar adegan ${Math.min(p.images + 1, count)} dari ${count}` : 'Menyiapkan gambar dan suara'

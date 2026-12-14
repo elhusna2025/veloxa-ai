@@ -31,6 +31,12 @@ Tindakan `approve_documentary` memeriksa revisi, channel aktif, status, dan kele
 Pekerja merender objek 3D di CPU pada 1280 × 720 dan 25 fps. Setiap klip tanpa suara di galeri mengikuti satu paragraf. Untuk persetujuan dokumenter baru, pekerja menyimpan rencana dari waktu rekaman di `documentary-v2/direction.json` dalam folder privat produksi. Setiap proses membaca rencana tersebut dan merender hingga 175 frame per langkah, lalu menyambung potongan tanpa pengodean ulang. Pekerjaan versi pertama tetap memakai penyimpanan asli dan ukuran 500 frame. Progres bidikan dihitung dari klip lengkap yang tersimpan. Pengulangan proses tetap memakai jalur 3D. Suara AI, komputasi dan penyimpanan tetap memakai sumber daya.
 
 
+### Pemeriksaan visual otomatis
+
+Persetujuan dokumenter baru mengaktifkan `shotReview`. Setelah audio siap, pekerja mengambil satu contoh tampilan dari tengah setiap bidikan tanpa teks dan membandingkan kecerahan 24 × 14 area dengan hingga 48 bidikan sebelumnya. Pemeriksaan lebih ketat untuk bidikan berdekatan. Satu langkah memeriksa paling banyak 16 bidikan. Jika gambar terlalu mirip, pekerja mencoba hingga dua variasi dan memilih komposisi yang paling berbeda sambil mempertahankan aktivitas, pemeran dan waktu. Perubahan kamera dan progres disimpan bersama agar bisa dilanjutkan setelah gangguan. Ringkasan kecerahan sementara dibuang setelah pemeriksaan selesai. Produksi yang sudah berjalan tanpa `shotReview` tetap memakai rencananya.
+
+Studio menandai nomor bidikan yang masih mirip. Metode ini menguji komposisi di tengah bidikan dan dapat melewatkan gerak berulang, kekeliruan konteks atau kemiripan yang baru terlihat saat pemutaran. Tinjau video sebelum menerbitkan.
+
 ### Aset pemeran dan kamera dokumenter
 
 Untuk memperbarui geometri wajah, ikuti `scripts/dawnwritten-3d/portraits/README.md`. Untuk membangun ulang modul raster CPU, jalankan `sh scripts/dawnwritten-3d/raster/build.sh` dari akar proyek. Simpan kedua aset bersama kode sumber di Git supaya pekerja tidak perlu mengunduh model atau memasang kompiler saat produksi. Uji pemilihan bidikan dan hasil video H.264 dengan `node --import tsx --test src/lib/server/documentary-direction.test.ts`.

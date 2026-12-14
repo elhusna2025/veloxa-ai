@@ -537,6 +537,16 @@ export async function theatre(shot: DirectedShot) {
         top ? 1.112 : 0.24,
         1080 + 100 * pan,
       );
+    } else if (action === 'arrive' && shot.reframed) {
+      // A return visit can move from an establishing view to the entrance,
+      // roof line or a side track while preserving the building itself.
+      g.begin(
+        [pan * (lens === 3 ? 1.98 : 0.48), lens === 1 ? 1.18 : 1.42, -1.01],
+        [8.67, 3.38, 7.22, 5.74][lens],
+        [-0.36, 0.224, 0.48, -0.505][lens] + pan * 0.21,
+        [0.184, 0.048, 0.684, 0.12][lens],
+        1070 + pan * 152,
+      );
     } else if (action === 'bid' && v > 0) {
       g.begin(
         [ax + 0.134, 1.519, 0.119],

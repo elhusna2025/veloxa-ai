@@ -3,7 +3,8 @@ import { planDawnwrittenFilm } from './youtube-production-agent';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
 import { documentaryScore } from './documentary-score';
-import { planDocumentary, type DirectedShot } from '../documentary-direction';
+import { reviewShots } from './documentary-review';
+import { planDocumentary, reviewedPlan, type DirectedShot } from '../documentary-direction';
 import { directedPartFrames, joinDocumentaryParts, partFrames, renderDocumentaryClip } from './documentary-render';
 import { documentaryName, animationName, completeAnimation, type AnimationPack } from './youtube-animation';
 import { withYouTubeUsage } from './youtube-production-usage';
@@ -42,6 +43,7 @@ type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
   documentaryPart?: number;
+  documentaryFingerprints?: string[];
   dawnwritten3d?: boolean; narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
@@ -79,6 +81,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
     ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
     ...(job.documentary3d ? { documentary3d: true } : {}),
+    ...(job.shotReview ? { shotReview: job.shotReview } : {}),
     ...(job.documentaryVersion === 2 ? { documentaryVersion: 2 } : {}),
     ...(job.animation3d ? { animation3d: true } : {}),
     ...(job.state === 'script_review' && completeAnimation(job.animationPack, job.sceneCounts) ? { animationAvailable: true } : {}),
@@ -463,6 +466,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
               throw new ApiError(409, 'Dokumenter 3D memerlukan video Dawnwritten berbahasa Inggris dengan narator saja.');
             patch.documentary3d = true;
             patch.documentaryVersion = 2;
+            patch.shotReview = { checked: 0, total: 0, changes: [], similar: [] };
             patch.animation3d = true;
             patch.narrativeComposition = true;
           }
@@ -647,7 +651,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         // the same decisions, even if a cut crosses chapter or lease boundaries.
         const path = 'documentary-v2/direction.json';
         let plan: DirectedShot[][];
-        if (index === 0 && part === 0) {
+        if (index === 0 && part === 0 && !job.shotReview?.checked) {
           const blocks = (await ref.collection('blocks').orderBy('index').get()).docs.map(d => d.data() as YouTubeScriptBlock);
           if (blocks.length !== job.sceneCounts.length || blocks.some((b,i)=>b.index !== i || b.scenes.length !== job.sceneCounts![i]) || job.sceneFrames?.length !== count)
             throw Error('Naskah dan waktu narasi belum lengkap.');
@@ -656,7 +660,13 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         } else {
           plan = JSON.parse((await bytes(ref, path)).toString());
         }
-        shots = plan[blockIndex];
+        // Only new approvals opt in. A review step never advances clip progress.
+        if (job.shotReview && (!job.shotReview.total || job.shotReview.checked < job.shotReview.total)) {
+          const { review, history } = await reviewShots(plan, job.shotReview, job.documentaryFingerprints ?? []);
+          await commit(ref, leaseId, { shotReview: review, documentaryFingerprints: review.checked === review.total ? [] : history });
+          return;
+        }
+        shots = reviewedPlan(plan, job.shotReview)[blockIndex];
         if (!shots?.length) throw Error('Rencana adegan tidak tersedia.');
       }
       const chunk = await renderDocumentaryClip(block, frames, sceneIndex, { offset, length }, shots);
