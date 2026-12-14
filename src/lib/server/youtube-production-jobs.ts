@@ -788,7 +788,9 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       const result = await renderYouTubeScene({ ...visual, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
         startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
       await Promise.all([save(ref, `${index}.ts`, result.ts, 'video/mp2t'), save(ref, `${index}-render.pcm`, result.audio, 'application/octet-stream'), save(ref, `${index}-last.jpg`, result.last, 'image/jpeg')]);
-      await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
+      await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }, tx => {
+        if (job.documentary3d && result.cues?.length) tx.update(sceneRef(ref,index), { speechCues: result.cues });
+      }); return;
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
     const cinema = job.dawnwritten3d && job.openingFrames === 150

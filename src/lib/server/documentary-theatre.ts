@@ -1,3 +1,4 @@
+import { forestStage } from './documentary-forest-stage';
 import { insertCamera } from './documentary-inserts';
 import sharp from 'sharp';
 import { join } from 'node:path';
@@ -470,6 +471,11 @@ export async function theatre(shot: DirectedShot, proof = false) {
   return (f: number) => {
     const t = (f - shot.start) / max(1, shot.end - shot.start - 1),
       u = t * t * (3 - 2 * t);
+    if (shot.forest) {
+      const pixels = forestStage(g,shot,t);
+      title?.(pixels,t);
+      return pixels;
+    }
     const pan = (u - 0.5) * dir,
       angle = (lens === 3 ? 0.56 : 0.24) * pan + (wide ? 0.234 : 0.166) * (v - 1);
     const radius =

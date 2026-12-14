@@ -1,3 +1,4 @@
+import { forestCoverage, forestLabels, type ForestView } from './documentary-forest';
 import { cinematicCoverage, insertLabels, type Coverage } from './documentary-coverage';
 import { documentaryShots, motifs, type Shot, type Motif } from './documentary-shots';
 import type { YouTubeScriptBlock } from './youtube-production';
@@ -66,6 +67,9 @@ export type DirectedShot = Shot & Coverage & {
   variant: number;
   reframed?: boolean;
   wineStory: boolean;
+  highlands?: boolean;
+  forest?: ForestView;
+  opened?: boolean;
 };
 type Option = [SetName, Action];
 type Topic = [RegExp, ...Option[]];
@@ -233,6 +237,7 @@ const objects: Motif[] = ['auction', 'wine', 'table', 'money', 'key', 'camera', 
 const noPeople: Action[] = ['travel', 'arrive', 'panorama', 'skyline', 'detail', 'empty', 'dossier', 'cargo'];
 const family = (s: DirectedShot) => (s.action === 'detail' ? s.motif : s.action);
 export function shotLabel(s: DirectedShot) {
+  if (s.forest) return forestLabels[s.forest];
   if (s.insert) return insertLabels[s.insert.kind];
   return s.action === 'detail' ? motifs[s.motif][0] : sets[s.set] + ' · ' + actions[s.action];
 }
@@ -248,7 +253,7 @@ export function planDocumentary(blocks: Pick<YouTubeScriptBlock, 'index' | 'scen
       return frames.slice(start, cursor);
     });
   const plan = directDocumentary(blocks, timings);
-  return cinematic ? cinematicCoverage(plan) : plan;
+  return cinematic ? forestCoverage(cinematicCoverage(plan)) : plan;
 }
 
 // Rank against the entire preceding film. A lens change never counts as a new scene.

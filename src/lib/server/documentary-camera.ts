@@ -1,5 +1,6 @@
 // Software camera for the server. Metres, Y up, +Z toward the audience.
 // Scanline depth and interpolated vertex lighting keep the cast smooth without a GPU.
+import type { reaction } from './documentary-performance';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ let head: Promise<Surface[]> | undefined;
 export function studioHead() {
   return (head ??= readFile(join(process.cwd(), 'src/lib/server/dawnwritten/studio-head.bin')).then((b) => {
     const out: Surface[] = [];
-    for (let p = 0; p < b.length; ) {
+    for (let p = 0; p < b.length;) {
       const kind = b[p++],
         cols = b[p++],
         rows = b[p++],
@@ -221,7 +222,18 @@ export function camera(model: Surface[], sky: Buffer) {
       last = t;
     }
   }
-  function face(x: number, y: number, z: number, s: number, yaw: number, nod: number, blink: number, role: number) {
+  function face(
+    x: number,
+    y: number,
+    z: number,
+    s: number,
+    yaw: number,
+    nod: number,
+    blink: number,
+    role: number,
+    expression?: ReturnType<typeof reaction>,
+    localCast = false,
+  ) {
     const ct = cos(yaw),
       st = sin(yaw),
       cn = cos(nod),
@@ -233,22 +245,46 @@ export function camera(model: Surface[], sky: Buffer) {
       const pts: Vertex[] = [];
       for (let j = 0; j < v.length; j++) {
         let [a, b, c, nx, ny, nz, r, g, blue] = v[j];
+        if (expression) {
+          // Move the skin and lips together, tapering the displacement into the cheeks.
+          if (kind === 2 || (kind === 0 && c > 0.4 && b < -0.28 && b > -0.71)) {
+            const influence = max(0, 1 - Math.abs(b + 0.48) * 4.6) * min(1, max(0, (0.5 - Math.abs(a)) * 4.2));
+            const lift = expression.smile * min(1, (a / 0.255) ** 2) * influence;
+            b += lift;
+            c += 0.6 * lift;
+          }
+          if (kind === 4 && b > 0.165) {
+            const lift = expression.brow * max(0, 1.22 - 1.96 * Math.abs(a));
+            b += lift;
+            c -= 0.26 * lift;
+          }
+          if (kind === 1) {
+            const center = max(0, 1 - ((Math.abs(a) - 0.347) / 0.197) ** 2);
+            a += expression.gaze * center;
+            b -= expression.down * center * max(0, 1 - ((b + 0.035) / 0.116) ** 2);
+          }
+        }
         if (kind === 1 || (kind === 4 && b < 0.104 && b > -0.23)) {
           b += (-0.054 - b) * blink;
           c -= 0.129 * blink;
         }
         if (kind === 3 || kind === 4) {
-          const tint = dark ? 0.29 : man ? 0.43 : 1;
+          const tint = localCast ? 0.205 : dark ? 0.29 : man ? 0.43 : 1;
           r *= tint;
           g *= tint;
-          blue *= dark ? 0.43 : tint;
+          blue *= localCast ? 0.265 : dark ? 0.43 : tint;
         } else if (kind === 0 || kind === 2) {
-          if (dark) {
+          if (localCast) {
+            const tone = [0.62, 0.53, 0.71][role % 3];
+            r *= tone;
+            g *= tone * 0.72;
+            blue *= tone * 0.63;
+          } else if (dark) {
             r *= 0.76;
             g *= 0.61;
             blue *= 0.57;
           }
-          if (man) {
+          if (man && !localCast) {
             r *= 0.92;
             g *= 0.87;
             blue *= 0.8;

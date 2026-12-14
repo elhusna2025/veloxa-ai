@@ -60,3 +60,19 @@ test('Achird retakes adjust a still-short take and a long take from their actual
   assert.equal(retakeAchirdRate(1.16, 73, 60), 1.41);
   assert.equal(retakeAchirdRate(1.3, 85, 60), 1.5);
 });
+
+import { speechCues } from './youtube-speech-cues';
+import { youtubeWebVtt } from '../youtube-captions';
+import { parseYouTubeScript } from '../youtube-script-import';
+
+test('one measured pause drives burned and downloadable captions across the opening', () => {
+  const line = 'The gate was locked. The women came back.';
+  const pcm = Buffer.concat([Buffer.alloc(4800), Buffer.alloc(48000,12), Buffer.alloc(43200), Buffer.alloc(67200,10), Buffer.alloc(28800)]);
+  const bounds = youtubeSpeechBounds(pcm);
+  const cues = speechCues(line,100,1280,720,bounds,pcm);
+  assert.deepEqual(cues, [{start:10,end:128,text:'The gate was locked.'},{start:200,end:340,text:'The women came back.'}]);
+  assert.match(sceneSubtitles(line,100,1280,720,bounds,cues), /0:00:02.00,0:00:03.40/);
+  const script = parseYouTubeScript('Minute 1 — Gate\nNarrator: ' + line);
+  assert.match(youtubeWebVtt(script,[100],150,[cues]),/00:00:08.000 --> 00:00:09.400/);
+  assert.doesNotMatch(youtubeWebVtt(script,[100],150,[[{start:0,end:88,text:'old edit'}]]), /old edit/);
+});

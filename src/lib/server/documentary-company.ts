@@ -1,3 +1,4 @@
+import { reaction, finger } from './documentary-performance';
 import type { DirectedShot } from '../documentary-direction';
 import type { Camera, V } from './documentary-camera';
 import { unit, cross } from './documentary-camera';
@@ -52,7 +53,7 @@ const skins = [0xf5b090, 0xb36c52, 0xe59b75];
 export function performer(g: Camera, shot: DirectedShot, x: number, z: number, role: number, t: number, extra = false) {
   const { rod, ball, box } = g;
   const a = extra ? 'listen' : shot.action,
-    skin = skins[role % 3],
+    skin = (shot.highlands ? [0x99573b, 0x81402f, 0xb26b48] : skins)[role % 3],
     jacket = costumes[role];
   const phase = role * 2.31 + (shot.seed % 7),
     breath = sin(phase + t * 12) * 0.009,
@@ -80,7 +81,7 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
     lean = handwork ? 0.045 * beat : 0;
   const theta = look + (handwork ? 0.145 : 0.29) * sin(t * 5 + phase) * 0.63 + (extra ? 0.29 * sign : 0);
   const nod = (handwork ? 0.11 : 0.01) + 0.072 * sin(phase + 13 * t) + 0.133 * beat;
-  const blink = max(0, 1 - Math.abs(((t * 8 + 0.53 * role + 0.68) % 3.46) - 1.55) / 0.11);
+  const performance = reaction(shot, t, role, handwork);
   for (const side of [-1, 1]) {
     const swing = walking ? 0.155 * side * cos(stride) : 0;
     const lift = walking ? 0.081 * max(0, -side * sin(stride)) : 0;
@@ -102,7 +103,7 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
       rod([x + d * 0.146, 1.27, z + 0.249 + lean], [x + d * 0.13, 1.356, z + 0.111 + lean], 0.016, walnut);
     box(x, 1.089, z + 0.258 + lean, 0.227, 0.09, 0.01, walnut);
   }
-  g.face(x, eyeY, z + lean, 0.247, theta, nod, blink, role);
+  g.face(x, eyeY, z + lean, 0.247, theta, nod, performance.blink, role, performance, shot.highlands);
   if (role % 3 === 2) {
     // A short close beard and cap distinguish the porter from the other staff.
     const dx = sin(theta),
@@ -135,9 +136,29 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
     rod(elbow, wrist, 0.079, jacket, 0.064);
     rod(wrist, p, 0.062, cream, 0.046);
     ball(...p, 0.063, 0.055, 0.067, skin);
-    for (let i = 0; i < 4; i++)
-      ball(p[0] - side * 0.044, p[1] + (i - 1.5) * 0.021, p[2] + 0.027, closed ? 0.034 : 0.057, 0.014, 0.027, skin, 8);
-    ball(p[0] - side * 0.038, p[1] + 0.043, p[2] - 0.022, 0.033, 0.026, 0.045, skin, 8);
+    const gripping =
+      ['pack', 'read', 'brief', 'file'].includes(a) ||
+      (closed && handwork && a !== 'price') ||
+      (closed && (a === 'bid' || a === 'call')) ||
+      (side < 0 && a === 'teach');
+    const tilt = a === 'price' ? -0.63 : a === 'listen' ? 0.34 * performance.curl : -0.06;
+    for (let i = 0; i < 4; i++) {
+      const grip =
+        a === 'price' && i === 0
+          ? 0.02
+          : gripping
+            ? 0.8 + 0.08 * performance.curl
+            : 0.17 + i * 0.063 + 0.27 * performance.curl;
+      const { knuckle, joint, tip } = finger(p, side, i, grip, tilt);
+      rod(knuckle, joint, 0.013, skin, 0.012, 8);
+      ball(...joint, 0.012, 0.012, 0.012, skin, 8);
+      rod(joint, tip, 0.012, skin, 0.0095, 8);
+      ball(...tip, 0.0095, 0.0095, 0.0095, skin, 8);
+    }
+    const thumb: V = [p[0] - side * 0.037, p[1] + 0.036, p[2] - 0.019];
+    const pad: V = [p[0] - side * 0.078, p[1] + 0.055, p[2] + (gripping ? 0.015 : -0.032)];
+    rod(thumb, pad, 0.023, skin, 0.016, 8);
+    ball(...pad, 0.016, 0.016, 0.016, skin, 8);
   };
   const y = 1.02,
     front = z + 0.523;
@@ -201,8 +222,16 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
   } else if (a === 'make' || a === 'pick') {
     right = [x + 0.217 - 0.102 * beat, y + 0.13 + 0.108 * beat, front];
     const col = a === 'pick' ? 0x569256 : brass;
-    ball(right[0] - 0.112, right[1], front, 0.083, 0.08, 0.061, col);
-    if (a === 'pick') ball(right[0] - 0.145, right[1] + 0.077, front, 0.044, 0.035, 0.019, 0x96bf4a);
+    if (shot.forest === 'nursery') {
+      const px = right[0] - 0.115,
+        py = right[1] - 0.103;
+      rod([px, py, front], [px, py + 0.18, front], 0.067, 0xc26b41, 0.096, 16);
+      ball(px, py + 0.18, front, 0.094, 0.013, 0.094, 0x673827);
+      sapling(g, px, py + 0.184, front, t, 0.223);
+    } else {
+      ball(right[0] - 0.112, right[1], front, 0.083, 0.08, 0.061, col);
+      if (a === 'pick') ball(right[0] - 0.145, right[1] + 0.077, front, 0.044, 0.035, 0.019, 0x96bf4a);
+    }
   } else if (a === 'price') {
     box(x, 0.998, front + 0.081, 0.39, 0.102, 0.268, ink);
     for (let i = -1; i <= 1; i++)
@@ -219,4 +248,20 @@ export function performer(g: Camera, shot: DirectedShot, x: number, z: number, r
   }
   hand(-1, left);
   hand(1, right, true);
+}
+
+export function sapling(g: Camera, x: number, y: number, z: number, t: number, h: number) {
+  const sway = 0.055 * sin(t * 6 + x * 9);
+  g.rod([x, y, z], [x + sway * h, y + h, z], h * 0.029, 0x4b702b, 0.009 * h, 8);
+  for (let j = 0; j < 6; j++) {
+    const d = j % 2 ? 1 : -1,
+      k = 0.36 + 0.12 * j;
+    const base: V = [x + sway * h * k, y + h * k, z];
+    const tip: V = [base[0] + h * d * 0.29, base[1] + h * (0.13 + 0.055 * sin(t * 8 + j)), z + 0.065 * h * cos(j)];
+    const middle: V = [(base[0] + tip[0]) * 0.5, (base[1] + tip[1]) * 0.5, (base[2] + tip[2]) * 0.5];
+    const color = [0x39723c, 0x679632, 0xb4ca45][j >> 1];
+    g.rod(base, middle, 0.008 * h, color, 0.08 * h, 8);
+    g.rod(middle, tip, 0.08 * h, color, 0.002 * h, 8);
+    g.rod([base[0], base[1], z + 0.01 * h], [middle[0], middle[1], middle[2] + 0.08 * h], 0.006 * h, 0xd7db81);
+  }
 }
