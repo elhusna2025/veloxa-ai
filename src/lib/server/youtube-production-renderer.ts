@@ -287,7 +287,7 @@ export async function renderYouTubeScene(input: {
   pcm: Buffer; frames: number; startFrame: number;
   index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string; followsOpening?: boolean;
 } & ({ photo: Buffer; overlay: Buffer; animation?: never } | { animation: Buffer; sourceFrames: number })) {
-  if (input.animation && (input.kind !== 'video' || !Number.isSafeInteger(input.sourceFrames) || input.sourceFrames < 2 || input.sourceFrames > 1350))
+  if (input.animation && (input.kind !== 'video' || !Number.isSafeInteger(input.sourceFrames) || input.sourceFrames < 2 || input.sourceFrames > 25 * 90))
     throw new Error('Klip animasi tidak valid.');
   if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 90 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
   const audio = await normalizeYouTubeSceneAudio(input.pcm, input.frames);

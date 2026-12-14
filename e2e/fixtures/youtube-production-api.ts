@@ -1,3 +1,4 @@
+import { dawnwrittenChannelId } from '../../src/lib/dawnwritten-story';
 import { parseYouTubeScript } from '../../src/lib/youtube-script-import';
 import type { YouTubeProduction } from '../../src/lib/youtube-production';
 // Browser fixture only. No Firebase sessions, paid AI calls or external writes.
@@ -16,6 +17,19 @@ let failedOpen = false;
 let imported: YouTubeProduction | undefined;
 export async function veloxaApi(path: string, init?: RequestInit) {
   if (path.includes('/media/')) return { ready: true };
+  if (requestedState === 'documentary') {
+    const text = 'In a warehouse in Virginia, a man has just bought a hundred cases of wine. The entire order comes to two hundred dollars.';
+    const production = { ...item, state: 'script_review', settings: { ...item.settings, language: 'en-US', minutes: 1, characters: [] },
+      blocks: [{ ...item.blocks[0], scenes: item.blocks[0].scenes.map(s => ({ ...s, narration: text,
+        lines: [{ speakerId: 'narrator', text }], visual: 'Ilustrasikan isi narasi berikut.', characterIds: [] })) }] };
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      if (body.action !== 'approve_documentary' || !body.confirmed) throw new Error('Incorrect media approval');
+      return { production: { ...production, state: 'attention', documentary3d: true, animation3d: true,
+        sceneFrames: [375, 375, 375, 375], progress: { ...item.progress, images: 2, audio: 1 } } };
+    }
+    return { defaults: { channelId: dawnwrittenChannelId, language: 'en-US' }, productions: [production] };
+  }
   if (requestedState === 'history') {
     const history = Array.from({ length: 17 }, (_, i) => ({
       id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0'),

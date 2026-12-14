@@ -10,3 +10,8 @@ export function animationName(pack: AnimationPack, index: number) {
   if (!Number.isInteger(index) || index < 0 || index >= pack.frames.length) throw new Error('Klip tidak tersedia.');
   return `animation-${pack.id}/${index}.mp4`;
 }
+
+export function documentaryName(index: number) {
+  if (!Number.isSafeInteger(index) || index < 0) throw new Error('Indeks visual tidak valid.');
+  return `documentary-v1/${index}.mp4`;
+}

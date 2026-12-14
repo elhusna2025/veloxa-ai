@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { documentaryShots } from './documentary-shots';
+import { dawnwrittenChannelId } from './dawnwritten-story';
 
 export const youtubeLanguages = ['id-ID', 'en-US'] as const;
 export type YouTubeLanguage = typeof youtubeLanguages[number];
@@ -75,7 +77,7 @@ export type YouTubeProduction = {
   id: string; revision: number; settings: YouTubeProductionSettings; state: YouTubeProductionState;
   scriptSource?: 'imported'; outline?: YouTubeOutline; blocks: YouTubeScriptBlock[]; completedScenes: number;
   createdAt: number; updatedAt: number; retryAt?: number; message?: string;
-  animationAvailable?: boolean; animation3d?: boolean;
+  animationAvailable?: boolean; animation3d?: boolean; documentary3d?: boolean;
   timedLongForm?: boolean; durationSeconds?: number; videoBytes?: number;
   portraits?: string[];
   sceneFrames?: number[];
@@ -92,16 +94,45 @@ export function productionSummary(job: Pick<YouTubeProduction, 'id' | 'state' | 
 }
 export type ProductionSummary = ReturnType<typeof productionSummary>;
 export type ProductionProgressStep = { id: string; label: string; done: number; total: number; status: 'complete' | 'current' | 'waiting' };
-export function productionProgress(value: YouTubeProduction) {
+// Same eligibility as scripts/dawnwritten-3d/attach.ts. A plan is not an attached pack.
+export function supportsDawnwrittenClips(settings: YouTubeProductionSettings, channelId?: string | null) {
+  return channelId === dawnwrittenChannelId && settings.kind === 'video'
+    && settings.language === 'en-US' && settings.characters.length === 0;
+}
+export function visualMode(job: YouTubeProduction, channelId?: string | null) {
+  if (job.documentary3d) return 'documentary';
+  if (job.animation3d) return 'animation';
+  if (job.state === 'script_review' && !job.shortFilm && !job.filmStyle) {
+    if (job.animationAvailable) return 'attached';
+    if (supportsDawnwrittenClips(job.settings, channelId)) return 'planned';
+  }
+  return 'images';
+}
+export function productionProgress(value: YouTubeProduction, channelId?: string | null) {
+  const mode = visualMode(value, channelId);
   const count = value.blocks.reduce((sum, block) => sum + block.scenes.length, 0), p = value.progress;
   const bounded = (n: number | undefined, total: number) => Math.max(0, Math.min(total, Number.isFinite(n) ? Math.floor(n!) : 0));
   const scripts = bounded(value.blocks.length, value.settings.minutes);
-  const images = { id: 'images', label: value.animation3d ? 'Klip animasi 3D' : 'Gambar adegan', done: bounded(p?.images, count), total: count };
+  const procedural = mode === 'planned' || mode === 'documentary';
+  const images = { id: 'images', label: mode === 'images' ? 'Gambar adegan' : procedural ? 'Bidikan 3D' : 'Klip animasi 3D',
+    done: mode === 'attached' ? count : bounded(p?.images, count), total: count };
+  if (procedural) {
+    images.done = images.total = 0;
+    let offset = 0;
+    for (const block of value.blocks) {
+      const frames = value.sceneFrames?.slice(offset, offset + block.scenes.length);
+      const shots = documentaryShots(block, frames);
+      images.total += shots.length;
+      const saved = frames?.slice(0, Math.max(0, (p?.images ?? 0) - offset)).reduce((a,b) => a+b, 0) ?? 0;
+      images.done += shots.filter(s => s.end <= saved).length;
+      offset += block.scenes.length;
+    }
+  }
   const audio = { id: 'audio', label: 'Narasi & dialog', done: bounded(p?.audio, value.settings.minutes), total: value.settings.minutes };
   const rows = [
     { id: 'script', label: 'Naskah', done: scripts + (value.outline ? 1 : 0), total: value.settings.minutes + 1 },
     ...(value.settings.characters.length ? [{ id: 'characters', label: 'Karakter & contoh suara', done: bounded(p?.characters ?? value.portraits?.length, value.settings.characters.length), total: value.settings.characters.length }] : []),
-    ...(value.timedLongForm ? [audio, images] : [images, audio]),
+    ...(value.timedLongForm || procedural ? [audio, images] : [images, audio]),
     { id: 'render', label: 'Video akhir', done: bounded(p?.rendered ?? value.completedScenes, count) + (value.state === 'ready' ? 1 : 0), total: count + 1 },
   ];
   // A completed production confirms all stages, including records predating detailed counters.
@@ -111,13 +142,18 @@ export function productionProgress(value: YouTubeProduction) {
   const phase = first < 0 ? 'complete' : rows[first].id;
   let detail = phase === 'script' ? value.outline ? `Menulis naskah menit ${Math.min(scripts + 1, value.settings.minutes)} dari ${value.settings.minutes}` : 'Menyusun alur dan kerangka video'
     : phase === 'characters' ? `Membuat acuan karakter dan contoh suara ${Math.min((p?.characters ?? 0) + 1, value.settings.characters.length)} dari ${value.settings.characters.length}`
+    : phase === 'images' && procedural ? `Merender bidikan 3D · ${images.done} dari ${images.total} selesai`
+    : phase === 'images' && mode !== 'images' ? 'Menunggu kelengkapan klip animasi 3D.'
     : phase === 'images' ? p ? `Membuat gambar adegan ${Math.min(p.images + 1, count)} dari ${count}` : 'Menyiapkan gambar dan suara'
     : phase === 'audio' ? `Membuat suara untuk menit ${Math.min((p?.audio ?? 0) + 1, value.settings.minutes)} dari ${value.settings.minutes}`
     : phase === 'render' ? (p?.rendered ?? value.completedScenes) >= count ? 'Menggabungkan adegan menjadi video akhir' : `Merender adegan ${Math.min((p?.rendered ?? value.completedScenes) + 1, count)} dari ${count}` : 'Video selesai dan siap diputar';
-  if (value.state === 'script_review') detail = 'Naskah selesai. Menunggu tinjauan Anda sebelum membuat media.';
+  if (value.state === 'script_review') detail = mode === 'planned'
+    ? 'Tinjau rencana visual 3D. Jumlah bidikan akan disesuaikan dengan durasi narasi.'
+    : mode === 'attached' ? 'Klip 3D sudah terpasang. Tinjau klip sebelum memulai produksi dengan narasi.'
+    : 'Naskah selesai. Menunggu tinjauan Anda sebelum membuat media.';
   if (value.state === 'character_review') detail = 'Acuan karakter selesai. Menunggu tinjauan Anda sebelum membuat adegan.';
   if (value.state === 'cancelled') detail = 'Produksi dihentikan. Bagian yang sudah selesai tetap tersimpan.';
-  return { steps, phase, detail, done: rows.reduce((sum, row) => sum + row.done, 0), total: rows.reduce((sum, row) => sum + row.total, 0) };
+  return { mode, steps, phase, detail, done: rows.reduce((sum, row) => sum + row.done, 0), total: rows.reduce((sum, row) => sum + row.total, 0) };
 }
 export function productionResources(settings: YouTubeProductionSettings) {
   return { minutes: settings.minutes, blocks: settings.minutes,

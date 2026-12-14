@@ -21,3 +21,11 @@ Studio utama membuat video dari topik, profil bisnis tersimpan, dan DNA Visual. 
 - Model naskah, gambar dan suara mengikuti pengaturan server dan dibekukan pada operasi. Tidak menggunakan skill tim software engineering atau panggilan review tim untuk memproduksi video.
 - Publish masih bergantung pada persetujuan izin unggah Google dan aktivasi retensi staging sebagaimana `youtube-connection.md`. File produksi privat dipertahankan untuk tinjauan; aturan lifecycle prefix staging unggah tidak menghapusnya.
 - Uji lokal mencakup mesin status, idempotensi, isolasi bisnis/pemilik, persetujuan pemeran, preset suara per dialog, pengukuran teks, seek range, serta render H264/AAC nyata. Uji penyedia AI berbayar dan hasil multi-karakter live tetap harus dicatat terpisah; unit test bukan bukti kualitas wajah atau video 60 menit live.
+
+## Dokumenter 3D otomatis Dawnwritten
+
+Untuk video panjang Dawnwritten dengan bahasa Inggris dan narator tunggal, buka bagian naskah untuk meninjau rencana visual. Veloxa memilih miniatur berdasarkan kata kunci narasi. Enam belas motif objek dan lokasi, empat sudut kamera, serta sorotan teks tersedia. Hasilnya adalah ilustrasi bergaya 3D. Gedung dan lokasi bersifat simbolis. Mode ini tidak menganimasikan wajah tokoh. Arahan foto hanya berlaku untuk alternatif gambar AI. Paket animasi khusus yang sudah terpasang tetap diutamakan.
+
+Tindakan `approve_documentary` memeriksa revisi, channel aktif, status, dan kelengkapan naskah. Proses produksi mengikuti kuota yang berlaku. Setelah narasi siap, sistem menghitung ulang bidikan dari durasi suara per paragraf dan memperkirakan waktu kata dari posisinya dalam paragraf. Satu bagian 60 detik menghasilkan delapan bidikan dengan jarak sekitar 7,5 detik. Kamera dapat melintasi batas paragraf tanpa memecah rekaman suara.
+
+Pekerja merender objek 3D di CPU pada 1280 × 720 dan 25 fps. Setiap klip tanpa suara di galeri mengikuti satu paragraf. Untuk paragraf panjang, pekerja menyimpan hasil sementara per 500 frame lalu menyambungnya tanpa pengodean ulang. Progres bidikan dihitung dari klip lengkap yang tersimpan. Pengulangan proses tetap memakai jalur 3D. Suara AI, komputasi dan penyimpanan tetap memakai sumber daya.

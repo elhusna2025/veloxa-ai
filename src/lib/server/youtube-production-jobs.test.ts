@@ -517,3 +517,26 @@ test('history includes older titles in this scope and only hydrates the latest p
   const detail = await (await youtubeProductionApi(f.request(), older[15], f.deps)).json();
   assert.equal(detail.production.blocks[0].chapter, block().chapter);
 });
+
+test('documentary approval checks the active channel and starts audio with no paid stills or prefilled progress', async () => {
+  const { dawnwrittenChannelId } = await import('../dawnwritten-story');
+  const f = fixture();
+  assert.equal((await f.create({ kind: 'video', minutes: 1, language: 'en-US' })).status, 200);
+  const ref = f.jobRef(), saved = (await ref.get()).data()!;
+  const review = { ...saved, state: 'script_review', scriptIndex: 1, sceneCounts: [4] };
+  f.store.rows.set(ref.path, review);
+  f.store.rows.set(ref.collection('blocks').doc('000').path, block());
+  const action = { action: 'approve_documentary', revision: saved.revision, confirmed: true };
+  assert.equal((await f.action(action)).status, 409);
+  f.store.rows.set(f.workspaceRef.collection('private_youtube_connections').doc('primary').path, { channelId: dawnwrittenChannelId });
+  assert.equal((await f.action({ ...action, confirmed: false })).status, 400);
+  assert.equal((await f.action(action)).status, 200);
+  const result = (await ref.get()).data()!;
+  assert.equal(result.state, 'producing');
+  assert.equal(result.documentary3d, true);
+  assert.equal(result.dawnwritten3d, true);
+  assert.equal(result.animation3d, true);
+  assert.equal(result.imageIndex, 0);
+  assert.equal(result.audioIndex, 0);
+  assert.equal((await f.action(action)).status, 409);
+});

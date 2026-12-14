@@ -2,7 +2,8 @@ import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-stor
 import { planDawnwrittenFilm } from './youtube-production-agent';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
-import { animationName, completeAnimation, type AnimationPack } from './youtube-animation';
+import { joinDocumentaryParts, partFrames, renderDocumentaryClip } from './documentary-render';
+import { documentaryName, animationName, completeAnimation, type AnimationPack } from './youtube-animation';
 import { withYouTubeUsage } from './youtube-production-usage';
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
@@ -16,7 +17,7 @@ import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
-import { productionSummary, youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
+import { supportsDawnwrittenClips, productionSummary, youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
@@ -38,6 +39,7 @@ type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
+  documentaryPart?: number;
   dawnwritten3d?: boolean; narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
@@ -74,6 +76,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
     ...(job.scriptSource ? { scriptSource: job.scriptSource } : {}), ...(job.outline ? { outline: job.outline } : {}), blocks: scripts.docs.map(doc => doc.data() as YouTubeScriptBlock),
     ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
+    ...(job.documentary3d ? { documentary3d: true } : {}),
     ...(job.animation3d ? { animation3d: true } : {}),
     ...(job.state === 'script_review' && completeAnimation(job.animationPack, job.sceneCounts) ? { animationAvailable: true } : {}),
     completedScenes: job.renderIndex, createdAt: job.createdAt, updatedAt: job.updatedAt,
@@ -260,7 +263,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       z.object({ action: z.literal('save_shot_notes'), revision: z.number().int(),
         notes: z.array(z.string().trim().max(250)).min(1).max(60) }).strict(),
       z.object({ action: z.literal('process') }).strict(),
-      z.object({ action: z.enum(['approve_film', 'approve_3d', 'approve_script', 'approve_characters', 'stop', 'resume', 'retry_now']), revision: z.number().int(), confirmed: z.literal(true) }).strict(),
+      z.object({ action: z.enum(['approve_film', 'approve_documentary', 'approve_3d', 'approve_script', 'approve_characters', 'stop', 'resume', 'retry_now']), revision: z.number().int(), confirmed: z.literal(true) }).strict(),
       z.object({ action: z.literal('suggest_edit'), revision: z.number().int(), index: z.number().int().min(0).max(119),
         note: z.string().trim().min(1).max(2000), block: youtubeBlockSchema }).strict(),
       z.object({ action: z.literal('edit'), revision: z.number().int(), index: z.number().int().min(0).max(119), block: youtubeBlockSchemaForEdit() }).strict(),
@@ -385,7 +388,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         }).catch(() => undefined);
       }
     }
-    if ((input.action === 'approve_script' || input.action === 'approve_3d') && job.scriptSource === 'imported') {
+    if ((input.action === 'approve_script' || input.action === 'approve_3d' || input.action === 'approve_documentary') && job.scriptSource === 'imported') {
       const saved = await ref.collection('blocks').orderBy('index').get();
       const issue = importPacingIssue(saved.docs.map(doc => doc.data() as YouTubeScriptBlock));
       if (issue) throw new ApiError(400, issue);
@@ -440,7 +443,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         patch.settings = { ...current.settings, characters: current.settings.characters.map(actor => actor.id === input.characterId ? { ...actor, appearance: input.appearance, voice: input.voice, delivery: input.delivery } : actor) };
         patch.characterVersions = { ...current.characterVersions, [input.characterId]: (current.characterVersions?.[input.characterId] ?? 1) + 1 };
         patch.portraitIndex = index; patch.state = 'characters'; patch.nextRunAt = Date.now();
-      } else if (input.action === 'approve_script' || input.action === 'approve_3d') {
+      } else if (input.action === 'approve_script' || input.action === 'approve_3d' || input.action === 'approve_documentary') {
         if (input.action === 'approve_3d') {
           if (current.settings.kind !== 'video' || current.settings.characters.length || !completeAnimation(current.animationPack, current.sceneCounts))
             throw new ApiError(409, 'Animasi 3D belum lengkap untuk naskah ini.');
@@ -448,8 +451,17 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           patch.imageIndex = current.animationPack.frames.length;
         }
         if (current.state !== 'script_review' || current.scriptIndex !== current.settings.minutes) throw new ApiError(409, 'Tinjau naskah lengkap sebelum produksi.');
+        if (input.action === 'approve_documentary' && (current.settings.language !== 'en-US' || current.imageIndex || current.audioIndex || current.renderIndex || current.shortFilm || current.filmStyle || current.animationPack))
+          throw new ApiError(409, 'Tinjau kembali sumber visual untuk produksi ini.');
         if (current.settings.language === 'en-US') {
           const connection = await tx.get(context.actor.ref.collection('private_youtube_connections').doc(context.businessId));
+          if (input.action === 'approve_documentary') {
+            if (!supportsDawnwrittenClips(current.settings, connection.data()?.channelId))
+              throw new ApiError(409, 'Dokumenter 3D memerlukan video Dawnwritten berbahasa Inggris dengan narator saja.');
+            patch.documentary3d = true;
+            patch.animation3d = true;
+            patch.narrativeComposition = true;
+          }
           patch.burnInEnglishCaptions = connection.data()?.channelId === dawnwrittenChannelId;
           patch.cinematicClosing = current.settings.kind === 'video' && patch.burnInEnglishCaptions;
         }
@@ -609,9 +621,37 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       await commit(ref, leaseId, { portraitIndex: job.portraitIndex + 1, ...(complete ? { state: 'character_review', nextRunAt: idle } : {}) }); return;
     }
     const count = job.sceneCounts.reduce((sum, count) => sum + count, 0);
-    if (job.animation3d && (!completeAnimation(job.animationPack, job.sceneCounts) || job.imageIndex !== count))
+    if (job.animation3d && !job.documentary3d && (!completeAnimation(job.animationPack, job.sceneCounts) || job.imageIndex !== count))
       throw new ApiError(409, 'Klip animasi 3D belum lengkap.');
-    if (job.imageIndex < count && (!job.timedLongForm || job.audioIndex >= job.settings.minutes)) {
+    // A continuous camera move may cross passage boundaries. Wait for all narration
+    // timings before generating any visuals. Never fall back to paid stills on a retry.
+    if (job.documentary3d && job.imageIndex < count && job.audioIndex >= job.settings.minutes) {
+      const index = job.imageIndex;
+      const { blockIndex, sceneIndex } = youtubeSceneLocation(job.sceneCounts, index);
+      const first = index - sceneIndex;
+      const block = (await blockRef(ref, blockIndex).get()).data() as YouTubeScriptBlock;
+      const frames = job.sceneFrames?.slice(first, first + job.sceneCounts[blockIndex]);
+      if (!frames || !job.animation3d) throw new Error('Waktu narasi dokumenter belum tersedia.');
+      const part = job.documentaryPart ?? 0;
+      const offset = part * partFrames;
+      const length = Math.min(partFrames, frames[sceneIndex] - offset);
+      const chunk = await renderDocumentaryClip(block, frames, sceneIndex, { offset, length });
+      if ((await ref.get()).data()?.lease?.id !== leaseId) return;
+      const partName = (i: number) => `documentary-v1/parts/${index}-${i}.mp4`;
+      if (offset + length < frames[sceneIndex]) {
+        await save(ref, partName(part), chunk, 'video/mp4');
+        await commit(ref, leaseId, { documentaryPart: part + 1 });
+        return;
+      }
+      const names = Array.from({ length: part }, (_, i) => partName(i));
+      const clip = part ? await joinDocumentaryParts([...await Promise.all(names.map(name => bytes(ref, name))), chunk]) : chunk;
+      await save(ref, documentaryName(index), clip, 'video/mp4');
+      await commit(ref, leaseId, { imageIndex: index + 1, documentaryPart: 0 });
+      if (part)
+        await Promise.allSettled(names.map(name => object(ref, name).delete({ ignoreNotFound: true })));
+      return;
+    }
+    if (!job.documentary3d && job.imageIndex < count && (!job.timedLongForm || job.audioIndex >= job.settings.minutes)) {
       const cached = await Promise.all(['photo.jpg', 'overlay.png', 'preview.jpg'].map(suffix => object(ref, `${job.imageIndex}-${suffix}`).exists()));
       if (cached.every(([exists]) => exists)) { await commit(ref, leaseId, { imageIndex: job.imageIndex + 1 }); return; }
       const location = youtubeSceneLocation(job.sceneCounts, job.imageIndex);
@@ -701,10 +741,12 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     }
     if (job.renderIndex < count) {
       const index = job.renderIndex;
-      const source = job.animation3d
+      const source = job.documentary3d
+        ? bytes(ref, documentaryName(index)).then(animation => ({ animation, sourceFrames: job.sceneFrames![index] }))
+        : job.animation3d
         ? bytes(ref, animationName(job.animationPack!, index)).then(animation => ({ animation, sourceFrames: job.animationPack!.frames[index] }))
         : Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`)]).then(([photo, overlay]) => ({ photo, overlay }));
-      const [visual, pcm, previousFrame, scene] = await Promise.all([source, bytes(ref, `${index}.pcm`), index ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
+      const [visual, pcm, previousFrame, scene] = await Promise.all([source, bytes(ref, `${index}.pcm`), index && !job.documentary3d ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
       const result = await renderYouTubeScene({ ...visual, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
         startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
@@ -754,7 +796,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
   } catch (error) {
     const phase = job.filmPlan && job.renderIndex < job.filmPlan.shots.length ? 'render' : job.shortFilm ? 'merge' : job.state === 'planning' ? 'outline' : job.state === 'scripting' ? 'script' : job.state === 'characters' ? 'characters'
-      : job.timedLongForm && job.audioIndex < job.settings.minutes ? 'audio' : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
+      : (job.timedLongForm || job.documentary3d) && job.audioIndex < job.settings.minutes ? 'audio' : job.imageIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'images' : job.audioIndex < job.settings.minutes ? 'audio' : job.renderIndex < (job.sceneCounts ?? []).reduce((a, b) => a + b, 0) ? 'render' : 'merge';
     const raw = error as { code?: unknown; status?: unknown; name?: unknown; message?: unknown };
     const code = raw.message === 'Foto perlu ruang teks yang lebih tenang. Adegan ini akan diperbaiki.' ? 'photo_layout'
       : typeof raw.code === 'string' && /^[a-z0-9_.-]{1,80}$/i.test(raw.code) ? raw.code

@@ -28,7 +28,7 @@ export function VeloxaYouTubeSceneGallery({ production, media }: { production: Y
   const currentPage = Math.min(page, Math.ceil(completed / pageSize) - 1), start = currentPage * pageSize;
   return <section aria-label={animated ? "Pratinjau animasi 3D" : "Gambar adegan yang sudah dibuat"} className="min-w-0 space-y-4 border-t pt-5">
     <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="text-lg font-semibold">{animated ? 'Pratinjau animasi 3D' : 'Gambar yang sudah dibuat'}</h3><p className="text-sm text-neutral-600">{completed} dari {scenes.length} {label.toLowerCase()} tersimpan</p></div>
-    <p className="text-sm text-neutral-600">{animated ? 'Klip ini belum dilengkapi suara.' : 'Gambar muncul setelah selesai dibuat.'} Narasi di bawahnya adalah ucapan yang dipakai untuk adegan tersebut.</p>
+    <p className="text-sm text-neutral-600">{production.documentary3d ? 'Klip tanpa suara mengikuti paragraf narasi. Satu klip bisa memuat beberapa bidikan 3D.' : animated ? 'Klip ini belum dilengkapi suara.' : 'Gambar muncul setelah selesai dibuat.'} Narasi di bawahnya adalah ucapan yang dipakai untuk adegan tersebut.</p>
     {production.state === 'ready' && <a href="#youtube-final-preview" className="inline-flex min-h-11 items-center text-sm font-medium text-[#a92e5d] underline">Putar video akhir</a>}
     <div className={`grid min-w-0 gap-3 lg:grid-cols-3 ${animated ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-2'}`}>{scenes.slice(start, Math.min(start + pageSize, completed)).map((scene, offset) => {
       const index = start + offset, url = media(`${index}-preview.jpg`) + (retries[index] ? `&previewRetry=${retries[index]}` : '');

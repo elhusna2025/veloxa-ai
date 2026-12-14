@@ -1,5 +1,5 @@
 import { isSavedFilmClip } from '../dawnwritten-progress';
-import { animationName, completeAnimation } from './youtube-animation';
+import { documentaryName, animationName, completeAnimation } from './youtube-animation';
 import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { youtubeWebVtt } from '../youtube-captions';
@@ -65,7 +65,9 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
     const thumbnailId = /^thumb-([a-f0-9-]{36})\.jpg$/.exec(name)?.[1];
     const isThumbnail = thumbnailId && (job.thumbnails?.options?.includes(thumbnailId) || job.thumbnails?.selected === thumbnailId);
     const clip = /^(\d{1,5})-animation\.mp4$/.exec(name);
-    const animation = clip && (job.animation3d || job.state === 'script_review') && completeAnimation(job.animationPack, job.sceneCounts)
+    const animation = clip && job.documentary3d && job.animation3d && Number(clip[1]) < job.imageIndex
+      ? documentaryName(Number(clip[1]))
+      : clip && (job.animation3d || job.state === 'script_review') && completeAnimation(job.animationPack, job.sceneCounts)
       && Number(clip[1]) < job.animationPack.frames.length ? animationName(job.animationPack, Number(clip[1])) : null;
     const reviewAsset = job.shortFilm?.review && (name === 'shots.jpg' ||
       (name === 'review-small.mp4' && job.state === 'script_review'));
