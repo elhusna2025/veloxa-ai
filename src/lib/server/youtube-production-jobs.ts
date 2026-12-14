@@ -755,7 +755,9 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }); return;
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
-    const cinema = job.dawnwritten3d && job.openingFrames === 150 ? await dawnwrittenOpening() : undefined;
+    const cinema = job.dawnwritten3d && job.openingFrames === 150
+      ? await dawnwrittenOpening((await blockRef(ref, 0).get()).data()?.scenes?.[0]?.narration ?? '')
+      : undefined;
     const opening = cinema ?? (job.openingFrames ? await renderYouTubeOpening(job.settings.language ?? 'id-ID', job.openingFrames) : undefined);
     const narratedFrames = (job.openingFrames ?? 0) + job.totalFrames;
     const closing = job.cinematicClosing ? await renderYouTubeClosing(await bytes(ref, `${count - 1}-last.jpg`), narratedFrames) : undefined;

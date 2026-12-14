@@ -1,14 +1,46 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { renderYouTubeOpening } from './youtube-production-renderer';
 import { synthesizeAchird } from './youtube-indonesian-voice';
 
 const bytesPerFrame = 1920; // 24 kHz PCM16 at 25 fps
 const openingBytes = 150 * bytesPerFrame;
 
-export async function dawnwrittenOpening() {
+// Select from the approved first scene, never from the channel or the previous film.
+// All facts printed on a bespoke card must also appear in the narration.
+export function dawnwrittenTitleAsset(narration: string) {
+  const text = narration.replace(/\s+/g, ' ');
+  if (/\bwine\b/i.test(text) && /\b(?:bids?|bidding|auction)\b/i.test(text) &&
+      /\bDecember 2010\b/i.test(text) && /\bVirginia\b/i.test(text) &&
+      /(?:\btwo dollars|\$2) a case\b/i.test(text)) return 'wine-auction.mpegts';
+  if (/\bstadium\b/i.test(text) && /\b(?:soccer|football|world cup)\b/i.test(text)) return 'opening.mpegts';
+  return null;
+}
+
+export async function dawnwrittenOpening(narration: string) {
   const dir = join(process.cwd(), 'src/lib/server/dawnwritten');
-  const [ts, score] = await Promise.all([readFile(join(dir, 'opening.mpegts')), readFile(join(dir, 'score.pcm'))]);
+  const asset = dawnwrittenTitleAsset(narration);
+  const [ts, score] = await Promise.all([
+    asset ? readFile(join(dir, asset)) : renderYouTubeOpening('en-US', 150).then(card => card.ts),
+    readFile(join(dir, 'score.pcm')),
+  ]);
   if (score.length !== 11 * 48000 || !ts.length || ts.length % 188) throw new Error('Pembuka Dawnwritten tidak lengkap.');
+  if (asset === 'wine-auction.mpegts') {
+    // Short wooden impact at frame 72, then a quieter rebound. The score buffer
+    // belongs to this read only, and the crossfade into speech stays untouched.
+    for (const [frame, gain] of [[72, 1], [82, 0.24]]) {
+      let seed = 91;
+      for (let i = 0; i < 9600; i++) {
+        const t = i / 24000, angle = t * 2 * Math.PI;
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        const knock = 7000 * Math.sin(218 * angle) * Math.exp(-28 * t)
+          + 5600 * Math.sin(593 * angle) * Math.exp(-51 * t)
+          + 4300 * (seed / 2147483648 - 1) * Math.exp(-126 * t);
+        const offset = frame * bytesPerFrame + i * 2;
+        score.writeInt16LE(Math.round(Math.max(-31000, Math.min(31000, score.readInt16LE(offset) + gain * knock))), offset);
+      }
+    }
+  }
   return { ts, audio: score.subarray(0, openingBytes), tail: score.subarray(openingBytes) };
 }
 

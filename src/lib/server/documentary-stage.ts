@@ -24,10 +24,15 @@ const ease = (x: number) => {
   return t * t * (3 - 2 * t);
 };
 const tau = PI * 2;
-export async function documentaryStage(shot: Shot) {
+// Title sequences can stage several props under one camera and shadow map.
+type Layout = {
+  props: { motif: Shot['motif']; x: number; z: number; scale: number; solo?: boolean }[];
+  camera: (progress: number) => { yaw: number; pitch: number; focal: number; cx: number; cy: number; camY: number };
+};
+export async function documentaryStage(shot: Shot, layout?: Layout) {
   const bg = await scenery(shot);
   const outside = exterior(shot);
-  const text = shot.emphasis
+  const text = shot.emphasis && !layout
     ? await sharp({
         text: {
           text:
@@ -69,7 +74,13 @@ export async function documentaryStage(shot: Shot) {
     cy = 0,
     camX = 0,
     camY = 0;
+  let prop: Layout['props'][number] | undefined;
   function project(x: number, y: number, z: number): Point {
+    if (prop) {
+      x = x * prop.scale + prop.x;
+      y *= prop.scale;
+      z = z * prop.scale + prop.z;
+    }
     if (lightPass) return [256 + (x + 0.72 * y) * 62, 256 + (z - 0.36 * y) * 62, y + 1];
     const a = x * cos(yaw) + z * sin(yaw) - camX,
       b = z * cos(yaw) - x * sin(yaw),
@@ -257,7 +268,7 @@ export async function documentaryStage(shot: Shot) {
     }
   }
 
-  function build(t: number) {
+  function build(t: number, motif: Shot['motif']) {
     const u = ease(t);
     const rise = (i: number) => ease((t - 0.045 * i) * 3.3);
     const tile = (y: number, w: number, d: number, c: number) => box(0, y, 0, w, 0.085, d, c);
@@ -266,7 +277,7 @@ export async function documentaryStage(shot: Shot) {
       for (let j = 0; j < 7; j++)
         lathe(x, 0.23 + h * 0.112 * j, z, h * (0.245 - j * 0.022), 0, h * 0.39, j % 2 ? 0x245345 : 0x316650, false, 12);
     };
-    switch (shot.motif) {
+    switch (motif) {
       case 'warehouse': {
         for (let i = 0; i < 4; i++)
           for (let k = 0; k < 3; k++) {
@@ -297,12 +308,13 @@ export async function documentaryStage(shot: Shot) {
       }
       case 'wine':
       case 'table': {
-        if (shot.motif === 'table') lathe(0, 0.03, 0, 1.89, 1.73, 0.17, mahogany);
+        if (motif === 'table') lathe(0, 0.03, 0, 1.89, 1.73, 0.17, mahogany);
         for (let i = -1; i <= 1; i++) {
+          if (i && prop?.solo) continue;
           const x = i * 1.03,
             z = i ? -0.35 : 0.4,
-            base = shot.motif === 'table' ? 0.2 : 0;
-          if (i && shot.motif === 'table') {
+            base = motif === 'table' ? 0.2 : 0;
+          if (i && motif === 'table') {
             lathe(x, base, z, 0.32, 0.27, 0.045, brass);
             lathe(x, base, z, 0.025, 0.025, 1.02, ivory);
             for (let j = 0; j < 10; j++) {
@@ -364,9 +376,12 @@ export async function documentaryStage(shot: Shot) {
         lathe(0, 0, 0, 1.24, 1.15, 0.14, mahogany);
         lathe(0, 0.14, 0, 1.16, 1.12, 0.065, brass);
         lathe(0, 0.205, 0, 1.1, 0.97, 0.18, oak);
-        const a = 0.036 + 0.62 * (1 - ease((t - 0.31) * 5.2)) + 0.12 * exp(-((t - 0.55) ** 2) / 0.002);
-        const x = -0.65,
-          y = 1.103 + 1.45 * (a - 0.036);
+        // The title shot swings from a fixed grip and settles on the block.
+        const a = prop
+          ? 0.036 - 0.7 * (1 - ease((t - 0.32) * 6)) - 0.1 * exp(-((t - 0.52) ** 2) / 0.0004)
+          : 0.036 + 0.62 * (1 - ease((t - 0.31) * 5.2)) + 0.12 * exp(-((t - 0.55) ** 2) / 0.002);
+        const x = prop ? 1.42 - 1.82 * cos(a) : -0.65,
+          y = prop ? 1.17 - 1.82 * sin(a) : 1.103 + 1.45 * (a - 0.036);
         // Turned walnut mallet, pivoting about the grip.
         function turned(offset: number, sections: number[][], handle = false) {
           const point = (length: number, r: number, theta: number) => {
@@ -417,7 +432,7 @@ export async function documentaryStage(shot: Shot) {
       }
       case 'bank':
       case 'estate': {
-        const home = shot.motif === 'estate';
+        const home = motif === 'estate';
         if (home)
           for (const side of [-1, 1]) {
             const x = side * 1.94;
@@ -513,7 +528,7 @@ export async function documentaryStage(shot: Shot) {
           for (const dx of [-1.22, -1.12, 1.12, 1.22]) box(x + dx, y, z + 0.93, 0.043, 0.33, 0.02, brass);
           box(x, y, z + 0.93, i % 2 ? 0.83 : 1.19, 0.076, 0.02, honey);
         }
-        if (shot.motif === 'ledger') {
+        if (motif === 'ledger') {
           box(0, 2.25, 0, 0.31, 0.044, 1.81, wine);
           box(0, 1.75, 0.97, 0.31, 1, 0.05, wine);
           lathe(0, 1.35, 1, 0.27, 0.27, 0.07, brass, true);
@@ -625,6 +640,11 @@ export async function documentaryStage(shot: Shot) {
     }
   }
 
+  function draw(t: number) {
+    if (!layout) return build(t, shot.motif);
+    for (prop of layout.props) build(t, prop.motif);
+  }
+
   return (frame: number) => {
     const t = (frame - shot.start) / max(1, shot.end - shot.start - 1),
       u = ease(t);
@@ -648,11 +668,15 @@ export async function documentaryStage(shot: Shot) {
     cy = 349;
     camX = shot.lens === 3 ? 0.56 * (u - 0.5) : 0;
     camY = shot.motif === 'vineyard' ? 1.08 : 1.4;
+    if (layout) {
+      ({ yaw, pitch, focal, cx, cy, camY } = layout.camera(u));
+      camX = 0;
+    }
     shadow.fill(0);
     lightPass = true;
-    build(t);
+    draw(t);
     lightPass = false;
-    build(t);
+    draw(t);
     shade();
     if (text) {
       const alpha = ease(t * 6) * (1 - ease((t - 0.87) * 8)),
