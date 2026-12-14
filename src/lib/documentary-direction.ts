@@ -1,3 +1,4 @@
+import { cinematicCoverage, insertLabels, type Coverage } from './documentary-coverage';
 import { documentaryShots, motifs, type Shot, type Motif } from './documentary-shots';
 import type { YouTubeScriptBlock } from './youtube-production';
 
@@ -58,7 +59,7 @@ export const sets = {
   site: 'Lokasi pembangunan',
 } as const;
 export type SetName = keyof typeof sets;
-export type DirectedShot = Shot & {
+export type DirectedShot = Shot & Coverage & {
   set: SetName;
   action: Action;
   cast: boolean;
@@ -232,11 +233,12 @@ const objects: Motif[] = ['auction', 'wine', 'table', 'money', 'key', 'camera', 
 const noPeople: Action[] = ['travel', 'arrive', 'panorama', 'skyline', 'detail', 'empty', 'dossier', 'cargo'];
 const family = (s: DirectedShot) => (s.action === 'detail' ? s.motif : s.action);
 export function shotLabel(s: DirectedShot) {
+  if (s.insert) return insertLabels[s.insert.kind];
   return s.action === 'detail' ? motifs[s.motif][0] : sets[s.set] + ' · ' + actions[s.action];
 }
 
 // Both the Studio preview and the worker consume a flat recording timeline.
-export function planDocumentary(blocks: Pick<YouTubeScriptBlock, 'index' | 'scenes'>[], frames?: number[]) {
+export function planDocumentary(blocks: Pick<YouTubeScriptBlock, 'index' | 'scenes'>[], frames?: number[], cinematic = false) {
   let cursor = 0;
   const timings =
     frames &&
@@ -245,7 +247,8 @@ export function planDocumentary(blocks: Pick<YouTubeScriptBlock, 'index' | 'scen
       cursor += block.scenes.length;
       return frames.slice(start, cursor);
     });
-  return directDocumentary(blocks, timings);
+  const plan = directDocumentary(blocks, timings);
+  return cinematic ? cinematicCoverage(plan) : plan;
 }
 
 // Rank against the entire preceding film. A lens change never counts as a new scene.

@@ -41,7 +41,7 @@ function DocumentaryPlan({ block, frames, directed, firstShot }: { firstShot: nu
     <ol className="divide-y rounded-lg border px-3">{shots.map((shot, i) => <li key={shot.start} className="flex flex-wrap items-baseline gap-x-4 gap-y-1 py-3 text-sm">
       <span className="w-28 tabular-nums text-[#a92e5d]">{directed && <span className="block font-medium">Bidikan {firstShot + i}</span>}{clock(shot.start)}–{clock(shot.end)} dtk</span>
       <span className="font-medium">{directed ? shotLabel(directed[i]) : motifs[shot.motif][0]}</span>
-      <span className="text-neutral-600">{lenses[shot.lens]}</span>
+      <span className="text-neutral-600">{directed?.[i]?.portrait ? 'Potret dekat' : directed?.[i]?.insert ? 'Detail objek' : lenses[shot.lens]}</span>
       {shot.emphasis && <span className="break-words font-medium text-[#682943]">“{shot.emphasis}”</span>}
     </li>)}</ol>
   </div>;
@@ -290,7 +290,7 @@ export function VeloxaYouTubeProductionStudio(props: Props) {
   const plannedShots = mode === 'planned' || mode === 'documentary';
   const direction = useMemo(() => {
     if (!current || !(mode === 'planned' || (mode === 'documentary' && current.documentaryVersion === 2))) return;
-    return reviewedPlan(planDocumentary(current.blocks, current.sceneFrames), current.shotReview);
+    return reviewedPlan(planDocumentary(current.blocks, current.sceneFrames, mode === 'planned' || current.cinematicDetails), current.shotReview);
   }, [mode, current]);
   const resources = productionResources(current?.settings ?? formSettings);
   const pacingIssue = current?.scriptSource === 'imported' && current.state === 'script_review' ? importPacingIssue(current.blocks) : '';

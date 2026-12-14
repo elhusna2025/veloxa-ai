@@ -1,3 +1,4 @@
+import { insertCamera } from './documentary-inserts';
 import sharp from 'sharp';
 import { join } from 'node:path';
 import type { DirectedShot, SetName } from '../documentary-direction';
@@ -417,7 +418,8 @@ async function caption(text: string) {
       }
   };
 }
-export async function theatre(shot: DirectedShot) {
+export async function theatre(shot: DirectedShot, proof = false) {
+  if (shot.insert) return insertCamera(shot, shot.insert, proof);
   if (shot.action === 'detail') return documentaryStage(shot);
   const { action, set, lens, variant: v } = shot;
   const outside = has(set, 'town', 'land', 'road', 'farm', 'orchard', 'site') || action === 'arrive';
@@ -528,7 +530,20 @@ export async function theatre(shot: DirectedShot) {
               : shot.cast
                 ? ax + dir * 0.21 + 0.192 * pan
                 : 0.324 * pan;
-    if (action === 'empty' && (set === 'home' || set === 'kitchen' || (set === 'library' && v !== 0))) {
+    if (shot.portrait) {
+      const side = duo ? -1 : dir;
+      const subject = duo ? -.58 : ax;
+      if (v === 0)
+        g.begin([subject + side * 0.156, 1.46, 0.207], 1.71, side * 0.71 - pan * 0.29, 0.186, 1190 - pan * 155);
+      else
+        g.begin(
+          [subject - side * 0.093, 1.547 + 0.032 * pan, 0.128],
+          1.437 + 0.106 * v,
+          -side * 0.412 + pan * 0.288,
+          0.051,
+          1130 + pan * 156,
+        );
+    } else if (action === 'empty' && (set === 'home' || set === 'kitchen' || (set === 'library' && v !== 0))) {
       const top = set === 'home' || (set === 'library' && v === 2);
       g.begin(
         [pan * 0.132, top ? 1.07 : 1.211, 0.756],

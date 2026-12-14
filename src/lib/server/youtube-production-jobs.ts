@@ -1,3 +1,4 @@
+import { documentaryFoley } from './documentary-foley';
 import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-story';
 import { planDawnwrittenFilm } from './youtube-production-agent';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
@@ -81,6 +82,7 @@ async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
     ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
     ...(job.documentary3d ? { documentary3d: true } : {}),
+    ...(job.cinematicDetails ? { cinematicDetails: true } : {}),
     ...(job.shotReview ? { shotReview: job.shotReview } : {}),
     ...(job.documentaryVersion === 2 ? { documentaryVersion: 2 } : {}),
     ...(job.animation3d ? { animation3d: true } : {}),
@@ -466,6 +468,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
               throw new ApiError(409, 'Dokumenter 3D memerlukan video Dawnwritten berbahasa Inggris dengan narator saja.');
             patch.documentary3d = true;
             patch.documentaryVersion = 2;
+            patch.cinematicDetails = true;
             patch.shotReview = { checked: 0, total: 0, changes: [], similar: [] };
             patch.animation3d = true;
             patch.narrativeComposition = true;
@@ -655,7 +658,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
           const blocks = (await ref.collection('blocks').orderBy('index').get()).docs.map(d => d.data() as YouTubeScriptBlock);
           if (blocks.length !== job.sceneCounts.length || blocks.some((b,i)=>b.index !== i || b.scenes.length !== job.sceneCounts![i]) || job.sceneFrames?.length !== count)
             throw Error('Naskah dan waktu narasi belum lengkap.');
-          plan = planDocumentary(blocks, job.sceneFrames);
+          plan = planDocumentary(blocks, job.sceneFrames, job.cinematicDetails);
           await save(ref, path, Buffer.from(JSON.stringify(plan)), 'application/json');
         } else {
           plan = JSON.parse((await bytes(ref, path)).toString());
@@ -802,6 +805,9 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       for (let index = 0; index < count; index++) for await (const chunk of object(ref, `${index}.ts`).createReadStream()) yield chunk;
       if (closing) yield closing.ts;
     })());
+    const effects = job.documentaryVersion === 2 && job.cinematicDetails
+      ? documentaryFoley(reviewedPlan(JSON.parse((await bytes(ref, 'documentary-v2/direction.json')).toString()), job.shotReview))
+      : undefined;
     const audio = Readable.from((async function* () {
       if (opening) yield opening.audio;
       let tail = cinema?.tail;
@@ -819,7 +825,8 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         if (tail?.length || score) {
           const pcm = await bytes(ref, `${index}-render.pcm`);
           const mixed = tail?.length ? mixScore(pcm, tail) : pcm;
-          yield score ? score(mixed) : mixed;
+          const bed = score ? score(mixed) : mixed;
+          yield effects ? effects(bed) : bed;
           tail = tail?.subarray(pcm.length);
         } else {
           for await (const chunk of file.createReadStream()) yield chunk;

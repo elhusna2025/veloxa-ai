@@ -535,6 +535,7 @@ test('documentary approval checks the active channel and starts audio with no pa
   assert.equal(result.state, 'producing');
   assert.equal(result.documentary3d, true);
   assert.equal(result.documentaryVersion, 2);
+  assert.equal(result.cinematicDetails, true);
   assert.deepEqual(result.shotReview, { checked: 0, total: 0, changes: [], similar: [] });
   assert.equal(result.dawnwritten3d, true);
   assert.equal(result.animation3d, true);

@@ -10,7 +10,7 @@ const historySize = 48,
 // Average small areas instead of comparing individual high-frequency texture.
 // Ignore titles and subtitles, so new text cannot conceal a recycled image.
 export async function sampleShot(shot: DirectedShot) {
-  const render = await theatre({ ...shot, emphasis: '' });
+  const render = await theatre({ ...shot, emphasis: '' }, true);
   const rgb = render(Math.floor((shot.start + shot.end) / 2));
   const result = Buffer.alloc(columns * rows);
   for (let y = 0; y < rows; y++)

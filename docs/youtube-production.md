@@ -31,6 +31,12 @@ Tindakan `approve_documentary` memeriksa revisi, channel aktif, status, dan kele
 Pekerja merender objek 3D di CPU pada 1280 × 720 dan 25 fps. Setiap klip tanpa suara di galeri mengikuti satu paragraf. Untuk persetujuan dokumenter baru, pekerja menyimpan rencana dari waktu rekaman di `documentary-v2/direction.json` dalam folder privat produksi. Setiap proses membaca rencana tersebut dan merender hingga 175 frame per langkah, lalu menyambung potongan tanpa pengodean ulang. Pekerjaan versi pertama tetap memakai penyimpanan asli dan ukuran 500 frame. Progres bidikan dihitung dari klip lengkap yang tersimpan. Pengulangan proses tetap memakai jalur 3D. Suara AI, komputasi dan penyimpanan tetap memakai sumber daya.
 
 
+### Sisipan cerita dan efek suara
+
+Persetujuan dokumenter 3D baru mengaktifkan `cinematicDetails`. Studio dan pekerja menggunakan aturan yang sama untuk memilih potret dekat dan menyisipkan objek berdasarkan frasa bahasa Inggris dalam tiap bidikan. Contohnya meliputi denah tanah, maket, waktu, penawaran dan perbandingan harga. Penekanan angka memakai satuan dan keterangan dari naskah. Jika aturan tidak cocok, adegan tetap mengikuti arahan semula. Pemilihan ini tidak memverifikasi fakta atau mengubah narasi.
+
+Pemeriksaan kemiripan mengabaikan tulisan pada sisipan. Saat penggabungan, pekerja memakai kembali rencana tersimpan untuk menempatkan efek pendek seperti ketukan palu dan tuangan pada posisi sampel audio yang sesuai. Efek dihasilkan secara lokal dan tidak mengubah durasi. Pratinjau klip tetap tanpa suara. Produksi lama tanpa penanda ini tetap memakai komposisi dan audio semula.
+
 ### Pemeriksaan visual otomatis
 
 Persetujuan dokumenter baru mengaktifkan `shotReview`. Setelah audio siap, pekerja mengambil satu contoh tampilan dari tengah setiap bidikan tanpa teks dan membandingkan kecerahan 24 × 14 area dengan hingga 48 bidikan sebelumnya. Pemeriksaan lebih ketat untuk bidikan berdekatan. Satu langkah memeriksa paling banyak 16 bidikan. Jika gambar terlalu mirip, pekerja mencoba hingga dua variasi dan memilih komposisi yang paling berbeda sambil mempertahankan aktivitas, pemeran dan waktu. Perubahan kamera dan progres disimpan bersama agar bisa dilanjutkan setelah gangguan. Ringkasan kecerahan sementara dibuang setelah pemeriksaan selesai. Produksi yang sudah berjalan tanpa `shotReview` tetap memakai rencananya.
