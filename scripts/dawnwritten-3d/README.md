@@ -70,6 +70,16 @@ Untuk karakter fiktif berulang, buat satu Cast per storyboard dan daftarkan desa
 
 ## Film pendek vertikal tanpa narator
 
+### Produksi otomatis dengan profil Kopi Sore
+
+Di YouTube Studio untuk channel Dawnwritten, pilih **Film pendek 3D**, buat cerita dan tinjau storyboard. Persetujuan produksi menyimpan profil `kopiSore` untuk seluruh film. Setiap adegan enam detik memakai 360 frame pada 1080 × 1920. Alur ini memakai teks, musik dan efek suara. Lokasi, pemeran, properti dan suasana mengikuti storyboard.
+
+Arahan pengambilan gambar ada di `src/lib/server/dawnwritten-profile.ts`. Periksa tatapan sebelum gerakan tangan, kedipan, ekspresi saat bereaksi dan ruang untuk teks. Saat kedua tokoh muncul, pastikan arah pandang sesuai dengan letak lawan main. Untuk adegan menawarkan benda, tokoh utama tetap memegang benda itu.
+
+Rilis worker yang mendukung kedua profil sebelum mengaktifkan persetujuan baru di aplikasi web. Pantau waktu render dan memori worker, terutama saat merakit film. Pekerjaan yang sudah berjalan tanpa profil tetap memakai 24 fps saat dilanjutkan. Pertahankan dukungan kedua profil selama antrean belum selesai.
+
+### Impor paket dari berkas lokal
+
 Contoh fiksi *The First Order* memakai sepuluh pengambilan gambar, dua karakter tetap, kilas balik, air mata, hujan dan musik stereo. Geometri, pencahayaan, teks akhir dan suara dibuat oleh kode lokal. Studio menggabungkan kedua trek yang telah ditinjau, tanpa mengubah panjang film atau memanggil layanan gambar dan narasi. Jalur ini terpisah dari paket dokumenter horizontal.
 
 Siapkan dependensi Python di requirements.txt, OpenGL 3.3, dependensi npm dan pemeriksa video YouTube milik proyek. Font Georgia Italic.ttf dan Arial Bold.ttf dicari di /System/Library/Fonts/Supplemental atau direktori DW_FONT_DIR. Dari root repositori, gunakan direktori keluaran privat baru di luar Git.
@@ -88,7 +98,7 @@ node --import tsx "$S/prepare.ts" "$ROOT" "$S/first-order.json" "$WORKSPACE" "$B
 
 Buka **YouTube Studio → Produksi tersimpan**, pilih film dan tekan **Produksi film pendek 3D** untuk merakit MP4. Pengiriman ke YouTube memerlukan langkah terpisah. Mengimpor paket identik lagi tidak membuat salinan produksi.
 
-Untuk cerita baru, siapkan adegan 3D, gerakan, musik, teks dan manifest tersendiri. Mengubah JSON saja tidak membuat animasi. Gunakan picture.mp4 tanpa audio (H.264, 720 × 1280, 24 fps, maksimal 96 MiB) dan rain.wav berisi seluruh musik dan efek stereo (WAV PCM16 standar tanpa metadata, 44,1 atau 48 kHz, maksimal 20 MiB). Keduanya harus berdurasi sama, 1–60 detik bulat. Manifest berisi judul dan deskripsi Inggris, durasi dalam detik, gainDb dari -12 hingga 0 dan daftar adegan berurutan mulai detik nol. Jangan mengunggah kode Python ataupun menjalankan kode pengguna di server.
+Untuk cerita baru, siapkan adegan 3D, gerakan, musik, teks dan manifest tersendiri. Mengubah JSON saja tidak membuat animasi. Gunakan picture.mp4 tanpa audio (H.264, maksimal 96 MiB) dan rain.wav berisi seluruh musik dan efek stereo (WAV PCM16 standar tanpa metadata, 44,1 atau 48 kHz, maksimal 20 MiB). Keduanya harus berdurasi sama, 1–60 detik bulat. Tanpa profil, gunakan video 720 × 1280 pada 24 fps. Untuk video 1080 × 1920 pada 60 fps, tambahkan `"profile": "kopiSore"` di tingkat teratas manifest. Importir memeriksa ukuran dan laju frame video yang sudah dirender. Manifest berisi judul dan deskripsi Inggris, durasi dalam detik, gainDb dari -12 hingga 0 dan daftar adegan berurutan mulai detik nol. Jangan mengunggah kode Python ataupun menjalankan kode pengguna di server.
 
 ### Tinjauan film pendek
 

@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { z } from 'zod';
+import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import { resolveYouTubeProbe } from './youtube-ffprobe';
 
 export { dawnwrittenChannelId } from '../dawnwritten-story';
 export const shortPlan = z.object({
+  profile: z.enum(['classic', 'kopiSore']).optional(),
   title: z.string().trim().min(8).max(100),
   description: z.string().trim().min(1).max(4000),
   seconds: z.number().int().min(1).max(60),
@@ -17,7 +19,7 @@ export const shortPlan = z.object({
   shots: z.array(z.object({ at: z.number().nonnegative(), label: z.string().trim().min(1).max(100) }).strict()).min(1).max(60),
 }).strict().refine(({ shots, seconds }) => shots[0]?.at === 0 && shots.every(({ at }, i) =>
   at < seconds && (!i || at > shots[i - 1].at)), 'Urutan waktu adegan tidak valid.');
-export type ShortTracks = { picture: string; score: string; gainDb: number };
+export type ShortTracks = { picture: string; score: string; gainDb: number; profile?: FilmProfile };
 export const digestTrack = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const exec = promisify(execFile);
 
@@ -38,7 +40,7 @@ export function validShortScore(data: Buffer, seconds: number) {
     data.readUInt32LE(40) === data.length - 44 && data.length - 44 === seconds * rate * 4;
 }
 
-// Preserve the 24 fps edit, including the closing fade. Never stretch sound to fit.
+// Preserve the approved edit, including the closing fade. Never stretch sound to fit.
 export async function mixShort(picture: Buffer, score: Buffer, tracks: ShortTracks, seconds: number) {
   if (digestTrack(picture) !== tracks.picture || digestTrack(score) !== tracks.score ||
       !Number.isInteger(seconds) || seconds < 1 || seconds > 60 ||
@@ -48,8 +50,9 @@ export async function mixShort(picture: Buffer, score: Buffer, tracks: ShortTrac
     const video = join(dir, 'picture.mp4'), audio = join(dir, 'score.wav'), final = join(dir, 'final.mp4');
     await Promise.all([writeFile(video, picture), writeFile(audio, score)]);
     const v = await inspect(video);
-    const validVideo = (s: typeof v[number]) => s?.codec_name === 'h264' && s.width === 720 && s.height === 1280 &&
-      s.avg_frame_rate === '24/1' && Number(s.nb_frames) === seconds * 24 && Number(s.start_time) === 0 && Number(s.duration) === seconds;
+    const {fps,outputWidth,outputHeight} = filmProfiles[tracks.profile ?? 'classic'];
+    const validVideo = (s: typeof v[number]) => s?.codec_name === 'h264' && s.width === outputWidth && s.height === outputHeight &&
+      s.avg_frame_rate === fps + '/1' && Number(s.nb_frames) === seconds * fps && Number(s.start_time) === 0 && Number(s.duration) === seconds;
     if (v.length !== 1 || !validVideo(v[0]) || !validShortScore(score, seconds))
       throw new Error('Periksa durasi dan format gambar atau musik.');
     await exec(ffmpeg.path, ['-nostdin', '-v', 'error', '-xerror', '-i', video, '-i', audio, '-map', '0:v:0', '-map', '1:a:0',

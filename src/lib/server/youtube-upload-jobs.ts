@@ -1,3 +1,4 @@
+import { shortDimensions } from './dawnwritten-profile';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { YOUTUBE_CHUNK_BYTES, YOUTUBE_MAX_BYTES, type YouTubeUploadList, type YouTubeUploadOperation } from '../youtube-upload-types';
@@ -275,7 +276,9 @@ export function youtubeGeneratedUploadCreate(request: Request, productionId: str
     const input = z.object({ thumbnailId: z.uuid().nullable().optional(), channelId: youtubeChannelId, connectionRevision: z.string().regex(/^[A-Za-z0-9_-]{43}$/), metadata, confirmed: z.literal(true) }).strict().parse(await readJson(request));
     if (job.state !== 'ready' || !job.sourceGeneration || !job.videoBytes || !job.durationSeconds) throw new ApiError(409, 'Tinjau video yang sudah selesai sebelum menerbitkan.');
     if ((input.thumbnailId ?? null) !== (job.thumbnails?.selected ?? null)) throw new ApiError(409, 'Pilihan thumbnail berubah. Muat ulang dan tinjau sebelum mengirim.');
-    const { width, height } = (await import('../youtube-production')).productionResources(job.settings);
+    const { width, height } = job.shortFilm
+      ? shortDimensions(job.filmProfile ?? job.shortTracks?.profile)
+      : (await import('../youtube-production')).productionResources(job.settings);
     // Music-only shorts have no spoken language to declare to YouTube.
     const videoMetadata = { ...input.metadata };
     if (job.shortFilm) delete videoMetadata.language;

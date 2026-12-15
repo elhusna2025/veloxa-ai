@@ -485,10 +485,12 @@ test('Dawnwritten automation is channel scoped, editable and gated before the fi
   assert.equal((await approve(3)).status,409);
   f.store.rows.set(connection.path,{channelId:dawnwrittenChannelId});
   assert.equal((await approve(3)).status,200);
+  assert.equal((await f.jobRef().get()).data()?.filmProfile, 'kopiSore');
   assert.equal((await f.action({action:'edit_film',revision:4,plan})).status,409);
   assert.equal((await f.action({action:'stop',revision:4,confirmed:true})).status,200);
   const resumed=await f.action({action:'resume',revision:5,confirmed:true});
   assert.equal((await resumed.json()).production.state,'producing');
+  assert.equal((await f.jobRef().get()).data()?.filmProfile, 'kopiSore');
 });
 
 test('history includes older titles in this scope and only hydrates the latest production', async () => {

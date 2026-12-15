@@ -7,12 +7,19 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 import ffmpeg from '@ffmpeg-installer/ffmpeg';
 import { storyboard, shotSeconds, type FilmPlan, type FilmStyle } from '../dawnwritten-story';
 import { digestTrack, mixShort } from './dawnwritten-short';
-import { createStage, height, width } from './dawnwritten-stage';
+import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
+import { createStage } from './dawnwritten-stage';
 import { composeFilm } from './dawnwritten-music';
 import { createReview } from './dawnwritten-review';
 
-export async function renderFilmShot(plan: FilmPlan, style: FilmStyle, index: number) {
-  const draw = await createStage(plan, style, index);
+export async function renderFilmShot(
+  plan: FilmPlan,
+  style: FilmStyle,
+  index: number,
+  profile: FilmProfile = 'kopiSore',
+) {
+  const { width, height, fps, outputWidth, outputHeight } = filmProfiles[profile];
+  const draw = await createStage(plan, style, index, profile);
   const dir = await mkdtemp(join(tmpdir(), 'dw-shot-'));
   const path = join(dir, 'shot.mp4');
   try {
@@ -29,12 +36,13 @@ export async function renderFilmShot(plan: FilmPlan, style: FilmStyle, index: nu
         '-video_size',
         width + 'x' + height,
         '-framerate',
-        '24',
+        String(fps),
         '-i',
         'pipe:0',
         '-an',
-        '-vf',
-        'scale=720:1280:flags=bicubic',
+        ...(width === outputWidth
+          ? []
+          : ['-vf', 'scale=' + outputWidth + ':' + outputHeight + ':flags=bicubic']),
         '-c:v',
         'libx264',
         '-threads',
@@ -43,10 +51,11 @@ export async function renderFilmShot(plan: FilmPlan, style: FilmStyle, index: nu
         'veryfast',
         '-crf',
         '18',
+        ...(profile === 'kopiSore' ? ['-maxrate', '12M', '-bufsize', '16M'] : []),
         '-pix_fmt',
         'yuv420p',
         '-g',
-        '24',
+        String(fps),
         '-bf',
         '0',
         path,
@@ -59,7 +68,7 @@ export async function renderFilmShot(plan: FilmPlan, style: FilmStyle, index: nu
     });
     encoder.stdin.on('error', () => encoder.kill());
     try {
-      for (let frame = 0; frame < shotSeconds * 24; frame++) {
+      for (let frame = 0; frame < shotSeconds * fps; frame++) {
         // draw reuses a single frame buffer. Wait for the pipe before writing it again.
         const data = draw(frame);
         await new Promise<void>((resolve, reject) =>
@@ -78,7 +87,12 @@ export async function renderFilmShot(plan: FilmPlan, style: FilmStyle, index: nu
   }
 }
 
-export async function finishFilm(plan: FilmPlan, style: FilmStyle, load: (i: number) => Promise<Buffer>) {
+export async function finishFilm(
+  plan: FilmPlan,
+  style: FilmStyle,
+  load: (i: number) => Promise<Buffer>,
+  profile: FilmProfile = 'kopiSore',
+) {
   const dir = await mkdtemp(join(tmpdir(), 'dw-final-'));
   try {
     const files: string[] = [];
@@ -119,11 +133,11 @@ export async function finishFilm(plan: FilmPlan, style: FilmStyle, load: (i: num
     const final = await mixShort(
       picture,
       score,
-      { picture: digestTrack(picture), score: digestTrack(score), gainDb: -1 },
+      { picture: digestTrack(picture), score: digestTrack(score), gainDb: -1, profile },
       shortFilm.seconds,
     );
     await writeFile(master, final);
-    const result = await createReview(master, shortFilm, dir, false);
+    const result = await createReview(master, shortFilm, dir, false, profile);
     return {
       final,
       review: { ...result, warnings: result.warnings.map((row) => row.join(' · ')) },

@@ -1,11 +1,12 @@
 // A small CPU depth renderer for the vertical stage. Coordinates use a 360 × 640
 // view at unit zoom. Positive Z faces the camera. All geometry is local.
 import { join } from 'node:path';
+import { portraitPainter } from './dawnwritten-portrait';
+import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import sharp from 'sharp';
 import type { FilmPlan, FilmShot, FilmStyle } from '../dawnwritten-story';
 
-export const width = 540,
-  height = 960;
+export const { width, height } = filmProfiles.kopiSore;
 type Point = [number, number, number];
 const { sin, cos, sqrt, min, max, PI } = Math;
 const ease = (v: number) => {
@@ -36,17 +37,35 @@ for (let i = 0; i < normal.length; i++) {
   shine[i] = max(0, -0.34 * x - 0.35 * y + 0.87 * z) ** 48;
 }
 
-export async function createStage(plan: FilmPlan, style: FilmStyle, index: number) {
+export async function createStage(
+  plan: FilmPlan,
+  style: FilmStyle,
+  index: number,
+  profile: FilmProfile = 'kopiSore',
+) {
+  const { width, height, fps } = filmProfiles[profile];
+  const enhanced = profile === 'kopiSore';
   const shot = plan.shots[index],
     warm = style === 'amber',
     rain = style === 'rain';
-  const backdrop = await scenery(shot, style, index);
-  const caption = await lettering(shot.caption);
+  const backdrop = await scenery(shot, style, index, width, height);
+  const caption = await lettering(shot.caption, width);
   const pixels = Buffer.alloc(width * height * 3),
     depth = new Float32Array(width * height);
   let zoom = 1,
     cx = 0,
     cy = 0;
+  const portrait = portraitPainter(
+    width,
+    height,
+    pixels,
+    depth,
+    ([x, y, z]) => {
+      const scale = (zoom * 1250) / (1250 - z);
+      return [width / 2 + (x - cx) * scale, height / 2 + (y - cy) * scale, z];
+    },
+    warm,
+  );
   function ball([x, y, z]: Point, a: number, b: number, c: number, col: number, gloss = 0.2) {
     const scale = (zoom * 1250) / (1250 - z);
     const X = width / 2 + (x - cx) * scale,
@@ -81,6 +100,12 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
     }
   }
   function limb(a: Point, b: Point, r: number, col: number, end = r) {
+    if (enhanced) {
+      portrait.tube(a, b, r, end, col);
+      ball(a, r, r, r, col, 0.065);
+      ball(b, end, end, end, col, 0.065);
+      return;
+    }
     const n = Math.ceil(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / max(0.75, r * 0.19)) + 1;
     for (let i = 0; i <= n; i++) {
       const v = i / n,
@@ -196,7 +221,15 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
     } else if (shot.prop === 'cup') {
       for (let i = 0; i < 32; i++)
         ball([x + 26 + cos((i * PI) / 16) * 13, y + sin((i * PI) / 16) * 12, z], 4, 4, 4, cream);
-      for (let i = -18; i <= 18; i++) ball([x, y + i, z], 27 + i * 0.14, 6, 26, cream);
+      if (enhanced) {
+        portrait.mesh(
+          52,
+          18,
+          (u, v) => [x + (23 + 4 * v) * cos(2 * PI * u), y + 20 - 41 * v, z + (23 + 4 * v) * sin(2 * PI * u)],
+          cream,
+        );
+        ball([x, y - 20, z], 27, 5, 26, cream);
+      } else for (let i = -18; i <= 18; i++) ball([x, y + i, z], 27 + i * 0.14, 6, 26, cream);
       ball([x, y - 21, z + 3], 23, 4, 22, 0x592922);
       blossom([x, y, z + 27], 6);
     } else {
@@ -205,7 +238,23 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
         a = book ? 29 : 47,
         b = book ? 39 : 29;
       const cover = book ? 0x274868 : cream;
-      for (let j = -b; j <= b; j++) ball([x, y + j, z], a, 4, gift ? 25 : 8, cover, 0.06);
+      if (enhanced) {
+        const power = (v: number) => Math.sign(v) * Math.abs(v) ** 0.16;
+        portrait.mesh(
+          48,
+          16,
+          (u, v) => {
+            const rise = (v - 0.5) * 3.14;
+            return [
+              x + a * power(cos(2 * PI * u) * cos(rise)),
+              y + b * power(sin(rise)),
+              z + (gift ? 25 : 8) * power(sin(2 * PI * u) * cos(rise)),
+            ];
+          },
+          cover,
+          0.04,
+        );
+      } else for (let j = -b; j <= b; j++) ball([x, y + j, z], a, 4, gift ? 25 : 8, cover, 0.06);
       if (gift || book) {
         const d = gift ? 27 : 10;
         limb([x, y - b, z + d], [x, y + b, z + d], 5, red);
@@ -218,7 +267,7 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
     }
   }
   return (frame: number) => {
-    const t = frame / 24,
+    const t = frame / fps,
       v = ease((t - 0.55) / 3.5),
       beat = sin(v * PI);
     const { mood, action, actor, camera } = shot,
@@ -237,11 +286,17 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
     const detail = camera === 'detail',
       close = camera === 'portrait';
     zoom =
-      1.5 *
+      (width / 360) *
       (detail ? 2.46 : close && !pair ? 1.75 : camera === 'wide' ? 0.78 : pair ? 0.88 : 1.04) *
       (1 + 0.072 * (index % 2 ? v : 1 - v));
     cx = (detail ? obj[0] : 180) + (index % 2 ? -1 : 1) * (v - 0.5) * 18;
     cy = detail ? obj[1] - 32 : close ? 240 : camera === 'wide' ? 285 : 296;
+    if (enhanced) {
+      const push = ease(t / 6);
+      zoom *= (detail ? 0.9 : pair ? 1.02 : close ? 0.965 : 1.19) * (0.97 + 0.058 * push);
+      cx += 4 * sin(0.89 * t + index) + (close ? 10 : 0);
+      cy += 4 * cos(0.97 * t + index) + (close ? -18 : detail ? 16 : -6);
+    }
     backdrop.copy(pixels);
     depth.fill(-1000);
     if (rain)
@@ -261,26 +316,54 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
         cloth = fabric[identity.outfit];
       const react = ease((t - (other ? 1.62 : 0.48)) / 2.55);
       const wait = worry || sad ? 1 : 1 - react;
-      const look = k * (pair ? 0.86 : action === 'notice' ? 2 * v - 1 : 0.22 * sin(t + index)) + 0.1 * sin(4 * t);
+      const look =
+        k * (pair ? 0.86 : action === 'notice' ? 2 * v - 1 : 0.22 * sin(t + index)) + 0.1 * sin(4 * t);
       const lean = action === 'bow' ? v : action === 'rise' ? 1 - v : sad ? 0.58 * react : 0.18 * beat;
       const y = 207 + lean * 21 + 2 * pulse + (other ? 8 : 0);
       for (const side of [-1, 1]) limb([x + side * 33, 470, -18], [x + side * 39, 738, -22], 29, ink, 22);
-      ball([x, 409 + pulse * 2, -10], 88, 135, 56, cloth);
-      limb([x, 260, 0], [x, 320, 0], 25, s);
-      ball([x, 305, 17], 48, 15, 34, other ? red : 0x183449);
-      blossom([x - 38, 325, 40], 5);
-      face(
-        [x + look * 8, y, lean * 10],
-        identity,
-        look * 0.37,
-        0.045 * sin(t * 1.3 + index) + k * lean * 0.09,
-        lean * 0.35 + 0.06 * cos(t * 1.65),
-        t + index * 0.82 + (other ? 0.76 : 0),
-        wait * (sad ? 0.98 : 0.61),
-        -0.51 * wait + (joy ? 1 : mood === 'hope' ? 0.7 : 0.25) * react,
-        look,
-        sad ? react : 0,
-      );
+      if (enhanced) {
+        portrait.costume(x, 286 + pulse * 2, cloth, s, other ? red : 0x183449);
+        blossom([x - 15, 385 + pulse * 2, 49], 5);
+      } else {
+        ball([x, 409 + pulse * 2, -10], 88, 135, 56, cloth);
+        limb([x, 260, 0], [x, 320, 0], 25, s);
+        ball([x, 305, 17], 48, 15, 34, other ? red : 0x183449);
+        blossom([x - 38, 325, 40], 5);
+      }
+      if (enhanced) {
+        const glance = ease((t - (other ? 1.15 : 0.76)) / 0.19) * (1 - ease((t - 2.15) / 0.24));
+        const focus = action === 'offer' || action === 'lift' || action === 'embrace' ? glance : 0;
+        const attention = other ? react : v;
+        const shake = sin((t - 2.05) * 6) * Math.exp(-(((t - 2.05) / 0.74) ** 2));
+        const turn = pair ? look * 0.49 - k * 0.18 * focus : look * 0.36 + k * 0.13 * sin(t * 1.16 + index);
+        const emotion = joy ? 0.98 : mood === 'hope' ? 0.7 : sad ? -0.52 : worry ? -0.3 : 0.14;
+        portrait.face(
+          [x + 6 * look + k * attention * 3, y + 2.7 * shake, 6 + lean * 9 + 5 * beat],
+          identity,
+          s,
+          turn,
+          0.045 * sin(t * 1.55 + index) + k * (lean * 0.11 - 0.085 * shake),
+          lean * 0.32 + 0.052 * cos(t * 2.11) + focus * 0.14 + 0.068 * shake,
+          t + index * 0.82 + (other ? 0.76 : 0),
+          wait * (sad ? 0.98 : 0.58),
+          -0.17 * (1 - react) + emotion * (0.38 + 0.62 * react),
+          look,
+          sad ? react : 0,
+          focus * 3.9,
+        );
+      } else
+        face(
+          [x + look * 8, y, lean * 10],
+          identity,
+          look * 0.37,
+          0.045 * sin(t * 1.3 + index) + k * lean * 0.09,
+          lean * 0.35 + 0.06 * cos(t * 1.65),
+          t + index * 0.82 + (other ? 0.76 : 0),
+          wait * (sad ? 0.98 : 0.61),
+          -0.51 * wait + (joy ? 1 : mood === 'hope' ? 0.7 : 0.25) * react,
+          look,
+          sad ? react : 0,
+        );
       for (const side of [-1, 1]) {
         const wave = action === 'wave' && side === -1 && !other;
         const hand: Point = other
@@ -295,6 +378,14 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
         const shoulder: Point = [x + side * 67, 330 + pulse * 2, -8];
         const elbow: Point = [x + side * (87 + beat * 8), wave ? 401 - v * 77 : 410 + beat * 8, 20 + beat * 13];
         limb(shoulder, elbow, 22, cloth, 17);
+        if (enhanced) {
+          const at = (v: number): Point => [
+            shoulder[0] * (1 - v) + elbow[0] * v,
+            shoulder[1] * (1 - v) + elbow[1] * v,
+            shoulder[2] * (1 - v) + elbow[2] * v,
+          ];
+          portrait.tube(at(0.76), at(0.86), 20, 19, cream);
+        }
         limb(elbow, hand, 15, s, 11);
         ball(hand, 15, 17, 15, s);
         for (let d = 0; d < 4; d++) {
@@ -307,6 +398,21 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
     if (pair) perform(true);
     perform(false);
     object(obj);
+    if (enhanced && (shot.place === 'shop' || shot.place === 'kitchen') && !detail) {
+      const counterTop = height / 2 + (452 - cy) * zoom * 1.18;
+      for (let j = max(0, Math.floor(counterTop)); j < height; j++) {
+        const d = (j - counterTop) / zoom;
+        const grain = sin(d * 1.1) + 0.6 * cos(d * 3.2) + 0.5 * sin(0.36 * d);
+        const light = d < 2 ? 1.37 : d < 26 ? 1 + 0.032 * grain : d < 31 ? 0.8 : 0.55;
+        for (let i = 0; i < width; i++) {
+          const p = (j * width + i) * 3;
+          const l = light * (1 - 0.15 * (i / width - 0.5) ** 2);
+          pixels[p] = min(255, 202 * l);
+          pixels[p + 1] = 117 * l;
+          pixels[p + 2] = 62 * l;
+        }
+      }
+    }
     const fade =
       (index === 0 ? ease(t / 0.48) : 1) * (index === plan.shots.length - 1 ? ease((5.95 - t) / 1.22) : 1);
     const opacity = ease((t - 0.15) / 0.42) * ease((5.92 - t) / 0.45);
@@ -321,7 +427,7 @@ export async function createStage(plan: FilmPlan, style: FilmStyle, index: numbe
   };
 }
 
-async function scenery(shot: FilmShot, style: FilmStyle, index: number) {
+async function scenery(shot: FilmShot, style: FilmStyle, index: number, width: number, height: number) {
   const warm = style === 'amber',
     park = shot.place === 'park',
     interior = shot.place === 'shop' || shot.place === 'kitchen';
@@ -385,34 +491,60 @@ async function scenery(shot: FilmShot, style: FilmStyle, index: number) {
   }
   for (let i = 0; i < 38; i++)
     svg += disc((i * 119 + index * 5) % 360, 320 + ((i * 79) % 132), 3 + (i % 7), light[i % 3]);
+  if (width === 1080) {
+    if (interior) {
+      for (const x of [24, 324]) {
+        svg +=
+          rect(x, 0, 4, 174, '3a2020') +
+          disc(x, 166, 20, '864832') +
+          disc(x, 171, 14, 'ffce70') +
+          disc(x, 170, 8, 'fff5ca');
+        for (let j = 0; j < 26; j++) {
+          const u = x + 19 * cos(j * 2.4),
+            v = 312 + 25 * sin(j * 0.65) - j * 3;
+          svg += disc(u, v, 6 + (j % 7), ['185c46', '286747', '77a046', '57854c'][j % 4]);
+        }
+        svg += rect(x - 19, 311, 38, 39, 'b65d39') + rect(x - 23, 311, 46, 9, 'ffb665');
+      }
+    }
+    for (let i = 0; i < 26; i++)
+      svg += disc((i * 83 + 3) % 360, 65 + i * 12, 2 + (i % 6), i % 2 ? 'ffd797' : 'ffb23c');
+  }
   if (interior) svg += rect(0, 468, 360, 172, '6d3531') + rect(0, 469, 360, 11, 'b56738');
   return sharp(Buffer.from(svg + '</svg>'))
+    .resize(width, height)
     .removeAlpha()
-    .blur(shot.camera === 'portrait' ? 7 : 3)
+    .blur(((shot.camera === 'portrait' ? 7 : 3) * width) / 540)
     .raw()
     .toBuffer();
 }
 
-async function lettering(text: string) {
+async function lettering(text: string, width: number) {
   if (!text) return Buffer.alloc(0);
+  const d = width / 540;
   const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const { data, info } = await sharp({
     text: {
       text: '<span foreground="#ffffff">' + escaped + '</span>',
-      font: 'Inter Medium 29',
+      font: 'Inter Medium ' + 29 * d,
       fontfile: join(process.cwd(), 'src/lib/server/fonts/inter/Inter-Medium.ttf'),
-      width: 444,
+      width: 444 * d,
       align: 'centre',
-      spacing: 5,
+      spacing: 5 * d,
       wrap: 'word-char',
       rgba: true,
     },
   })
-    .resize({ width: 444, height: 136, fit: 'inside', withoutEnlargement: true })
+    .resize({ width: 444 * d, height: 136 * d, fit: 'inside', withoutEnlargement: true })
     .png()
     .toBuffer({ resolveWithObject: true });
-  const parts = [{ input: data, left: Math.round((width - info.width) / 2), top: 169 - info.height }];
+  const parts = [{ input: data, left: Math.round((width - info.width) / 2), top: 169 * d - info.height }];
   const shade =
     '<svg xmlns="http://www.w3.org/2000/svg" width="540" height="260"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-opacity="0"/><stop offset=".58" stop-opacity=".78"/><stop offset="1" stop-opacity=".89"/></linearGradient></defs><rect width="540" height="260" fill="url(#s)"/></svg>';
-  return sharp(Buffer.from(shade)).ensureAlpha().composite(parts).raw().toBuffer();
+  return sharp(Buffer.from(shade))
+    .resize(width, 260 * d)
+    .ensureAlpha()
+    .composite(parts)
+    .raw()
+    .toBuffer();
 }

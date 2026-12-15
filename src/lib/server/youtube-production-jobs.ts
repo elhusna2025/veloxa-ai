@@ -1,6 +1,7 @@
 import { documentaryFoley } from './documentary-foley';
 import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-story';
 import { planDawnwrittenFilm } from './youtube-production-agent';
+import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
 import { documentaryScore } from './documentary-score';
@@ -48,6 +49,7 @@ type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: 
   dawnwritten3d?: boolean; narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
+  filmProfile?: FilmProfile;
   shortTracks?: ShortTracks;
   animationPack?: AnimationPack | null;
   suggestEditCount?: number;
@@ -437,6 +439,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
         await checkProductionGuard(tx, guard, ref);
         tx.set(guard, { jobKey: ref.id });
+        if (current.filmPlan && current.filmStyle) patch.filmProfile = 'kopiSore';
         patch.state = 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'edit') {
         if (current.state !== 'script_review' || input.index >= current.settings.minutes) throw new ApiError(409, 'Naskah hanya dapat diedit sebelum produksi.');
@@ -552,16 +555,17 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         throw new ApiError(409, 'Periksa paket film pendek sebelum melanjutkan.');
       let final: Buffer;
       let shortFilm = job.shortFilm;
+      const profile = (job.filmStyle && job.filmPlan ? job.filmProfile : job.shortTracks?.profile) ?? 'classic';
       if (job.filmStyle && job.filmPlan) {
         const plan = filmPlanSchema.parse(job.filmPlan);
         const name = (index: number) => 'film-' + index + '.mp4';
         if (job.renderIndex < plan.shots.length) {
-          const clip = await renderFilmShot(plan, job.filmStyle, job.renderIndex);
+          const clip = await renderFilmShot(plan, job.filmStyle, job.renderIndex, profile);
           await save(ref, name(job.renderIndex), clip, 'video/mp4');
           await commit(ref, leaseId, { renderIndex: job.renderIndex + 1 });
           return;
         }
-        const result = await finishFilm(plan, job.filmStyle, i => bytes(ref, name(i)));
+        const result = await finishFilm(plan, job.filmStyle, i => bytes(ref, name(i)), profile);
         final = result.final;
         shortFilm = { ...shortFilm, review: result.review };
         await save(ref, 'shots.jpg', result.sheet, 'image/jpeg');
@@ -580,7 +584,7 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
       if (metadata.metadata?.pack !== job.fingerprint || !metadata.generation || Number(metadata.size) !== final.length)
         throw new ApiError(409, 'Hasil film tidak sesuai dengan paket yang ditinjau.');
       await commit(ref, leaseId, { state: 'ready', shortFilm, nextRunAt: idle, durationSeconds: job.shortFilm.seconds,
-        videoBytes: final.length, sourceGeneration: String(metadata.generation), totalFrames: job.shortFilm.seconds * 24,
+        videoBytes: final.length, sourceGeneration: String(metadata.generation), totalFrames: job.shortFilm.seconds * filmProfiles[profile].fps,
         renderIndex: job.shortFilm.shots.length });
       return;
     }

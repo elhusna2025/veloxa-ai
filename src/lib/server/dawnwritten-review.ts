@@ -1,3 +1,4 @@
+import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { strict as assert } from 'node:assert';
@@ -49,7 +50,14 @@ export function measureMix(log: string) {
   return { loudness, peak };
 }
 
-export async function createReview(master: string, film: Film, directory: string, makeProxy = true) {
+export async function createReview(
+  master: string,
+  film: Film,
+  directory: string,
+  makeProxy = true,
+  profile: FilmProfile = 'classic',
+) {
+  const { fps } = filmProfiles[profile];
   const input = ['-nostdin', '-xerror', '-threads', '2', '-i', master];
   const meter = await execute(
     ffmpeg.path,
@@ -73,12 +81,12 @@ export async function createReview(master: string, film: Film, directory: string
       'rawvideo',
       '-',
     ],
-    { timeout: 90000, encoding: 'buffer', maxBuffer: stride * 24 * 61 },
+    { timeout: 90000, encoding: 'buffer', maxBuffer: stride * fps * 61 },
   );
-  assert.equal(data.length, stride * 24 * film.seconds, 'Film tidak dapat dibaca sampai akhir.');
+  assert.equal(data.length, stride * fps * film.seconds, 'Film tidak dapat dibaca sampai akhir.');
   const samples = film.shots.map(({ at }, i) => {
-    const first = Math.ceil(at * 24),
-      after = Math.ceil((film.shots[i + 1]?.at ?? film.seconds) * 24);
+    const first = Math.ceil(at * fps),
+      after = Math.ceil((film.shots[i + 1]?.at ?? film.seconds) * fps);
     assert(after > first, 'Setiap adegan memerlukan sedikitnya satu frame.');
     return [0.15, 0.32, 0.5, 0.68, 0.85].map((ratio) => {
       const offset = (first + Math.floor(ratio * (after - first))) * stride;
@@ -112,7 +120,7 @@ export async function createReview(master: string, film: Film, directory: string
         '-v',
         'error',
         '-vf',
-        'scale=360:640',
+        'scale=360:640,fps=24',
         '-c:v',
         'libx264',
         '-threads',

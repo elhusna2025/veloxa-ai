@@ -19,7 +19,7 @@ async function main() {
   const plan = shortPlan.parse(JSON.parse(await readFile(manifest, 'utf8')));
   const picture = await readFile(join(root, 'picture.mp4')), score = await readFile(join(root, 'rain.wav'));
   assert(picture.length <= 96 * 1024 ** 2 && score.length <= 20 * 1024 ** 2);
-  const shortTracks = { picture: digestTrack(picture), score: digestTrack(score), gainDb: plan.gainDb };
+  const shortTracks = { picture: digestTrack(picture), score: digestTrack(score), gainDb: plan.gainDb, ...(plan.profile ? {profile: plan.profile} : {}) };
   const fingerprint = digest([plan, shortTracks]);
   const master = await mixShort(picture, score, shortTracks, plan.seconds);
   const review = join(root, 'review.mp4');
@@ -27,7 +27,7 @@ async function main() {
   else assert.equal(digestTrack(master), digestTrack(await readFile(review)), 'Review the new mix first.');
   const report = join(root, 'shot-review.json');
   if (!flag) {
-    const analysis = await createReview(review, plan, root);
+    const analysis = await createReview(review, plan, root, true, plan.profile);
     const index = { fingerprint, analysis, sheet: digestTrack(await readFile(join(root, 'shots.jpg'))),
       preview: digestTrack(await readFile(join(root, 'review-small.mp4'))) };
     await writeFile(report, JSON.stringify(index, null, 2), { flag: 'wx' });
