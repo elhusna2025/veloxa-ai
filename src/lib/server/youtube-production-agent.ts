@@ -1,3 +1,4 @@
+import { kopiSoreDirection } from './dawnwritten-profile';
 import { filmPlanSchema, shotOptions, type FilmStyle } from '../dawnwritten-story';
 import { recordYouTubeUsage } from './youtube-production-usage';
 import OpenAI, { toFile } from 'openai';
@@ -275,6 +276,6 @@ export async function planDawnwrittenFilm(settings: YouTubeProductionSettings, s
   return structured('dawnwritten_film', filmPlanSchema, JSON.stringify({
     task: 'Write an original fictional silent film for a vertical screen. Use only invented people. Never recreate famous people, existing characters or brands. Adapt unsupported requests freely to this stage. Exactly ten six-second shots. No voiceover. The captions are the complete written story, not camera directions. Hook the viewer in shot one. Make a concrete choice change the meaning of an object. End on an earned emotional payoff. Use intimate, economical language, at most 10 words per caption. No hashtags or shot numbers.',
     direction: 'Give the two actors distinct appearances. Silver hair includes glasses. Keep names, costume, location and prop continuous unless the story motivates a change. Both shows the lead on the left performing the action and a companion on the right reacting. Portrait emphasizes eyes, detail emphasizes the held object, wide reveals the room. Use medium or wide for both. Avoid repeating compositions. Lift, offer and embrace move the object. Grief includes visible tears. Match gestures and mood to each caption. Do not describe actions the stage cannot perform.',
-    stage: shotOptions, light: style, idea: settings.topic,
+    blocking: kopiSoreDirection, stage: shotOptions, light: style, idea: settings.topic,
   }), model, 3750, settings.language);
 }

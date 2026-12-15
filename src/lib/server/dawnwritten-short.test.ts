@@ -1,3 +1,4 @@
+import { filmProfiles, shortDimensions } from './dawnwritten-profile';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mixShort, shortPlan, validShortScore } from './dawnwritten-short';
@@ -38,4 +39,15 @@ test('synthesized PCM can be checked without WAV support in the Linux video prob
     corrupt[offset] ^= 1;
     assert.equal(validShortScore(corrupt, 1), false);
   }
+});
+
+test('new and unversioned film masters keep their own validation and upload dimensions', () => {
+  const plan = {title: 'A new story', description: 'An offer', seconds: 60, gainDb: -1,
+    shots: [{at:0,label:'Open'}]};
+  assert.deepEqual(shortPlan.parse(plan), plan);
+  assert.equal(shortPlan.parse({...plan,profile:'kopiSore'}).profile, 'kopiSore');
+  assert.equal(shortPlan.safeParse({...plan,profile:'other'}).success, false);
+  assert.deepEqual(shortDimensions(), {width:720,height:1280});
+  assert.deepEqual(shortDimensions('kopiSore'), {width:1080,height:1920});
+  assert.equal(filmProfiles.kopiSore.fps*plan.seconds, 3600);
 });
