@@ -484,13 +484,22 @@ test('Dawnwritten automation is channel scoped, editable and gated before the fi
   f.store.rows.set(connection.path,{channelId:'other'});
   assert.equal((await approve(3)).status,409);
   f.store.rows.set(connection.path,{channelId:dawnwrittenChannelId});
-  assert.equal((await approve(3)).status,200);
+  const previousPath = process.env.VELOXA_BLENDER_PATH;
+  try {
+    process.env.VELOXA_BLENDER_PATH = '/opt/veloxa/blender';
+    assert.equal((await approve(3)).status,200);
+  } finally {
+    if (previousPath === undefined) delete process.env.VELOXA_BLENDER_PATH;
+    else process.env.VELOXA_BLENDER_PATH = previousPath;
+  }
+  assert.equal((await f.jobRef().get()).data()?.blenderPart, 0);
   assert.equal((await f.jobRef().get()).data()?.filmProfile, 'kopiSore');
   assert.equal((await f.action({action:'edit_film',revision:4,plan})).status,409);
   assert.equal((await f.action({action:'stop',revision:4,confirmed:true})).status,200);
   const resumed=await f.action({action:'resume',revision:5,confirmed:true});
   assert.equal((await resumed.json()).production.state,'producing');
   assert.equal((await f.jobRef().get()).data()?.filmProfile, 'kopiSore');
+  assert.equal((await f.jobRef().get()).data()?.blenderPart, 0);
 });
 
 test('history includes older titles in this scope and only hydrates the latest production', async () => {

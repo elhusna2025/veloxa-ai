@@ -78,6 +78,17 @@ Arahan pengambilan gambar ada di `src/lib/server/dawnwritten-profile.ts`. Periks
 
 Rilis worker yang mendukung kedua profil sebelum mengaktifkan persetujuan baru di aplikasi web. Pantau waktu render dan memori worker, terutama saat merakit film. Pekerjaan yang sudah berjalan tanpa profil tetap memakai 24 fps saat dilanjutkan. Pertahankan dukungan kedua profil selama antrean belum selesai.
 
+### Worker Blender untuk Kopi Sore
+
+Mode ini bersifat opsional. Instal Blender dengan Cycles, NumPy dan SciPy di lingkungan Python milik Blender pada setiap worker yang memproses produksi. Uji dengan `blender -b --factory-startup --python-exit-code 1 --python-expr "import bpy, numpy, scipy"`. Versi yang diuji adalah Blender 4.3.2 di Linux tanpa GPU. Pastikan direktori `scripts/dawnwritten-3d/blender` ikut dalam paket server. Siapkan ruang sementara untuk 30 PNG transparan dan satu potongan H.264 per proses.
+
+Setelah worker siap, atur `VELOXA_BLENDER_PATH` ke jalur absolut executable di layanan web dan seluruh worker, misalnya `/usr/bin/blender`. Pengaturan ini hanya berlaku ketika menyetujui storyboard baru. Kosongkan variabel untuk kembali memakai renderer TypeScript pada persetujuan berikutnya. Selesaikan antrean Blender sebelum mencopot executable atau konfigurasi worker.
+
+- Satu adegan enam detik terdiri dari 12 potongan yang masing-masing berisi 30 frame. Setiap potongan menyimpan posisi terakhir di `blenderPart`. Setelah seluruh potongan digabungkan, progres adegan maju satu langkah. Jika render berhenti, periksa waktu per potongan dan kapasitas memori sebelum melanjutkan. Batas proses Blender per potongan adalah 145 detik.
+- Worker hanya memuat skrip yang dikemas di server. Input Blender berasal dari pose, pilihan kamera, tempat, benda, suasana dan atribut pemeran. Teks dan latar digabungkan setelah render. Setiap potongan menggunakan waktu absolut dalam adegan supaya pose tetap konsisten saat dilanjutkan.
+- Alur otomatis tetap menggunakan musik stereo, efek dan teks. Pada render dialog lokal, `coffee_cycles.py` juga dapat menerima data latihan percakapan enam detik menggunakan `width`, `samples`, `frames` dan `mouth`. Data `mouth` terdiri dari dua larik berisi tiga nilai per frame untuk bukaan mulut, pembulatan dan pelebaran bibir. Gunakan 360 frame per tokoh pada 60 fps dan nilai 0–1. Mode latihan ini memiliki karakter, properti dan urutan kamera tersendiri. Masukkan suara dan latar saat perakitan lokal. Hasil Blender mentah berupa PNG transparan.
+- Jalankan `node --import tsx --test src/lib/server/dawnwritten-blender.test.ts` untuk memeriksa pembagian frame dan kontak tangan. Sebelum rilis, lakukan uji render nyata dan tinjau hasil di worker tujuan. Durasi render bergantung pada kapasitas CPU.
+
 ### Impor paket dari berkas lokal
 
 Contoh fiksi *The First Order* memakai sepuluh pengambilan gambar, dua karakter tetap, kilas balik, air mata, hujan dan musik stereo. Geometri, pencahayaan, teks akhir dan suara dibuat oleh kode lokal. Studio menggabungkan kedua trek yang telah ditinjau, tanpa mengubah panjang film atau memanggil layanan gambar dan narasi. Jalur ini terpisah dari paket dokumenter horizontal.

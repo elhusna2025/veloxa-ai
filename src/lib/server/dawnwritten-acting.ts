@@ -162,6 +162,8 @@ export function acting(shot: FilmShot, index: number, t: number, listener: boole
   const handToChest = shift(2.45, 0.86) - 0.67 * shift(4.34, 1.12);
   return {
     body,
+    swivel,
+    slope,
     center,
     prop,
     blink,
@@ -200,4 +202,33 @@ export function bendArm(shoulder: Point, wrist: Point, side: number, wave: numbe
   const along = max(0.08, min(0.5, (d * d + upper ** 2 - lower ** 2) / (2 * d * d)));
   const height = sqrt(max(0, upper ** 2 - (along * d) ** 2)) / (Math.hypot(...bend) || 1);
   return shoulder.map((v, i) => v + [x, y, z][i] * along + bend[i] * height) as Point;
+}
+
+export function poseArm(
+  shot: FilmShot,
+  pose: Performance,
+  side: number,
+  other: boolean,
+  obj: Point,
+  t: number,
+) {
+  const { wave, breath, palm, handToChest } = pose;
+  const waving = side < 0 && !other && shot.action === 'wave';
+  const shoulder = pose.body(side * 62, 42, -7);
+  const span = shot.prop === 'flower' ? 11 : shot.prop === 'cup' ? 27 : shot.prop === 'book' ? 31 : 46;
+  const contact = shot.prop === 'cup' ? 10 : shot.prop === 'box' ? 14 : 4;
+  const hand: Point = other
+    ? side === 1
+      ? pose.body(40 - 32 * handToChest, 139 - 72 * handToChest, 73 - 10 * handToChest)
+      : pose.body(-26 - 11 * palm, 137 - 41 * palm + breath, 76 + 23 * palm)
+    : waving
+      ? pose.body(
+          -94 - 7 * wave + wave * 15 * sin(t * 6.43),
+          125 - 189 * wave + 6 * wave * cos(t * 6),
+          84 + 9 * wave,
+        )
+      : [obj[0] + side * span, obj[1] + 9 + side * 2, obj[2] + contact];
+  const elbow = bendArm(shoulder, hand, side, waving ? wave : 0);
+
+  return { side, shoulder, elbow, hand, waving, grip: !other && !waving };
 }

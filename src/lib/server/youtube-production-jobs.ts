@@ -2,6 +2,7 @@ import { documentaryFoley } from './documentary-foley';
 import { filmStyleSchema, filmPlanSchema, storyboard } from '../dawnwritten-story';
 import { planDawnwrittenFilm } from './youtube-production-agent';
 import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
+import { blenderEnabled, joinBlenderParts, partsPerShot, renderBlenderPart } from './dawnwritten-blender';
 import { renderFilmShot, finishFilm } from './dawnwritten-render';
 import { dawnwrittenChannelId, mixShort, type ShortTracks } from './dawnwritten-short';
 import { documentaryScore } from './documentary-score';
@@ -50,6 +51,7 @@ type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: 
   importQuotaPending?: boolean; nextRunAt: number; attempts: number; lease: { id: string; until: number } | null; sourceGeneration?: string; characterVersions?: Record<string, number>;
   stoppedFrom?: Exclude<YouTubeProduction['state'], 'cancelled' | 'ready'>;
   filmProfile?: FilmProfile;
+  blenderPart?: number;
   shortTracks?: ShortTracks;
   animationPack?: AnimationPack | null;
   suggestEditCount?: number;
@@ -439,7 +441,11 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
         await checkProductionGuard(tx, guard, ref);
         tx.set(guard, { jobKey: ref.id });
-        if (current.filmPlan && current.filmStyle) patch.filmProfile = 'kopiSore';
+        if (current.filmPlan && current.filmStyle) {
+          patch.filmProfile = 'kopiSore';
+          // An absent cursor pins existing and unconfigured jobs to the CPU renderer.
+          if (blenderEnabled()) patch.blenderPart = 0;
+        }
         patch.state = 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'edit') {
         if (current.state !== 'script_review' || input.index >= current.settings.minutes) throw new ApiError(409, 'Naskah hanya dapat diedit sebelum produksi.');
@@ -560,6 +566,22 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         const plan = filmPlanSchema.parse(job.filmPlan);
         const name = (index: number) => 'film-' + index + '.mp4';
         if (job.renderIndex < plan.shots.length) {
+          if (job.blenderPart !== undefined) {
+            const partName = (part: number) => 'cycles-' + job.renderIndex + '-' + part + '.mp4';
+            // Commit every half second so no render holds the lease for the whole shot.
+            if (job.blenderPart < partsPerShot) {
+              const data = await renderBlenderPart(plan, job.filmStyle, job.renderIndex, job.blenderPart);
+              await save(ref, partName(job.blenderPart), data, 'video/mp4');
+              await commit(ref, leaseId, { blenderPart: job.blenderPart + 1 });
+              return;
+            }
+            const clip = await joinBlenderParts(i => bytes(ref, partName(i)));
+            await save(ref, name(job.renderIndex), clip, 'video/mp4');
+            await commit(ref, leaseId, { renderIndex: job.renderIndex + 1, blenderPart: 0 });
+            await Promise.allSettled(Array.from({length: partsPerShot}, (_, i) =>
+              object(ref, partName(i)).delete({ ignoreNotFound: true })));
+            return;
+          }
           const clip = await renderFilmShot(plan, job.filmStyle, job.renderIndex, profile);
           await save(ref, name(job.renderIndex), clip, 'video/mp4');
           await commit(ref, leaseId, { renderIndex: job.renderIndex + 1 });

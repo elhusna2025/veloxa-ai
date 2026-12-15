@@ -1,7 +1,7 @@
 // A small CPU depth renderer for the vertical stage. Coordinates use a 360 × 640
 // view at unit zoom. Positive Z faces the camera. All geometry is local.
 import { join } from 'node:path';
-import { acting, bendArm, type Performance } from './dawnwritten-acting';
+import { acting, poseArm, type Performance } from './dawnwritten-acting';
 import { portraitPainter } from './dawnwritten-portrait';
 import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import sharp from 'sharp';
@@ -302,23 +302,8 @@ export async function createStage(
     cloth: number,
     tone: number,
   ) {
-    const { wave, breath, palm, handToChest } = pose;
-    const waving = side < 0 && !other && shot.action === 'wave';
-    const shoulder = pose.body(side * 62, 42, -7);
-    const span = shot.prop === 'flower' ? 11 : shot.prop === 'cup' ? 27 : shot.prop === 'book' ? 31 : 46;
-    const contact = shot.prop === 'cup' ? 10 : shot.prop === 'box' ? 14 : 4;
-    const hand: Point = other
-      ? side === 1
-        ? pose.body(40 - 32 * handToChest, 139 - 72 * handToChest, 73 - 10 * handToChest)
-        : pose.body(-26 - 11 * palm, 137 - 41 * palm + breath, 76 + 23 * palm)
-      : waving
-        ? pose.body(
-            -94 - 7 * wave + wave * 15 * sin(t * 6.43),
-            125 - 189 * wave + 6 * wave * cos(t * 6),
-            84 + 9 * wave,
-          )
-        : [obj[0] + side * span, obj[1] + 9 + side * 2, obj[2] + contact];
-    const elbow = bendArm(shoulder, hand, side, waving ? wave : 0);
+    const { wave, palm, handToChest } = pose;
+    const { shoulder, elbow, hand, waving } = poseArm(shot, pose, side, other, obj, t);
     const along = (f: number): Point => shoulder.map((v, i) => v + (elbow[i] - v) * f) as Point;
     limb(shoulder, along(0.69), 22, cloth, 18);
     portrait.tube(along(0.61), along(0.71), 19.4, 19, cream);
@@ -519,22 +504,18 @@ export async function createStage(
         }
       }
     }
-    const fade =
-      (index === 0 ? ease(t / 0.48) : 1) * (index === plan.shots.length - 1 ? ease((5.95 - t) / 1.22) : 1);
-    const opacity = ease((t - 0.15) / 0.42) * ease((5.92 - t) / 0.45);
-    for (let p = 0; p < caption.length / 4; p++) {
-      const target = pixels.length - (caption.length / 4) * 3 + p * 3;
-      const a = (opacity * caption[p * 4 + 3]) / 255;
-      if (a > 0)
-        for (let k = 0; k < 3; k++)
-          pixels[target + k] = pixels[target + k] * (1 - a) + caption[p * 4 + k] * a;
-    }
-    if (fade < 1) for (let i = 0; i < pixels.length; i++) pixels[i] *= fade;
+    finishStage(pixels, caption, index, plan.shots.length, t);
     return pixels;
   };
 }
 
-async function scenery(shot: FilmShot, style: FilmStyle, index: number, width: number, height: number) {
+export async function scenery(
+  shot: FilmShot,
+  style: FilmStyle,
+  index: number,
+  width: number,
+  height: number,
+) {
   const warm = style === 'amber',
     park = shot.place === 'park',
     interior = shot.place === 'shop' || shot.place === 'kitchen';
@@ -667,7 +648,7 @@ async function scenery(shot: FilmShot, style: FilmStyle, index: number, width: n
     .toBuffer();
 }
 
-async function lettering(text: string, width: number) {
+export async function lettering(text: string, width: number) {
   if (!text) return Buffer.alloc(0);
   const d = width / 540;
   const escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -695,4 +676,16 @@ async function lettering(text: string, width: number) {
     .composite(parts)
     .raw()
     .toBuffer();
+}
+
+export function finishStage(pixels: Buffer, caption: Buffer, index: number, count: number, t: number) {
+  const fade = (index === 0 ? ease(t / 0.48) : 1) * (index === count - 1 ? ease((5.95 - t) / 1.22) : 1);
+  const opacity = ease((t - 0.15) / 0.42) * ease((5.92 - t) / 0.45);
+  for (let p = 0; p < caption.length / 4; p++) {
+    const target = pixels.length - (caption.length / 4) * 3 + p * 3;
+    const a = (opacity * caption[p * 4 + 3]) / 255;
+    if (a > 0)
+      for (let k = 0; k < 3; k++) pixels[target + k] = pixels[target + k] * (1 - a) + caption[p * 4 + k] * a;
+  }
+  if (fade < 1) for (let i = 0; i < pixels.length; i++) pixels[i] *= fade;
 }
