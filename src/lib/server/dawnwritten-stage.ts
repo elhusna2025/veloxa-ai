@@ -1,6 +1,7 @@
 // A small CPU depth renderer for the vertical stage. Coordinates use a 360 × 640
 // view at unit zoom. Positive Z faces the camera. All geometry is local.
 import { join } from 'node:path';
+import { acting, bendArm, type Performance } from './dawnwritten-acting';
 import { portraitPainter } from './dawnwritten-portrait';
 import { filmProfiles, type FilmProfile } from './dawnwritten-profile';
 import sharp from 'sharp';
@@ -48,8 +49,22 @@ export async function createStage(
   const shot = plan.shots[index],
     warm = style === 'amber',
     rain = style === 'rain';
+  const cafe = enhanced && plan.shots[0].place === 'shop';
   const backdrop = await scenery(shot, style, index, width, height);
   const caption = await lettering(shot.caption, width);
+  const reaction =
+    enhanced &&
+    shot.action === 'offer' &&
+    shot.actor === 'both' &&
+    shot.camera !== 'wide' &&
+    shot.camera !== 'detail'
+      ? await sharp(backdrop, { raw: { width, height, channels: 3 } })
+          .extract({ left: 420, top: 191, width: 660, height: 1174 })
+          .resize(width, height)
+          .blur(5)
+          .raw()
+          .toBuffer()
+      : null;
   const pixels = Buffer.alloc(width * height * 3),
     depth = new Float32Array(width * height);
   let zoom = 1,
@@ -219,8 +234,20 @@ export async function createStage(
       ball([x - 10, y, z], 13, 6, 4, 0x41975e);
       blossom([x, y - 28, z + 6], 15);
     } else if (shot.prop === 'cup') {
-      for (let i = 0; i < 32; i++)
-        ball([x + 26 + cos((i * PI) / 16) * 13, y + sin((i * PI) / 16) * 12, z], 4, 4, 4, cream);
+      if (enhanced)
+        portrait.mesh(
+          48,
+          12,
+          (u, v) => {
+            const angle = u * 2 * PI,
+              d = 3.8 * cos(v * 2 * PI);
+            return [x + 26 + (13 + d) * cos(angle), y + (12 + d) * sin(angle), z + 3.8 * sin(v * 2 * PI)];
+          },
+          cream,
+        );
+      else
+        for (let i = 0; i < 32; i++)
+          ball([x + 26 + cos((i * PI) / 16) * 13, y + sin((i * PI) / 16) * 12, z], 4, 4, 4, cream);
       if (enhanced) {
         portrait.mesh(
           52,
@@ -266,6 +293,78 @@ export async function createStage(
       }
     }
   }
+  function animateArm(
+    pose: Performance,
+    side: number,
+    other: boolean,
+    obj: Point,
+    t: number,
+    cloth: number,
+    tone: number,
+  ) {
+    const { wave, breath, palm, handToChest } = pose;
+    const waving = side < 0 && !other && shot.action === 'wave';
+    const shoulder = pose.body(side * 62, 42, -7);
+    const span = shot.prop === 'flower' ? 11 : shot.prop === 'cup' ? 27 : shot.prop === 'book' ? 31 : 46;
+    const contact = shot.prop === 'cup' ? 10 : shot.prop === 'box' ? 14 : 4;
+    const hand: Point = other
+      ? side === 1
+        ? pose.body(40 - 32 * handToChest, 139 - 72 * handToChest, 73 - 10 * handToChest)
+        : pose.body(-26 - 11 * palm, 137 - 41 * palm + breath, 76 + 23 * palm)
+      : waving
+        ? pose.body(
+            -94 - 7 * wave + wave * 15 * sin(t * 6.43),
+            125 - 189 * wave + 6 * wave * cos(t * 6),
+            84 + 9 * wave,
+          )
+        : [obj[0] + side * span, obj[1] + 9 + side * 2, obj[2] + contact];
+    const elbow = bendArm(shoulder, hand, side, waving ? wave : 0);
+    const along = (f: number): Point => shoulder.map((v, i) => v + (elbow[i] - v) * f) as Point;
+    limb(shoulder, along(0.69), 22, cloth, 18);
+    portrait.tube(along(0.61), along(0.71), 19.4, 19, cream);
+    limb(along(0.73), elbow, 15, tone, 14);
+    limb(elbow, hand, 14, tone, 10);
+    if (other || waving) {
+      const rotate = waving
+        ? 0.18 + 0.37 * wave * sin(t * 6.43 - 0.6)
+        : side === 1
+          ? -0.51 - 0.36 * handToChest
+          : 0.44 - 0.31 * palm;
+      const tip = waving ? 0.88 * (1 - wave) : side === 1 ? 0.91 - 0.95 * handToChest : 1.08 + 0.42 * palm;
+      const at = (x: number, y: number, z: number): Point => {
+        const r = y * cos(tip) + z * sin(tip);
+        return [
+          hand[0] + x * cos(rotate) - r * sin(rotate),
+          hand[1] + x * sin(rotate) + r * cos(rotate),
+          hand[2] + z * cos(tip) - y * sin(tip),
+        ];
+      };
+      portrait.oval(at, 0, -6, 0, 14, 17, 8, tone, 0.11, 0, 20);
+      const spread = waving ? wave : side === 1 ? handToChest : palm;
+      for (let j = 0; j < 4; j++) {
+        const x = (j - 1.5) * 6.2,
+          y = -28 + 2.4 * Math.abs(j - 1.36);
+        const curl = (1 - spread) * 6 + 0.7 * sin(t * 3.1 + j * 0.41);
+        const joint = at(x * (1 + 0.16 * spread), y, 1 + curl * 0.4);
+        limb(at(x, -14, 0), joint, 3.44, tone, 3.15);
+        limb(joint, at(x * (1 + 0.37 * spread), y - 8.6 + curl, 2 + curl), 3.14, tone, 2.69);
+      }
+      limb(at(-side * 8, -3, 4), at(-side * (17 + 5 * spread), -13, 7), 5.2, tone, 3.8);
+    } else {
+      // Move fingers around the same contact as the wrist, without allowing
+      // them to slide as the object travels.
+      ball(hand, 13, 15, 12, tone);
+      const [x, y, z] = hand;
+      for (let j = 0; j < 4; j++) {
+        const h = y - 9 + j * 5.6,
+          len = 14 - 1.8 * Math.abs(j - 1.42);
+        const mid: Point = [x - side * 3, h - 2, z + 11];
+        limb([x + side * 7, h + 1, z + 6], mid, 3.67, tone, 3.29);
+        limb(mid, [x - side * len, h - 2.8, z + 13], 3.29, tone, 2.89);
+      }
+      limb([x + side * 5, y - 4, z - 4], [x - side * 2, y - 18, z - 6], 5, tone, 3.8);
+    }
+  }
   return (frame: number) => {
     const t = frame / fps,
       v = ease((t - 0.55) / 3.5),
@@ -278,11 +377,13 @@ export async function createStage(
     const pulse = 0.65 * sin(t * 2.25 + index) + 0.29 * sin(t * 4.2);
     const offer = action === 'offer' ? v : 0,
       lift = action === 'lift' ? v : action === 'embrace' ? 1 : 0;
-    const obj: Point = [
+    const lead = enhanced ? acting(shot, index, t, false) : null;
+    const obj: Point = lead?.prop ?? [
       180 + (pair ? -86 : 0) + offer * (pair ? 86 : 22),
       394 - lift * 55 - offer * 31 + pulse * 2,
       90 + offer * 47,
     ];
+    const reverse = !!reaction && frame >= 131 && frame < 248;
     const detail = camera === 'detail',
       close = camera === 'portrait';
     zoom =
@@ -296,8 +397,27 @@ export async function createStage(
       zoom *= (detail ? 0.9 : pair ? 1.02 : close ? 0.965 : 1.19) * (0.97 + 0.058 * push);
       cx += 4 * sin(0.89 * t + index) + (close ? 10 : 0);
       cy += 4 * cos(0.97 * t + index) + (close ? -18 : detail ? 16 : -6);
+      if (action === 'wave' && !detail && !pair && !close) {
+        zoom *= 0.89;
+        cx -= 11;
+      }
+      if (pair && !detail) {
+        cx = 180 + 3.1 * sin(0.92 * t);
+        cy = camera === 'wide' ? 282 : 265;
+        zoom = (width / 360) * (camera === 'wide' ? 0.79 : 0.915) * (0.97 + 0.048 * push);
+        // Cut on the moving prop, then return to the shared reaction.
+        if (reverse) {
+          cx = 275 + 5 * ease((t - 2.18) / 1.95);
+          cy = 230;
+          zoom = (width / 360) * (1.65 + 0.098 * ease((t - 2.18) / 1.95));
+        }
+      } else if (close) {
+        cx = 180 + (actor === 'partner' ? -1 : 1) * (7 + 8 * push);
+        cy = 220 + 4 * cos(t * 0.91);
+        zoom = (width / 360) * (1.49 + 0.148 * push);
+      }
     }
-    backdrop.copy(pixels);
+    (reaction && reverse ? reaction : backdrop).copy(pixels);
     depth.fill(-1000);
     if (rain)
       for (let i = 0; i < 140; i++) {
@@ -310,60 +430,47 @@ export async function createStage(
       }
     function perform(other: boolean) {
       const identity = other || actor === 'partner' ? plan.partner : plan.lead;
-      const x = 180 + (pair ? (other ? 86 : -86) : 0),
+      const pose = lead && (other ? acting(shot, index, t, true) : lead);
+      const x = pose ? pose.body(0, 190, 0)[0] : 180 + (pair ? (other ? 86 : -86) : 0),
         k = other ? -1 : 1;
       const s = skin[identity.skin],
         cloth = fabric[identity.outfit];
+      for (const side of [-1, 1]) limb([x + side * 33, 470, -18], [x + side * 39, 738, -22], 29, ink, 22);
+      if (pose) {
+        portrait.costume(pose, cloth, s, other ? red : 0x183449, cafe);
+        blossom(pose.body(-16, 99, 50), 5);
+        portrait.face(identity, s, pose, cafe);
+        const sleeve =
+          cafe && identity.outfit === 'blue'
+            ? 0xffbe22
+            : cafe && identity.outfit === 'teal'
+              ? 0xffebcb
+              : cloth;
+        for (const side of [-1, 1]) animateArm(pose, side, other, obj, t, sleeve, s);
+        return;
+      }
       const react = ease((t - (other ? 1.62 : 0.48)) / 2.55);
       const wait = worry || sad ? 1 : 1 - react;
       const look =
         k * (pair ? 0.86 : action === 'notice' ? 2 * v - 1 : 0.22 * sin(t + index)) + 0.1 * sin(4 * t);
       const lean = action === 'bow' ? v : action === 'rise' ? 1 - v : sad ? 0.58 * react : 0.18 * beat;
       const y = 207 + lean * 21 + 2 * pulse + (other ? 8 : 0);
-      for (const side of [-1, 1]) limb([x + side * 33, 470, -18], [x + side * 39, 738, -22], 29, ink, 22);
-      if (enhanced) {
-        portrait.costume(x, 286 + pulse * 2, cloth, s, other ? red : 0x183449);
-        blossom([x - 15, 385 + pulse * 2, 49], 5);
-      } else {
-        ball([x, 409 + pulse * 2, -10], 88, 135, 56, cloth);
-        limb([x, 260, 0], [x, 320, 0], 25, s);
-        ball([x, 305, 17], 48, 15, 34, other ? red : 0x183449);
-        blossom([x - 38, 325, 40], 5);
-      }
-      if (enhanced) {
-        const glance = ease((t - (other ? 1.15 : 0.76)) / 0.19) * (1 - ease((t - 2.15) / 0.24));
-        const focus = action === 'offer' || action === 'lift' || action === 'embrace' ? glance : 0;
-        const attention = other ? react : v;
-        const shake = sin((t - 2.05) * 6) * Math.exp(-(((t - 2.05) / 0.74) ** 2));
-        const turn = pair ? look * 0.49 - k * 0.18 * focus : look * 0.36 + k * 0.13 * sin(t * 1.16 + index);
-        const emotion = joy ? 0.98 : mood === 'hope' ? 0.7 : sad ? -0.52 : worry ? -0.3 : 0.14;
-        portrait.face(
-          [x + 6 * look + k * attention * 3, y + 2.7 * shake, 6 + lean * 9 + 5 * beat],
-          identity,
-          s,
-          turn,
-          0.045 * sin(t * 1.55 + index) + k * (lean * 0.11 - 0.085 * shake),
-          lean * 0.32 + 0.052 * cos(t * 2.11) + focus * 0.14 + 0.068 * shake,
-          t + index * 0.82 + (other ? 0.76 : 0),
-          wait * (sad ? 0.98 : 0.58),
-          -0.17 * (1 - react) + emotion * (0.38 + 0.62 * react),
-          look,
-          sad ? react : 0,
-          focus * 3.9,
-        );
-      } else
-        face(
-          [x + look * 8, y, lean * 10],
-          identity,
-          look * 0.37,
-          0.045 * sin(t * 1.3 + index) + k * lean * 0.09,
-          lean * 0.35 + 0.06 * cos(t * 1.65),
-          t + index * 0.82 + (other ? 0.76 : 0),
-          wait * (sad ? 0.98 : 0.61),
-          -0.51 * wait + (joy ? 1 : mood === 'hope' ? 0.7 : 0.25) * react,
-          look,
-          sad ? react : 0,
-        );
+      ball([x, 409 + pulse * 2, -10], 88, 135, 56, cloth);
+      limb([x, 260, 0], [x, 320, 0], 25, s);
+      ball([x, 305, 17], 48, 15, 34, other ? red : 0x183449);
+      blossom([x - 38, 325, 40], 5);
+      face(
+        [x + look * 8, y, lean * 10],
+        identity,
+        look * 0.37,
+        0.045 * sin(t * 1.3 + index) + k * lean * 0.09,
+        lean * 0.35 + 0.06 * cos(t * 1.65),
+        t + index * 0.82 + (other ? 0.76 : 0),
+        wait * (sad ? 0.98 : 0.61),
+        -0.51 * wait + (joy ? 1 : mood === 'hope' ? 0.7 : 0.25) * react,
+        look,
+        sad ? react : 0,
+      );
       for (const side of [-1, 1]) {
         const wave = action === 'wave' && side === -1 && !other;
         const hand: Point = other
@@ -376,21 +483,18 @@ export async function createStage(
                 obj[2] + 14,
               ];
         const shoulder: Point = [x + side * 67, 330 + pulse * 2, -8];
-        const elbow: Point = [x + side * (87 + beat * 8), wave ? 401 - v * 77 : 410 + beat * 8, 20 + beat * 13];
+        const elbow: Point = [
+          x + side * (87 + beat * 8),
+          wave ? 401 - v * 77 : 410 + beat * 8,
+          20 + beat * 13,
+        ];
         limb(shoulder, elbow, 22, cloth, 17);
-        if (enhanced) {
-          const at = (v: number): Point => [
-            shoulder[0] * (1 - v) + elbow[0] * v,
-            shoulder[1] * (1 - v) + elbow[1] * v,
-            shoulder[2] * (1 - v) + elbow[2] * v,
-          ];
-          portrait.tube(at(0.76), at(0.86), 20, 19, cream);
-        }
         limb(elbow, hand, 15, s, 11);
         ball(hand, 15, 17, 15, s);
         for (let d = 0; d < 4; d++) {
           const [a, b, c] = hand;
-          if (wave) limb([a - 10 + d * 6, b - 6, c], [a - 14 + d * 8, b - 29 + Math.abs(1 - d) * 3, c], 3.6, s);
+          if (wave)
+            limb([a - 10 + d * 6, b - 6, c], [a - 14 + d * 8, b - 29 + Math.abs(1 - d) * 3, c], 3.6, s);
           else limb([a + side * 6, b - 9 + d * 5, c + 9], [a - side * 10, b - 12 + d * 5, c + 15], 3.2, s);
         }
       }
@@ -399,17 +503,19 @@ export async function createStage(
     perform(false);
     object(obj);
     if (enhanced && (shot.place === 'shop' || shot.place === 'kitchen') && !detail) {
-      const counterTop = height / 2 + (452 - cy) * zoom * 1.18;
+      const counterTop = height / 2 + (440 - cy) * zoom * 1.08;
       for (let j = max(0, Math.floor(counterTop)); j < height; j++) {
         const d = (j - counterTop) / zoom;
         const grain = sin(d * 1.1) + 0.6 * cos(d * 3.2) + 0.5 * sin(0.36 * d);
         const light = d < 2 ? 1.37 : d < 26 ? 1 + 0.032 * grain : d < 31 ? 0.8 : 0.55;
         for (let i = 0; i < width; i++) {
           const p = (j * width + i) * 3;
-          const l = light * (1 - 0.15 * (i / width - 0.5) ** 2);
-          pixels[p] = min(255, 202 * l);
-          pixels[p + 1] = 117 * l;
-          pixels[p + 2] = 62 * l;
+          const plank = (i / zoom) % 28;
+          const edge = d > 32 ? (plank < 1.3 ? 0.43 : plank < 2 ? 1.3 : 1 + 0.09 * sin(i * 0.053)) : 1;
+          const l = light * edge * (1 - 0.58 * (i / width - 0.5) ** 2);
+          pixels[p] = min(255, 218 * l);
+          pixels[p + 1] = 135 * l;
+          pixels[p + 2] = 72 * l;
         }
       }
     }
@@ -420,7 +526,8 @@ export async function createStage(
       const target = pixels.length - (caption.length / 4) * 3 + p * 3;
       const a = (opacity * caption[p * 4 + 3]) / 255;
       if (a > 0)
-        for (let k = 0; k < 3; k++) pixels[target + k] = pixels[target + k] * (1 - a) + caption[p * 4 + k] * a;
+        for (let k = 0; k < 3; k++)
+          pixels[target + k] = pixels[target + k] * (1 - a) + caption[p * 4 + k] * a;
     }
     if (fade < 1) for (let i = 0; i < pixels.length; i++) pixels[i] *= fade;
     return pixels;
@@ -492,6 +599,47 @@ async function scenery(shot: FilmShot, style: FilmStyle, index: number, width: n
   for (let i = 0; i < 38; i++)
     svg += disc((i * 119 + index * 5) % 360, 320 + ((i * 79) % 132), 3 + (i % 7), light[i % 3]);
   if (width === 1080) {
+    if (shot.place === 'shop' && warm) {
+      // Daylight through the shop window, glazed pottery and amber shelf lights.
+      svg += rect(0, 0, 360, 640, '16383a') + rect(0, 0, 204, 400, 'ffdda0');
+      for (let i = 0; i < 164; i++) {
+        const x = (i * 117.43) % 195,
+          y = (i * 74.72) % 382;
+        svg += disc(x, y, 3 + (i % 17), ['879353', 'b3ab4d', 'ffefb3', 'fff7cc', 'f4bc62', '638041'][i % 6]);
+      }
+      for (const x of [0, 77, 158, 199])
+        svg += rect(x, 0, 8, 405, '552e23') + rect(x + 6, 0, 2, 405, 'd49752');
+      for (const y of [36, 152, 287]) svg += rect(0, y, 201, 6, '522e25');
+      for (let j = 0; j < 5; j++) {
+        const y = 76 + j * 73;
+        for (let i = 0; i < 5; i++) {
+          const x = 212 + 31 * i,
+            h = 28 + ((i * 13 + j * 23) % 21);
+          const color = ['f3dfb4', '316965', 'b85421', 'd58b35', 'a33b24'][(i + 3 * j) % 5];
+          svg +=
+            rect(x, y - h, 23, h, color) +
+            rect(x - 1, y - h, 25, 5, 'efa955') +
+            disc(x + 11, y - 15, 7, 'ffe9bd') +
+            disc(x + 11, y - 15, 3, '653321');
+        }
+        svg +=
+          rect(203, y, 157, 10, '7e4023') +
+          rect(203, y, 157, 2, 'ffcb71') +
+          rect(203, y + 8, 157, 2, '42201a');
+      }
+      for (let j = 0; j < 4; j++)
+        svg +=
+          rect(0, 19 * j, 360, 19, ['542d20', '653021', '532314', '642d1c'][j]) +
+          rect(0, 19 * j, 360, 1, '9d6337');
+      svg += rect(0, 73, 360, 6, '3b201d') + rect(0, 79, 360, 2, 'ffc173');
+      for (const x of [42, 181, 310]) {
+        svg +=
+          rect(x, 0, 2, 95, '442119') +
+          disc(x, 95, 14, '763d22') +
+          disc(x, 101, 11, 'ffbc54') +
+          disc(x, 102, 9, 'fff6c6');
+      }
+    }
     if (interior) {
       for (const x of [24, 324]) {
         svg +=

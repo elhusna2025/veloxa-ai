@@ -1,6 +1,7 @@
 // Kopi Sore. A local, depth-tested character mesh. Coordinates are in stage
 // units, so the same actor, including its eyes and hair, works at every zoom.
 import type { FilmPlan } from '../dawnwritten-story';
+import type { Performance } from './dawnwritten-acting';
 type Point = [number, number, number];
 type Vertex = [number, number, number, number, number, number];
 type Color = number;
@@ -91,14 +92,14 @@ export function portraitPainter(
         const diffuse = max(0, -0.5 * X - 0.55 * Y + 0.65 * Z);
         const edge = max(0, 0.89 * X - 0.46 * Y) * (1 - Z) ** 2;
         const spec = max(0, -0.29 * X - 0.31 * Y + 0.905 * Z) ** 32 * gloss;
-        const key = gloss < 0 ? 1 : 0.58 + 0.53 * diffuse - 0.102 * Y;
-        const rim = gloss < 0 ? 0 : edge * 236;
+        const key = gloss < 0 ? 1 : 0.61 + 0.51 * diffuse - 0.087 * Y;
+        const rim = gloss < 0 ? 0 : edge * 282;
         const [px, py, pz] = project(p);
         const vertex: Vertex = [
           px,
           py,
           pz,
-          min(255, (rgb >> 16) * key + rim + 218 * max(0, spec)),
+          min(255, (rgb >> 16) * (key + (warm && gloss >= 0 ? 0.049 : 0)) + rim + 218 * max(0, spec)),
           min(255, ((rgb >> 8) & 255) * key + rim * 0.77 + 198 * max(0, spec)),
           min(255, (rgb & 255) * (key + (warm ? 0 : 0.106)) + rim * (warm ? 0.41 : 1) + 180 * max(0, spec)),
         ];
@@ -141,23 +142,28 @@ export function portraitPainter(
     );
   }
 
-  function face(
-    center: Point,
-    actor: FilmPlan['lead'],
-    tone: number,
-    yaw: number,
-    tilt: number,
-    nod: number,
-    t: number,
-    pain: number,
-    smile: number,
-    look: number,
-    tear: number,
-    focus: number,
-  ) {
+  function face(actor: FilmPlan['lead'], tone: number, pose: Performance, cafe: boolean) {
+    const {
+      center,
+      yaw,
+      roll: tilt,
+      pitch: nod,
+      pain,
+      smile,
+      tear,
+      focus,
+      blink,
+      jaw,
+      squint,
+      arch,
+      brow,
+      surprise,
+    } = pose;
     const old = actor.hair === 'silver',
       bun = actor.hair === 'bun' || old,
       curls = actor.hair === 'curls';
+    const glasses = old || (cafe && bun);
+    const cap = cafe && actor.hair === 'short';
     const hair = old ? 0xa99a93 : curls ? 0x271921 : 0x321c22,
       ink = 0x23141c,
       gold = 0xffbc52;
@@ -174,8 +180,8 @@ export function portraitPainter(
       return [center[0] + a * cr - d * sr, center[1] + a * sr + d * cr, center[2] + b * cn - y * sn];
     }
     const rx = bun ? 68 : 72,
-      ry = 83;
-    const cheek = (y: number) => rx * (1 - (0.115 * y) / ry + 0.075 * gauss((y - 23) / 21));
+      ry = 83 + jaw * 2.6;
+    const cheek = (y: number) => rx * (1 - (0.081 * y) / ry + 0.075 * gauss((y - 23) / 21));
     const surface = (x: number, y: number, h = 0) =>
       local(x, y, 67 * sqrt(max(0.01, 1 - (x / cheek(y)) ** 2 - (y / ry) ** 2)) + h);
     function stroke(
@@ -217,22 +223,30 @@ export function portraitPainter(
         const x = (u - 0.5) * 2 * PI,
           y = ry * sin((v - 0.5) * PI);
         const blushAmount = gauss((abs(x) - 0.63) / 0.32) * gauss((y - 18) / 14);
-        const shadow = 0.29 * gauss((abs(x) - 0.39) / 0.34) * gauss((y + 8) / 13) + 0.3 * ramp((-y - 31) / 29);
+        const shadow =
+          0.29 * gauss((abs(x) - 0.39) / 0.34) * gauss((y + 8) / 13) + 0.3 * ramp((-y - 31) / 29);
         return tint(tint(tone, blush, blushAmount), 0x562432, shadow);
       },
       0.094,
     );
     oval(local, 0, -39, -21, 78, 60, 64, hair, 0.22, 0, 36);
     if (bun) {
-      oval(local, -23, -91, -29, 38, 40, 39, hair, 0.21, 0, 28);
-      oval(local, -23, -71, -29, 39, 7, 40, 0xc24435, 0.22, 0.13, 24);
+      oval(local, -23, -95, -29, 40, 40, 39, hair, 0.21, 0, 28);
+      for (let j = -2; j <= 2; j++)
+        oval(local, -23 + 12 * j, -111 + j * j * 2, -22, 13, 26, 29, hair, 0.22, -j * 0.21, 20);
+      oval(local, -23, -88, -29, 41, 6, 42, 0xc24435, 0.22, 0.13, 24);
     }
     for (const side of [-1, 1]) {
       oval(local, side * rx, 5, 0, 11, 16, 11, tone);
       oval(local, side * (rx + 2), 5, 8, 5.5, 10, 3, blush);
       if (bun)
         stroke(
-          (u) => local(side * (rx + 4) + 7 * cos(2 * PI * u), 24 + 9 * sin(2 * PI * u), 17),
+          (u) =>
+            local(
+              side * (rx + 4) + 7 * cos(2 * PI * u) + 14 * tilt,
+              24 + 9 * sin(2 * PI * u),
+              17 + 2.7 * pose.pitch,
+            ),
           () => 1.48,
           gold,
           30,
@@ -263,17 +277,27 @@ export function portraitPainter(
         );
     }
     if (curls) for (let j = -3; j <= 3; j++) oval(local, j * 19, -68 + j * j * 2, 40, 20, 22, 19, hair, 0.24);
-    const phase = (t + 0.49) % 3.68;
-    const blink = ramp((phase - 0.97) / 0.068) * (1 - ramp((phase - 1.06) / 0.126));
-    const opened = (1 - blink) * (1 - 0.29 * pain) * (1 - 0.96 * sin(PI * ramp((tear - 0.45) * 3)));
-    const gaze =
-      look * 3.75 +
-      1.27 * sin(2.7 * t) +
-      1.43 * ramp((phase - 1.03) / 0.12) * (1 - ramp((phase - 1.58) / 0.09));
+    if (cap) {
+      oval(local, 0, -69, -5, 84, 49, 88, 0x087268, 0.14, 0, 42);
+      oval(local, 0, -46, 66, 78, 6, 68, 0x09594b, 0.18, 0, 40);
+      oval(local, 0, -70, 82, 12, 14, 3, 0xffd177, 0.23, 0.32, 24);
+      oval(local, 0, -70, 85, 6, 9, 2, 0x70301d, 0.19, 0.39, 20);
+      stroke(
+        (u) => local(3 - 6 * u, -77 + 14 * u, 87),
+        () => 0.65,
+        0xffce72,
+        10,
+      );
+    }
+    const opened =
+      (1 - blink) *
+      (1 - 0.18 * pain - squint + 0.12 * surprise) *
+      (1 - 0.96 * sin(PI * ramp((tear - 0.45) * 3)));
+    const gaze = pose.gaze * 4.75;
     for (const side of [-1, 1]) {
       const x0 = side * 26,
-        w = bun ? 17.4 : 16.7,
-        h = (bun ? 13.4 : 11.6) * opened;
+        w = bun ? 18.5 : 17.6,
+        h = (bun ? 14.2 : 12.4) * opened;
       const eyelid = (u: number, v: number): Point => {
         const x = 2 * u - 1,
           a = sqrt(max(0, 1 - x * x)),
@@ -331,7 +355,7 @@ export function portraitPainter(
           const x = 2 * u - 1;
           return surface(
             x0 + 16 * x,
-            -21 - 5 * (1 - x * x) + pain * (side * 8 * x - 2) - smile * 2.8 + side * 1.45 * sin(2.7 * t),
+            -21 - 5 * (1 - x * x) + pain * (side * 8 * x - 2) - smile * 2.8 + side * arch - brow,
             3.2,
           );
         },
@@ -339,25 +363,43 @@ export function portraitPainter(
         hair,
         24,
       );
-      if (old)
+      if (glasses) {
         stroke(
-          (u) => local(x0 + 21 * cos(u * 2 * PI), 21 * sin(u * 2 * PI), 78),
+          (u) => local(x0 + 22.5 * cos(u * 2 * PI), 22 * sin(u * 2 * PI), 75),
           () => 1.62,
-          0x563328,
+          0x522033,
           44,
           0.5,
         );
+        stroke(
+          (u) => local(side * (48 + 21 * u), -2 - 4 * u, 75 - 76 * u),
+          () => 1.37,
+          0x522033,
+          18,
+        );
+        oval(local, side * 48, -2, 75, 2.4, 2.6, 2.4, gold, 0.56);
+      }
       const drop = ramp((tear - (side === 1 ? 0.35 : 0.08)) * 1.65);
       if (drop > 0) {
         const [x, y, z] = surface(x0 * (1 - 0.22 * drop), 14 + 33 * drop, 4);
-        oval((a, b, c) => [a + x, b + y, c + z], 0, 0, 0, 3.5 * sqrt(drop), 5 * sqrt(drop), 3, 0x94cfe7, 0.88);
+        oval(
+          (a, b, c) => [a + x, b + y, c + z],
+          0,
+          0,
+          0,
+          3.5 * sqrt(drop),
+          5 * sqrt(drop),
+          3,
+          0x94cfe7,
+          0.88,
+        );
       }
     }
-    if (old)
+    if (glasses)
       stroke(
-        (u) => local(12 * u - 6, -3 * sin(PI * u), 78),
+        (u) => local(9 * u - 4.5, -3 * sin(PI * u), 75),
         () => 1.55,
-        0x563328,
+        0x522033,
         12,
       );
     oval(local, 0, 8, 65, bun ? 5 : 7, 12, 6, tone, 0.09);
@@ -372,18 +414,35 @@ export function portraitPainter(
         ])
           oval(surface, x * s, y, 1, 0.85, 0.8, 0.66, tint(tone, ink, 0.46), 0, 0, 8);
     }
-    const joy = max(0, smile),
-      half = 13 + 5.6 * smile + pain * 2;
-    const gap = 1 + joy * 5.25 + 1.36 * pain * (1 + sin(5 * t));
+    if (cap) {
+      for (const side of [-1, 1]) {
+        oval(local, side * 9, 26, 64, 11, 4.4, 4, hair, 0.07, side * 0.22, 22);
+      }
+      oval(surface, 0, 57, 1, 9, 6, 2, hair, 0.09, 0, 20);
+    }
+    // Silent acting: a quick intake, a small smile, then an easing jaw.
+    const joy = max(0, smile);
+    const half = 13.2 + 6 * smile + pain * 2 - 5.2 * surprise;
+    const gap = 0.58 + joy * 1.97 + 8.2 * jaw + 0.36 * pain;
     const lips = (u: number, v: number): Point => {
       const x = u * 2 - 1;
-      return surface(half * x, 37 - 7.5 * smile * x * x + gap * (2 * v - 1) * (1 - x * x), 1.35);
+      return surface(
+        half * x,
+        37 + 2.4 * jaw - 7.5 * smile * x * x + arch * 0.46 * x + gap * (2 * v - 1) * (1 - x * x),
+        1.35,
+      );
     };
     mesh(
-      32,
-      14,
+      42,
+      20,
       lips,
-      (u, v) => (v < 0.32 && joy > 0.34 ? 0xfff1da : v > 0.63 + 2 * (u - 0.5) ** 2 ? 0xd86763 : 0x491b29),
+      (u, v) => {
+        const x = u * 2 - 1;
+        const tongue = ramp((v - 0.64 - 0.38 * x * x) * 9) * ramp((gap - 1) / 2.8);
+        const teeth =
+          ramp((0.34 - 0.23 * x * x - v) * 12) * ramp((joy - 0.09) / 0.37) * ramp((gap - 0.85) / 1.68);
+        return tint(tint(0x421420, 0xe26369, tongue), 0xfff5df, teeth);
+      },
       -1,
     );
     stroke(
@@ -422,15 +481,26 @@ export function portraitPainter(
     );
   }
 
-  function costume(x: number, y: number, cloth: number, tone: number, trim: number) {
-    const at = (a: number, b: number, c: number): Point => [x + a, y + b, c];
-    // A fitted shirt, contrast bib, two shoulder straps and a stitched pocket.
-    const base = tint(cloth, 0xffe1af, 0.24);
-    const bib = tint(cloth, 0x191835, 0.38);
+  function costume(pose: Performance, cloth: number, tone: number, trim: number, cafe: boolean) {
+    const at = pose.body;
+    const base = cafe
+      ? cloth === 0x3558a0
+        ? 0xffbe22
+        : cloth === 0x097879
+          ? 0xffebcb
+          : tint(cloth, 0xffdf9c, 0.32)
+      : tint(cloth, 0xffe1af, 0.24);
+    const bib =
+      cafe && cloth === 0x097879
+        ? 0x973627
+        : cafe && cloth === 0x3558a0
+          ? 0x215581
+          : tint(cloth, 0x191835, 0.38);
     const radius = (v: number) => 62 + 13 * gauss((v - 0.22) / 0.13) + 11 * v - 35 * gauss(v / 0.095);
     const zAt = (a: number, v: number) =>
       -8 + 51 * sqrt(max(0.04, 1 - (a / radius(v)) ** 2)) * (0.64 + 0.36 * ramp(v / 0.29));
-    tube(at(0, -36, 0), at(0, 28, 0), 20, 23, tone);
+    tube([pose.center[0], pose.center[1] + 46, pose.center[2] - 6], at(0, 29, 0), 20, 22, tone);
+    oval(at, 0, 5, 0, 33, 6, 33, tint(base, 0xffc653, 0.47), 0.12, 0, 28);
     mesh(
       46,
       36,
@@ -438,7 +508,8 @@ export function portraitPainter(
         const theta = (u - 0.5) * 2 * PI;
         return at(radius(v) * sin(theta), v * 190, -8 + 51 * cos(theta) * (0.64 + 0.36 * ramp(v / 0.29)));
       },
-      (u, v) => (v < 0.045 ? trim : tint(base, 0xffffff, 0.036 * cos(29 * u))),
+      (u, v) =>
+        v < 0.045 ? (cafe ? tint(base, 0xd98c42, 0.25) : trim) : tint(base, 0xffffff, 0.036 * cos(29 * u)),
       0.04,
     );
     mesh(
@@ -464,6 +535,11 @@ export function portraitPainter(
         (u) => (u < 0.14 || u > 0.86 ? tint(cloth, 0xffe2b9, 0.6) : bib),
         0.06,
       );
+      for (let j = 0; j < 9; j++) {
+        const b = 0.12 + j * 0.024;
+        const a = k * (41 - (12 * (b - 0.073)) / 0.315);
+        oval(at, a, 190 * b, zAt(a, b) + 5.1, 0.57, 1.24, 0.65, 0xfbd192, 0.09, 0, 8);
+      }
       oval(at, 34 * k, 67, zAt(34, 0.35) + 5, 4.4, 4.4, 2.6, 0xedaf53, 0.68);
     }
     mesh(
@@ -479,5 +555,5 @@ export function portraitPainter(
       0.04,
     );
   }
-  return { face, mesh, tube, costume };
+  return { face, mesh, tube, costume, oval };
 }
