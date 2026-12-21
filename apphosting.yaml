@@ -128,3 +128,9 @@ env:
     availability:
       - BUILD
       - RUNTIME
+
+  # One-shot consent is bound to the complete approved plan, including asset hashes.
+  - variable: YOUTUBE_SERIES_PLAN_SHA256
+    value: "baf54eb12b28d5ddbb60f692a530ebe7eab8042b54d40ae98516e4ade7a6fe02"
+    availability:
+      - RUNTIME
