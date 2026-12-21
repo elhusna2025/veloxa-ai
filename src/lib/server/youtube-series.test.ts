@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { approvedSeries, nextStep, startSeries, finishSeries } from './youtube-series';
+import { approvedSeries, nextStep, startSeries, finishSeries, seriesRoute } from './youtube-series';
 import { checkOrder, seriesPlan, seriesProvider } from './youtube-series-provider';
 
 const id='x'.repeat(43),channelId='UC'+'a'.repeat(22),digest='a'.repeat(64);
@@ -82,4 +82,13 @@ test('one upload only, public education metadata, subtitle, thumbnail fallback a
 test('malformed consent URLs cannot start or finish authorization',async()=>{
   assert.equal((await startSeries(new Request('https://example.org/?id=x'))).status,403);
   assert.equal((await finishSeries(new Request('https://example.org/?state=series_x'))).status,403);
+});
+
+test('App Hosting internal origin accepts only the expected route with optional trailing slash',()=>{
+  const path='/api/veloxa/youtube/callback';
+  for (const origin of ['http://localhost:8080','https://internal.run.app']) {
+    assert.ok(seriesRoute(new URL(path+'/?state=fixture',origin),path));
+    assert.ok(seriesRoute(new URL(path,origin),path));
+    assert.ok(!seriesRoute(new URL(path+'/other',origin),path));
+  }
 });

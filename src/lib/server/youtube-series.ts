@@ -5,7 +5,7 @@ import { OAuth2Client, CodeChallengeMethod } from 'google-auth-library';
 import { NextResponse } from 'next/server';
 import { adminAuth, adminDb } from './firebase';
 import { attachOAuthBrowserState, clearOAuthBrowserState, verifyOAuthBrowserState } from './oauth-browser-state';
-import { youtubeConfig } from './youtube-config';
+import { YOUTUBE_CALLBACK_PATH, youtubeConfig } from './youtube-config';
 import { decryptYouTubeTokens, encryptYouTubeTokens } from './youtube-crypto';
 import { requireYouTubeUploadBusiness } from './youtube-upload-auth';
 import { seriesPlan, seriesProvider, SeriesError, type Plan } from './youtube-series-provider';
@@ -40,10 +40,16 @@ async function owner(p:Plan) {
   return user.email.toLowerCase();
 }
 
+// App Hosting forwards to an internal Cloud Run origin. As for the regular YouTube flow,
+// only match the route here. OAuth uses the configured HTTPS redirect, never proxy headers.
+export function seriesRoute(url:URL, path:string) {
+  return url.pathname===path || url.pathname===path+'/';
+}
+
 export async function startSeries(request: Request) {
   try {
     const url=new URL(request.url), id=url.searchParams.get('id') || '', config=youtubeConfig();
-    if (!config || !/^[\w-]{43}$/.test(id) || url.origin !== config.origin) return failure();
+    if (!config || !/^[\w-]{43}$/.test(id) || !seriesRoute(url,'/api/veloxa/youtube/series') || url.searchParams.getAll('id').length!==1) return failure();
     const ref=jobs().doc(id), snap=await ref.get(), p=approvedSeries(id,snap.data());
     if (snap.get('status')!=='awaiting_consent' || Date.now()>=p.due) return failure();
     await owner(p);
@@ -74,7 +80,7 @@ export async function finishSeries(request: Request) {
   let verifiedToken='';
   try {
     const config=youtubeConfig(), code=url.searchParams.get('code');
-    if (!config || url.origin!==config.origin || !code || url.searchParams.has('error') ||
+    if (!config || !seriesRoute(url,YOUTUBE_CALLBACK_PATH) || !code || url.searchParams.has('error') ||
         url.searchParams.getAll('state').length!==1 || url.searchParams.getAll('code').length!==1) return clear(failure());
     const [snap]=(await jobs().where('consent.digest','==',hash(state)).limit(1).get()).docs;
     if (!snap || snap.get('status')!=='awaiting_consent') return clear(failure());
