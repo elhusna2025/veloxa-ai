@@ -125,3 +125,19 @@ Sumbu Y mengarah ke atas, sumbu Z mengarah ke depan, dan Y nol berada pada tingg
 Jalankan `python3 -m unittest discover -s scripts/dawnwritten-3d -p 'test_locomotion.py'` untuk memeriksa panjang tulang, pijakan, serta sambungan siklus.
 
 Untuk langkah yang melambat lalu kembali cepat, buat `pace = locomotion.Cadence(((0, .8), (3, .52), (5, .8)))`. Pakai `walk(pace.cycles(t))` sejak awal adegan, termasuk setelah pergantian kamera. Ambil jarak tempuh dari `pose.pelvis[2]` dan kurangi posisi awal bila memakai fase awal berbeda. Jadwalkan bunyi langkah dengan `pace.contacts(durasi)` yang menghasilkan waktu dan indeks kaki sejak awal adegan. Kecepatan terakhir tetap berlaku setelah titik terakhir.
+
+### Jari tangan untuk pengambilan gambar jarak dekat
+
+Gunakan `hand_pose` untuk membentuk permukaan jari yang mengecil ke ujung. Arah jari lurus mengikuti +Y dan menekuk ke +Z. Satuan panjang mengikuti skala karakter, sedangkan sudut memakai radian.
+
+```python
+from hand_pose import finger_joints, finger_surface, nail_normal
+
+curl, splay = .52, .08
+joints = finger_joints(.26, curl, splay)
+mesh, nail_frame, shade = finger_surface(joints, .042, nail_normal(curl, splay))
+```
+
+Gunakan setiap baris `mesh` sebagai cincin titik dan `shade` sebagai pengali warna kulit per cincin. Matriks `nail_frame` menyatakan posisi serta orientasi kuku dengan sumbu Z lokal ke arah luar. Untuk genggaman khusus, tentukan empat posisi dari pangkal ke ujung dan arah luar kuku pada ruas terakhir. Periksa kontak dengan benda di awal, tengah, dan akhir gerakan. Modul ini tidak menghitung tumbukan dengan benda.
+
+Jalankan `python3 -m unittest discover -s scripts/dawnwritten-3d -p 'test_hand_pose.py'` untuk memeriksa geometri ruas, sambungan permukaan, dan orientasi kuku saat menekuk.
