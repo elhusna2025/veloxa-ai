@@ -1,6 +1,6 @@
 """Foot placement for private 3D storyboards. Local +Y is up, +Z is forward."""
 from dataclasses import dataclass
-from math import cos, pi, sin, sqrt
+from math import cos, floor, isfinite, pi, sin, sqrt
 
 import numpy as np
 
@@ -66,3 +66,51 @@ def walk(cycles, *, leg_length=1.0, stride=1.0):
         knee = joint(hip, ankle, leg_length / 2, [side * 0.06, 0, 1])
         legs.append(Leg(hip, knee, ankle, step <= 0.56))
     return Walk(pelvis, tuple(legs), swing)
+
+
+@dataclass(frozen=True)
+class Cadence:
+    """Piecewise linear stride rate. Share this clock between animation and sound."""
+
+    keys: tuple  # (time in seconds, full strides per second)
+    phase: float = 0.0
+
+    def __post_init__(self):
+        if not isfinite(self.phase):
+            raise ValueError("Expected a finite phase")
+        if not self.keys or self.keys[0][0] != 0:
+            raise ValueError("Start the cadence at time zero")
+        previous = -1.0
+        for t, rate in self.keys:
+            if not (previous < t < float("inf") and 0 <= rate < float("inf")):
+                raise ValueError("Expected increasing times and non-negative rates")
+            previous = t
+
+    def cycles(self, seconds):
+        """Integrate the rate so easing and pauses never teleport a planted foot."""
+        if not 0 <= seconds < float("inf"):
+            raise ValueError("Expected a finite non-negative time")
+        total = self.phase
+        t0, r0 = self.keys[0]
+        for t1, r1 in self.keys[1:]:
+            if seconds <= t1:
+                dt = seconds - t0
+                return total + dt * (r0 + .5 * (r1 - r0) * dt / (t1 - t0))
+            total += .5 * (r0 + r1) * (t1 - t0)
+            t0, r0 = t1, r1
+        return total + (seconds - t0) * r0
+
+    def contacts(self, seconds):
+        """Yield (time, leg index) for landings after zero through seconds."""
+        stop = floor(2 * self.cycles(seconds))
+        lo = 0.
+        for i in range(floor(2 * self.phase) + 1, stop + 1):
+            hi = seconds
+            for _ in range(42):
+                mid = (lo + hi) / 2
+                if self.cycles(mid) < i / 2:
+                    lo = mid
+                else:
+                    hi = mid
+            yield hi, i % 2
+            lo = hi
