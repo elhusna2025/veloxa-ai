@@ -62,6 +62,10 @@ test('dialogue keeps saved speaker voices through role changes and preserves sce
   assert.equal(result.sceneDurations?.reduce((sum, value) => sum + value, 0), result.pcm.length / 48000);
   const text = 'Pahami satu contoh sederhana sebelum menentukan langkah berikutnya untuk usaha yang lebih terarah dan jujur.';
   const seven = await generateDialogueVoiceover(Array.from({ length: 7 }, () => ({ lines: [{ text, voice: 'marin' as const, delivery: 'Hangat.' }] })), { createConnection });
+  const episode = Array.from({ length: 12 }, () => ({ lines: [{ text, voice: 'marin' as const, delivery: 'Hangat.' }] }));
+  await assert.rejects(generateDialogueVoiceover(episode, { createConnection }), { code: 'invalid_reels_script' });
+  const story = await generateDialogueVoiceover(episode, { createConnection, story: true });
+  assert.equal(story.sceneDurations?.length, 12);
   assert.equal(seven.sceneDurations?.length, 7);
   assert.equal(seven.sceneDurations!.reduce((sum, seconds) => sum + Math.round(seconds * 24000) * 2, 0), seven.pcm.length);
 });

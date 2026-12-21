@@ -43,3 +43,25 @@ export function chapterShorts({ settings, state, blocks, sceneFrames, openingFra
   }
   return clips;
 }
+
+// Merge adjacent clips when the duration allowance is smaller than the chapter count.
+export function storySources(clips: ChapterShort[], maxMinutes: number, motion = false) {
+  // Each reused shot carries at most 650 characters. Join sparse chapters before scripting.
+  if (motion) {
+    const groups: ChapterShort[] = [];
+    for (const clip of clips) {
+      const last = groups.at(-1);
+      if (last && (last.scenes.length < 3 || clip.scenes.length < 3)) {
+        last.scenes.push(...clip.scenes);
+        last.title += ' · ' + clip.title;
+      } else groups.push({ ...clip, scenes: [...clip.scenes] });
+    }
+    if ((groups[0]?.scenes.length ?? 0) < 3) return [];
+    clips = groups;
+  }
+  const parts = Math.min(clips.length, Math.floor(Math.min(maxMinutes, 120) / 1.5));
+  return Array.from({ length: parts }, (_, i) => {
+    const group = clips.slice(Math.floor(i * clips.length / parts), Math.floor((i + 1) * clips.length / parts));
+    return { title: group.map(clip => clip.title).join(' · ').slice(0, 180), texts: group.flatMap(clip => clip.scenes.map(scene => scene.text)) };
+  });
+}

@@ -21,7 +21,8 @@ import { effectiveWorkspacePlan, isFreeTrialExpired } from '../subscription';
 import { generationPolicy, reserveGenerationAttempt, youtubeMaxMinutesPolicy } from './generation-policy';
 import { youtubeConfigForWorkspace } from './youtube-config';
 import { ApiError, errorResponse, noStoreJson, readJson } from './http';
-import { supportsDawnwrittenClips, productionSummary, youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
+import { chapterShorts, storySources } from '../youtube-chapter-shorts';
+import { productionResources, supportsDawnwrittenClips, productionSummary, youtubeProductionSettings, youtubeVoiceSchema, youtubeBlockSchema, youtubeNarratorDelivery, youtubeOpeningFrames, validateScriptBlock, validateCast, youtubeSceneLocation, type YouTubeProduction, type YouTubeOutline, type YouTubeScriptBlock } from '../youtube-production';
 import { importPacingIssue, parseYouTubeScript } from '../youtube-script-import';
 import type { BrandProfile } from '../veloxa-types';
 import { translateYouTubeReview, createYouTubeThumbnail, planYouTubeVideo, writeYouTubeBlock, suggestYouTubeScriptRevision, createYouTubeCharacter, createYouTubePhoto, youtubeShotContext } from './youtube-production-agent';
@@ -41,8 +42,11 @@ const scopeSchema = z.object({ workspaceId: workspaceIdSchema, businessId: z.str
 
 type Scope = z.infer<typeof scopeSchema>;
 type Ref = FirebaseFirestore.DocumentReference;
+type SourcePart = { texts: string[]; motion?: { name: string; frames: number }[] };
+const sourcePartRef = (ref: Ref, index: number) => ref.collection('sources').doc(String(index));
 type Job = Omit<YouTubeProduction, 'blocks'> & { ownerUid: string; workspaceId: string; businessId: string; brand: BrandProfile;
   models: { scriptModel: string; imageModel: string; voiceModel: string }; fingerprint: string; scriptIndex: number;
+  sourceId?: string;
   documentaryPart?: number;
   documentaryFingerprints?: string[];
   dawnwritten3d?: boolean; narratorRate?: number; portraitIndex: number; imageIndex: number; audioIndex: number; renderIndex: number; totalFrames: number; sceneCounts?: number[]; narratorReferenceScene?: number; narrativeComposition?: boolean; burnInEnglishCaptions?: boolean; cinematicClosing?: boolean;
@@ -78,6 +82,8 @@ async function bytes(ref: Ref, name: string, max = 20 * 1024 * 1024) {
 async function dto(ref: Ref, job: Job): Promise<YouTubeProduction> {
   const scripts = await ref.collection('blocks').orderBy('index').get();
   return { ...(job.thumbnailSubmitted ? { thumbnailSubmitted: true } : {}), ...(job.thumbnails ? { thumbnails: job.thumbnails } : {}), ...(job.aiUsage ? { aiUsage: job.aiUsage } : {}), id: job.id, revision: job.revision, settings: job.settings, state: job.state,
+    ...(job.episodeSeconds ? { episodeSeconds: job.episodeSeconds } : {}),
+    ...(job.reusedMotion ? { reusedMotion: true } : {}),
     ...(job.scriptSource ? { scriptSource: job.scriptSource } : {}), ...(job.outline ? { outline: job.outline } : {}), blocks: scripts.docs.map(doc => doc.data() as YouTubeScriptBlock),
     ...(job.filmStyle ? { filmStyle: job.filmStyle, filmPlan: job.filmPlan } : {}),
     ...(job.shortFilm ? { shortFilm: job.shortFilm } : {}),
@@ -154,7 +160,7 @@ async function checkProductionGuard(tx: FirebaseFirestore.Transaction, guard: Re
 }
 function resumeStage(job: Job): YouTubeProduction['state'] {
   if (job.state === 'cancelled' && job.stoppedFrom && job.stoppedFrom !== 'attention') return job.stoppedFrom;
-  if (!job.outline) return 'planning';
+  if (!job.outline || (job.sourceId && job.scriptIndex === 0)) return 'planning';
   if (job.scriptIndex < job.settings.minutes) return 'scripting';
   // Older stopped drafts have no saved stage. Preserve approval gates unless a
   // media checkpoint proves the owner already started that phase.
@@ -176,7 +182,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       const history = new URL(request.url).searchParams.get('history') === '1';
       const [docs, defaults, ytPolicy] = await Promise.all([
         history
-          ? scoped.select('id', 'state', 'createdAt', 'settings.topic', 'settings.minutes', 'outline.title', 'shortFilm.seconds').get()
+          ? scoped.select('id', 'state', 'createdAt', 'settings.topic', 'settings.minutes', 'settings.story', 'outline.title', 'shortFilm.seconds').get()
           : scoped.limit(8).get(), // Legacy clients and Cinematic Studio ask for recent complete scripts.
         studioLanguage(context),
         youtubeMaxMinutesPolicy(context.actor.ref, context.workspaceId, planId),
@@ -195,7 +201,9 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
     }
     if (!rawId) {
       const context = await access(request, deps);
-      const input = z.object({ id: z.uuid(), channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).nullable().optional(), settings: youtubeProductionSettings, filmStyle: filmStyleSchema.optional(), scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
+      const input = z.object({ id: z.uuid(), sourceId: z.uuid().optional(), channelId: z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).nullable().optional(), settings: youtubeProductionSettings, filmStyle: filmStyleSchema.optional(), scriptText: z.string().min(1).max(480000).optional() }).strict().parse(await readJson(request, 2 * 1024 * 1024));
+      if ((input.settings.story && (input.filmStyle || input.scriptText)) || (input.sourceId && !input.settings.story))
+        throw new ApiError(400, 'Untuk seri Shorts, gunakan topik atau video yang sudah selesai.');
       if (input.filmStyle && (input.channelId !== dawnwrittenChannelId || !input.settings.language ||
           input.settings.kind !== 'short' || input.settings.characters.length || input.scriptText || input.settings.genre !== 'fiction'))
         throw new ApiError(400, 'Pilih film fiksi satu menit di channel Dawnwritten.');
@@ -219,13 +227,45 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
       const effectiveMaxMinutes = ytPolicy.source === 'plan' && context.actor.workspace.subscriptionPlanId === undefined
         ? null
         : ytPolicy.maxMinutes;
-      if (effectiveMaxMinutes !== null && input.settings.minutes > effectiveMaxMinutes) {
+      if (effectiveMaxMinutes !== null && productionResources(input.settings).minutes > effectiveMaxMinutes) {
         const message = ytPolicy.source === 'workspace'
           ? `Durasi maksimal video YouTube untuk workspace ini adalah ${effectiveMaxMinutes} menit.`
           : `Durasi maksimal paket saat ini adalah ${effectiveMaxMinutes} menit.`;
         throw new ApiError(403, message, 'youtube_duration_exceeds_plan');
       }
       const ref = context.actor.ref.firestore.collection(collection).doc(key(context, context.actor.user.uid, input.id));
+      // Resolve the source under this owner and business. Never accept client media paths or narration.
+      let sourceOutline: YouTubeOutline | undefined;
+      let sourceParts: SourcePart[] = [];
+      if (input.sourceId) {
+        const parent = ref.firestore.collection(collection).doc(key(context, context.actor.user.uid, input.sourceId));
+        const film = (await parent.get()).data() as Job | undefined;
+        if (!film || film.state !== 'ready' || film.settings.kind !== 'video' || film.ownerUid !== context.actor.user.uid ||
+          film.workspaceId !== context.workspaceId || film.businessId !== context.businessId)
+          throw new ApiError(404, 'Film sumber tidak tersedia.');
+        const blocks = (await parent.collection('blocks').orderBy('index').get()).docs.map(d => d.data() as YouTubeScriptBlock);
+        const parts = storySources(chapterShorts({ ...film, blocks }), effectiveMaxMinutes ?? 120, film.animation3d);
+        if (parts.length !== input.settings.minutes) throw new ApiError(409, 'Jumlah Part berubah. Buka ulang film sumber.');
+        input.settings = youtubeProductionSettings.parse({ ...film.settings, kind: 'short', story: true, minutes: parts.length });
+        sourceOutline = { title: (film.outline?.title ?? film.settings.topic).slice(0, 80) + ' · Shorts',
+          description: film.outline?.description ?? '', chapters: parts.map(p => p.title) };
+        const motion = film.animation3d && (film.documentary3d || completeAnimation(film.animationPack, film.sceneCounts));
+        let offset = 0;
+        sourceParts = parts.map(({ texts }) => {
+          if (!motion) return { texts };
+          // Select chronological shots, retaining the narration of every source scene.
+          const start = offset;
+          offset += texts.length;
+          const count = Math.min(texts.length, 12);
+          const boundaries = Array.from({ length: count + 1 }, (_, i) => Math.floor(i * texts.length / count));
+          const shots = boundaries.slice(0, count).map((from, i) => {
+            const index = start + (i === count - 1 ? texts.length - 1 : from);
+            return film.documentary3d ? { name: documentaryName(index, film.documentaryVersion), frames: film.sceneFrames![index] }
+              : { name: animationName(film.animationPack!, index), frames: film.animationPack!.frames[index] };
+          });
+          return { texts: shots.map((_, i) => texts.slice(boundaries[i], boundaries[i + 1]).join(' ')), motion: shots };
+        });
+      }
       const fingerprint = digest(input);
       const models = { ...DEFAULT_CONTENT_MODELS, ...await (deps.models ?? resolveAdminModels)(ref.firestore, context.workspaceId) };
       const guard = context.actor.ref.collection('youtube_production_guards').doc(context.businessId);
@@ -243,6 +283,12 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           ...(input.filmStyle ? { filmStyle: input.filmStyle } : {}), brand: business.brand, settings: input.settings, models, narrativeComposition: true, aiUsage: { partial: false, stages: {} }, fingerprint, revision: 1, state: 'planning',
           scriptIndex: 0, portraitIndex: 0, imageIndex: 0, audioIndex: 0, renderIndex: 0, totalFrames: 0, sceneCounts: [],
           completedScenes: 0, createdAt: now, updatedAt: now, nextRunAt: now, attempts: 0, lease: null };
+        if (sourceOutline && input.sourceId) {
+          job.sourceId = input.sourceId;
+          job.outline = sourceOutline;
+          if (sourceParts[0].motion) job.reusedMotion = true;
+          sourceParts.forEach((part, index) => tx.create(sourcePartRef(ref, index), part));
+        }
         if (imported) {
           job.scriptSource = 'imported';
           job.importQuotaPending = true;
@@ -440,7 +486,9 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
         patch.state = 'producing'; patch.nextRunAt = Date.now();
       } else if (input.action === 'edit') {
         if (current.state !== 'script_review' || input.index >= current.settings.minutes) throw new ApiError(409, 'Naskah hanya dapat diedit sebelum produksi.');
-        const block = { ...validateScriptBlock(input.block, current.scriptSource === 'imported'), index: input.index, chapter: current.outline!.chapters[input.index] };
+        const block = { ...validateScriptBlock(input.block, current.scriptSource === 'imported',
+          current.settings.story ? { index: input.index, total: current.settings.minutes } : undefined), index: input.index, chapter: current.outline!.chapters[input.index] };
+        if (current.reusedMotion && block.scenes.length !== savedCounts[input.index]) throw new ApiError(400, 'Pertahankan jumlah adegan agar cocok dengan klip 3D.');
         validateCast(block, current.settings); tx.set(blockRef(ref, input.index), block);
         if (current.animationPack) patch.animationPack = null;
         patch.sceneCounts = savedCounts.map((count, index) => index === input.index ? block.scenes.length : count);
@@ -481,6 +529,7 @@ export async function youtubeProductionApi(request: Request, rawId?: string, dep
           await checkProductionGuard(tx, guard, ref);
           tx.set(guard, { jobKey: ref.id });
         }
+        if (current.reusedMotion) patch.imageIndex = current.sceneCounts!.reduce((a, b) => a + b, 0);
         patch.openingFrames = youtubeOpeningFrames(current.settings);
         if (current.settings.kind === 'video') {
           patch.dawnwritten3d = !!(patch.animation3d && patch.cinematicClosing);
@@ -607,12 +656,21 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         await commit(ref, leaseId, { ...storyboard(filmPlanSchema.parse(plan)), scriptIndex: 1, state: 'script_review', nextRunAt: idle });
         return;
       }
-      const outline = await (deps.plan ?? planYouTubeVideo)(job.settings, job.brand, job.models.scriptModel);
+      const outline = job.outline ?? await (deps.plan ?? planYouTubeVideo)(job.settings, job.brand, job.models.scriptModel);
       await commit(ref, leaseId, { outline, state: 'scripting' }); return;
     }
     if (job.state === 'scripting') {
       const previous = job.scriptIndex ? (await blockRef(ref, job.scriptIndex - 1).get()).data() as YouTubeScriptBlock : null;
-      const block = await (deps.script ?? writeYouTubeBlock)(job.settings, job.brand, job.outline as YouTubeOutline, job.scriptIndex, previous, job.models.scriptModel);
+      const source = job.sourceId ? (await sourcePartRef(ref, job.scriptIndex).get()).data() as SourcePart : undefined;
+      const nextSource = job.sourceId && job.scriptIndex + 1 < job.settings.minutes
+        ? (await sourcePartRef(ref, job.scriptIndex + 1).get()).data() as SourcePart : undefined;
+      if (job.sourceId && (!source || (job.scriptIndex + 1 < job.settings.minutes && !nextSource)))
+        throw new ApiError(409, 'Bahan bab tidak lengkap. Periksa film sumber.');
+      const firstOpening = job.settings.story && job.scriptIndex && job.scriptIndex + 1 === job.settings.minutes
+        ? (await blockRef(ref, 0).get()).data()?.scenes[0].narration : undefined;
+      const block = await (deps.script ?? writeYouTubeBlock)(job.settings, job.brand, job.outline as YouTubeOutline, job.scriptIndex, previous, job.models.scriptModel,
+        { source: source?.texts, nextSource: nextSource?.texts, motion: job.reusedMotion, firstOpening });
+      if (source?.motion && block.scenes.length !== source.motion.length) throw new ApiError(409, 'Urutan klip sumber tidak cocok.');
       const complete = job.scriptIndex + 1 === job.settings.minutes;
       await commit(ref, leaseId, { scriptIndex: job.scriptIndex + 1, sceneCounts: [...job.sceneCounts, block.scenes.length], ...(complete ? { state: 'script_review', nextRunAt: idle } : {}) }, tx => tx.set(blockRef(ref, block.index), block)); return;
     }
@@ -716,19 +774,23 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
     if (job.audioIndex < job.settings.minutes) {
       const block = (await blockRef(ref, job.audioIndex).get()).data() as YouTubeScriptBlock;
       const targetFrames = job.timedLongForm ? longFormBlockFrames(job.settings.minutes, job.audioIndex, job.openingFrames ?? 0, job.cinematicClosing ? YOUTUBE_CLOSING_FRAMES : 0) : undefined;
-      const timingDirection = targetFrames ? ` Aim for ${Math.round(targetFrames / 25)} seconds for this entire passage. Use a measured documentary cadence.` : '';
+      const timingDirection = job.settings.story
+        ? ' Speak at a natural, lively conversational pace. Aim for 82 seconds for the full episode, with short pauses.' +
+          (job.lastFailure?.code === 'story_fast' ? ' Leave more room between thoughts.' : job.lastFailure?.code === 'story_slow' ? ' Keep the phrases flowing.' : '')
+        : targetFrames ? ` Aim for ${Math.round(targetFrames / 25)} seconds for this entire passage. Use a measured documentary cadence.` : '';
       const scenes = block.scenes.map(scene => ({ lines: scene.lines.map(line => {
         const character = job.settings.characters.find(actor => actor.id === line.speakerId);
         return { text: line.text, voice: character?.voice ?? job.settings.voice, delivery: (character ? `${character.name}. ${character.delivery}` : youtubeNarratorDelivery(job.settings)) + timingDirection };
       }) }));
       // A retry of deterministic TTS must change the rate if the previous take missed the chapter length.
-      const timedShort = job.settings.kind === 'short';
+      const timedShort = job.settings.kind === 'short' && !job.settings.story;
       const previousRateError = timedShort && job.attempts > 0 ? job.lastFailure?.code : undefined;
       const suggestedRate = job.lastFailure?.unit === job.audioIndex ? job.lastFailure.nextSpeakingRate : undefined;
       let achirdSpeakingRate = job.timedLongForm ? (job.attempts ? suggestedRate : undefined) ?? job.narratorRate ?? 1 : 1;
+      if (job.settings.story) achirdSpeakingRate = suggestedRate ?? 1;
       if (previousRateError === 'achird_too_short') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? .72 : .82);
       if (previousRateError === 'achird_too_long') achirdSpeakingRate = suggestedRate ?? (job.attempts > 1 ? 1.3 : 1.16);
-      const voiceOptions = { language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
+      const voiceOptions = { story: job.settings.story, language: job.settings.language, model: job.models.voiceModel, timeoutMs: 150_000, achirdSpeakingRate };
       const delivery = youtubeNarratorDelivery(job.settings) + timingDirection + (timedShort && job.attempts && job.lastFailure?.code === 'youtube_narration_pacing'
         ? ' Baca bagian ini dalam sekitar 54 detik. Jaga aliran kata di dalam frasa. Jeda antargambar disiapkan saat penyuntingan.' : '');
       const hasCharacterDialogue = block.scenes.some(scene => scene.lines.some(line => line.speakerId !== 'narrator'));
@@ -757,7 +819,13 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
           throw new ApiError(503, 'Tempo narasi belum sesuai target durasi. Rekaman bagian ini perlu disesuaikan.', 'long_form_narration_pacing');
         }
       }
-      const frames = sceneFrameCounts(paced.sceneDurations, targetFrames !== undefined ? targetFrames / 25 : timedShort ? 59.8 : undefined);
+      const seconds = paced.pcm.length / 48000;
+      const episodeTarget = Math.max(75, Math.min(89.8, seconds)); // AAC priming headroom
+      if (job.settings.story && Math.abs(seconds / episodeTarget - 1) > .08) {
+        if (usesAchird) nextSpeakingRate = Math.max(.9, Math.min(1.1, retakeAchirdRate(achirdSpeakingRate, seconds, 82)));
+        throw new ApiError(503, 'Rekam ulang narasi dengan tempo alami untuk 75–90 detik.', seconds < 75 ? 'story_fast' : 'story_slow');
+      }
+      const frames = sceneFrameCounts(paced.sceneDurations, job.settings.story ? episodeTarget : targetFrames !== undefined ? targetFrames / 25 : timedShort ? 59.8 : undefined);
       // Retake upstream while the recording is still replaceable. Never save a timeline
       // that requires rushing the narration or that the renderer cannot normalize.
       if (timedShort && paced.sceneDurations.some((seconds, i) => seconds * 25 / frames[i] > (hasCharacterDialogue ? 1.35 : 1.2) || seconds * 25 / frames[i] < .72)) {
@@ -781,17 +849,47 @@ async function processYouTubeStep(ref: Ref, deps: Dependencies) {
         : bytes(ref, animationName(job.animationPack!, index)).then(animation => ({ animation, sourceFrames: job.animationPack!.frames[index] }));
     if (job.renderIndex < count) {
       const index = job.renderIndex;
-      const source = job.documentary3d || job.animation3d
+      const { blockIndex, sceneIndex } = youtubeSceneLocation(job.sceneCounts, index);
+      const part = job.settings.story ? { number: blockIndex + 1, total: job.settings.minutes,
+        lastScene: sceneIndex + 1 === job.sceneCounts[blockIndex], english: job.settings.language === 'en-US' } : undefined;
+      const reuse = async () => {
+        const shot = ((await sourcePartRef(ref, blockIndex).get()).data() as SourcePart).motion![sceneIndex];
+        const parent = ref.firestore.collection(collection).doc(key(job, job.ownerUid, job.sourceId!));
+        return { animation: await bytes(parent, shot.name), sourceFrames: shot.frames };
+      };
+      const source = job.reusedMotion ? reuse() : job.documentary3d || job.animation3d
         ? animationSource(index)
         : Promise.all([bytes(ref, `${index}-photo.jpg`), bytes(ref, `${index}-overlay.png`)]).then(([photo, overlay]) => ({ photo, overlay }));
-      const [visual, pcm, previousFrame, scene] = await Promise.all([source, bytes(ref, `${index}.pcm`), index && !job.documentary3d ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
+      const [visual, pcm, previousFrame, scene] = await Promise.all([source, bytes(ref, `${index}.pcm`), index && (!part || sceneIndex > 0) && !job.documentary3d ? bytes(ref, `${index - 1}-last.jpg`) : undefined, sceneRef(ref, index).get()]);
       const frames = Number(scene.data()?.frames);
-      const result = await renderYouTubeScene({ ...visual, pcm, previousFrame, frames, caption: job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
-        startFrame: (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
+      const result = await renderYouTubeScene({ ...visual, pcm, previousFrame, frames, part, caption: !part && job.settings.language === 'en-US' && !job.burnInEnglishCaptions ? undefined : scene.data()?.caption,
+        startFrame: part ? job.sceneFrames!.slice(index - sceneIndex, index).reduce((a,b) => a+b, 0) : (job.openingFrames ?? 0) + job.totalFrames, followsOpening: index === 0 && !!job.openingFrames, index, kind: job.settings.kind });
       await Promise.all([save(ref, `${index}.ts`, result.ts, 'video/mp2t'), save(ref, `${index}-render.pcm`, result.audio, 'application/octet-stream'), save(ref, `${index}-last.jpg`, result.last, 'image/jpeg')]);
       await commit(ref, leaseId, { renderIndex: index + 1, totalFrames: job.totalFrames + frames }, tx => {
         if (job.documentary3d && result.cues?.length) tx.update(sceneRef(ref,index), { speechCues: result.cues });
       }); return;
+    }
+    // One independently playable file per episode. Resume at the first uncommitted MP4.
+    if (job.settings.story && job.settings.minutes > 1) {
+      const part = job.episodeSeconds?.length ?? 0;
+      const start = job.sceneCounts.slice(0, part).reduce((a, b) => a + b, 0);
+      const end = start + job.sceneCounts[part];
+      const frames = job.sceneFrames!.slice(start, end).reduce((a, b) => a + b, 0);
+      if (frames < 75 * 25 || frames > 90 * 25) throw new ApiError(409, 'Periksa durasi Part ' + (part + 1));
+      const chunks = (suffix: string) => Readable.from((async function* () {
+        for (let i = start; i < end; i++) for await (const chunk of object(ref, i + suffix).createReadStream()) yield chunk;
+      })());
+      const file = object(ref, 'part-' + (part + 1) + '.mp4');
+      await remuxYouTubeVideo(chunks('.ts'), chunks('-render.pcm'), file.createWriteStream({
+        resumable: true, metadata: { contentType: 'video/mp4', cacheControl: 'private, no-store' },
+      }), frames);
+      const [metadata] = await file.getMetadata();
+      if (!(Number(metadata.size) > 0)) throw new Error('File Part belum lengkap.');
+      const episodeSeconds = [...(job.episodeSeconds ?? []), frames / 25];
+      const done = episodeSeconds.length === job.settings.minutes;
+      await commit(ref, leaseId, { episodeSeconds, ...(done ? { state: 'ready', nextRunAt: idle, durationSeconds: job.totalFrames / 25 } : {}) });
+      if (done) await cleanupIntermediateSceneFiles(ref, count).catch(() => undefined);
+      return;
     }
     // Jobs approved before the title card was introduced have no intro or timestamp offset.
     const cinema = job.dawnwritten3d && job.openingFrames === 150

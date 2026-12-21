@@ -73,7 +73,10 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
       && Number(clip[1]) < job.animationPack.frames.length ? animationName(job.animationPack, Number(clip[1])) : null;
     const reviewAsset = job.shortFilm?.review && (name === 'shots.jpg' ||
       (name === 'review-small.mp4' && job.state === 'script_review'));
-    if (!isSavedFilmClip(job, name) && !reviewAsset && !animation && !isThumbnail && !/^(final\.mp4|opening-[0-9a-f]{64}\.wav|actor_[1-5]\.(jpg|wav)|\d{1,5}-preview\.jpg)$/.test(name) || name === 'final.mp4' && job.state !== 'ready') throw new ApiError(404, 'Media belum tersedia.');
+    const part = /^part-([1-9]\d?)\.mp4$/.exec(name);
+    const episode = part && job.state === 'ready' && job.settings.story && job.episodeSeconds?.length === job.settings.minutes &&
+      Number(part[1]) <= job.settings.minutes;
+    if (!episode && !isSavedFilmClip(job, name) && !reviewAsset && !animation && !isThumbnail && !/^(final\.mp4|opening-[0-9a-f]{64}\.wav|actor_[1-5]\.(jpg|wav)|\d{1,5}-preview\.jpg)$/.test(name) || name === 'final.mp4' && job.state !== 'ready') throw new ApiError(404, 'Media belum tersedia.');
     const actorMedia = /^(actor_[1-5])\.(jpg|wav)$/.exec(name);
     const storageName = animation ?? (actorMedia ? productionMediaAccess.characterMediaName(job, actorMedia[1], actorMedia[2] as 'jpg' | 'wav') : name);
     const file = name === 'final.mp4' && job.sourceGeneration
@@ -87,7 +90,7 @@ export async function youtubeProductionPreview(request: Request, rawId: string) 
       'X-Content-Type-Options': 'nosniff', 'Cross-Origin-Resource-Policy': 'same-origin' });
     if (range.partial) headers.set('Content-Range', `bytes ${range.start}-${range.end}/${size}`);
     if (new URL(request.url).searchParams.get('download') === '1') {
-      const downloadName = isThumbnail
+      const downloadName = episode ? 'veloxa-part-' + part[1].padStart(2, '0') + '.mp4' : isThumbnail
         ? 'veloxa-thumbnail.jpg'
         : name.endsWith('.jpg')
           ? 'veloxa-scene.jpg'

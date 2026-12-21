@@ -200,16 +200,30 @@ export async function normalizeYouTubeSceneAudio(pcm: Buffer, frames: number) {
 }
 
 /** Allocate short readable phrases within the measured utterance. */
-export function sceneSubtitles(text: string, frames: number, width: number, height: number, speech?: ReturnType<typeof youtubeSpeechBounds>, cues = speechCues(text, frames, width, height, speech)) {
+type ShortPart = { number: number; total: number; lastScene: boolean; english: boolean };
+export function sceneSubtitles(text: string, frames: number, width: number, height: number, speech?: ReturnType<typeof youtubeSpeechBounds>, cues = speechCues(text, frames, width, height, speech), part?: ShortPart) {
   const stamp = (cs: number) => `0:${String(Math.floor(cs / 6000)).padStart(2, '0')}:${String(Math.floor(cs / 100) % 60).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
   const events = cues.map(({start, end, text}) => {
     const group = text.replace(/[{}\\]/gu, '');
     return `Dialogue: 0,${stamp(start)},${stamp(end)},Speech,,0,0,0,,${group}`;
   });
+  const badge = part && part.total > 1;
+  if (badge) {
+    const label = (n: number) => 'PART ' + String(n).padStart(2, '0');
+    events.push('Dialogue: 1,0:00:00.00,' + stamp(frames * 4) + ',Part,,0,0,0,,' + label(part.number) + ' / ' + part.total);
+    if (part.lastScene && part.number < part.total) {
+      events.push('Dialogue: 1,' + stamp(Math.max(0, frames * 4 - 350)) + ',' + stamp(frames * 4) +
+        ',Next,,0,0,0,,' + (part.english ? 'Next · ' : 'Lanjut ke ') + label(part.number + 1));
+    }
+  }
   return [
     '[Script Info]', 'ScriptType: v4.00+', 'ScaledBorderAndShadow: yes', `PlayResX: ${width}`, `PlayResY: ${height}`,
     '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
     `Style: Speech,Inter ExtraBold,${width < height ? 47 : 51},&H00F6FAFF,&H00F6FAFF,&H00252321,&H60000000,-1,0,0,0,100,100,0,0,1,3,1,2,50,50,${width < height ? 235 : 58},1`,
+    ...(badge ? [
+      'Style: Part,Inter ExtraBold,39,&H00FFFFFF,&H00FFFFFF,&H00252321,&H60000000,-1,0,0,0,100,100,1,0,1,3,1,8,60,60,140,1',
+      'Style: Next,Inter ExtraBold,36,&H0077DFFF,&H0077DFFF,&H00252321,&H60000000,-1,0,0,0,100,100,0,0,1,3,1,8,60,60,197,1',
+    ] : []),
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text', ...events, '',
   ].join('\n');
 }
@@ -268,9 +282,9 @@ export async function renderYouTubeClosing(lastFrame: Buffer, startFrame: number
 /** Video and lossless timed audio are checkpointed separately. AAC is encoded once at final merge. */
 export async function renderYouTubeScene(input: {
   pcm: Buffer; frames: number; startFrame: number;
-  index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string; followsOpening?: boolean;
+  index: number; kind: 'short' | 'video'; previousFrame?: Buffer; caption?: string; followsOpening?: boolean; part?: ShortPart;
 } & ({ photo: Buffer; overlay: Buffer; animation?: never } | { animation: Buffer; sourceFrames: number })) {
-  if (input.animation && (input.kind !== 'video' || !Number.isSafeInteger(input.sourceFrames) || input.sourceFrames < 2 || input.sourceFrames > 25 * 90))
+  if (input.animation && ((input.kind !== 'video' && !input.part) || !Number.isSafeInteger(input.sourceFrames) || input.sourceFrames < 2 || input.sourceFrames > 25 * 90))
     throw new Error('Klip animasi tidak valid.');
   if (!Number.isSafeInteger(input.frames) || input.frames < 1 || input.frames > 25 * 90 || !Number.isSafeInteger(input.startFrame) || input.startFrame < 0) throw new Error('Media adegan tidak valid.');
   const audio = await normalizeYouTubeSceneAudio(input.pcm, input.frames);
@@ -288,6 +302,12 @@ export async function renderYouTubeScene(input: {
     const filters = input.animation
       ? [`[0:v]settb=AVTB,setpts=N*${input.frames}*1000000/(${input.sourceFrames}*25),fps=25,tpad=stop_mode=clone:stop_duration=1,trim=end_frame=${input.frames},setsar=1,format=yuv420p[composed]`]
       : [`[0:v]scale=${width * 2}:${height * 2},zoompan=z='${zoom}':x='(iw-iw/zoom)*(${horizontal})':y='(ih-ih/zoom)*.5':d=${input.frames}:s=${width}x${height}:fps=25,setsar=1[photo]`, '[photo][1:v]overlay=shortest=0:format=yuv420[composed]'];
+    if (input.animation && input.kind === 'short') {
+      // Preserve the full action and subjects of the original widescreen shot.
+      filters[0] = filters[0].replace('[composed]', '[wide]');
+      filters.push('[wide]split[back][front]', '[back]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,boxblur=24:2,eq=brightness=-0.19[blur]',
+        '[front]scale=720:406,setsar=1[fit]', '[blur][fit]overlay=0:(H-h)/2,setsar=1[composed]');
+    }
     if (input.previousFrame && input.frames >= 4) {
       // Dissolve from the clean final camera position. Keep the full voice and caption timeline.
       const dissolveFrames = Math.min(input.kind === 'video' ? 20 : 8, Math.floor(input.frames / 4));
@@ -300,7 +320,7 @@ export async function renderYouTubeScene(input: {
     const cues = input.caption ? speechCues(input.caption, input.frames, width, height, youtubeSpeechBounds(audio), audio) : undefined;
     if (input.caption) {
       await Promise.all([
-        writeFile(path.join(dir, 'speech.ass'), sceneSubtitles(input.caption, input.frames, width, height, undefined, cues)),
+        writeFile(path.join(dir, 'speech.ass'), sceneSubtitles(input.caption, input.frames, width, height, undefined, cues, input.part)),
         copyFile(path.join(process.cwd(), 'src/lib/server/fonts/inter/Inter-ExtraBold.ttf'), path.join(dir, 'voice.ttf')),
       ]);
       filters.push('[video]split[clean][speech]', `[clean]select=eq(n\\,${input.frames - 1})[last]`, '[speech]ass=speech.ass:fontsdir=.[captioned]');

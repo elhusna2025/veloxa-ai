@@ -49,6 +49,7 @@ interface VoiceConnection {
 }
 
 interface VoiceDependencies {
+  story?: boolean;
   createConnection?: (model: string) => VoiceConnection;
   timeoutMs?: number;
   model?: string;
@@ -75,7 +76,10 @@ interface Voiceover {
   continuousNarration?: boolean;
 }
 
-function isValidScript(script: string): boolean {
+// Server-only episode takes may run long before natural-speed retakes. Reels keep their own limits.
+const takeLimit = (deps: VoiceDependencies) => deps.story ? 115 * SAMPLE_RATE * BYTES_PER_SAMPLE : MAX_AUDIO_BYTES;
+function isValidScript(script: string, story = false): boolean {
+  if (story) return script.length <= 3200 && reelsWordCount(script) >= 40 && reelsWordCount(script) <= 220;
   if (typeof script !== 'string' || script.trim().length === 0 || script.length > REELS_SPEC.maxScriptChars) return false;
   const words = reelsWordCount(script);
   return words >= REELS_SPEC.minVoiceWords && words <= REELS_SPEC.maxVoiceWords;
@@ -471,7 +475,7 @@ export async function generateDialogueVoiceover(
   deps: VoiceDependencies = {},
 ): Promise<Voiceover> {
   const script = scenes.flatMap(scene => scene.lines.map(line => line.text)).join(' ');
-  if (!scenes.length || scenes.some(scene => !scene.lines.length || scene.lines.length > 6) || !isValidScript(script)) throw INVALID_SCRIPT_ERROR;
+  if (!scenes.length || scenes.some(scene => !scene.lines.length || scene.lines.length > 6) || !isValidScript(script, deps.story)) throw INVALID_SCRIPT_ERROR;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const buffers: Buffer[][] = scenes.map(() => []);
@@ -500,7 +504,7 @@ export async function generateDialogueVoiceover(
     }
     const scenePcm = buffers.map(value => Buffer.concat(value));
     const pcm = Buffer.concat(scenePcm);
-    if (pcm.length > MAX_AUDIO_BYTES || pcm.length < 20 * SAMPLE_RATE * 2) throw SAFE_VOICE_ERROR;
+    if (pcm.length > takeLimit(deps) || pcm.length < 20 * SAMPLE_RATE * 2) throw SAFE_VOICE_ERROR;
     applyNarrationGain(pcm);
     return { pcm, sampleRate: SAMPLE_RATE, transcript: script, model: deps.model ?? REELS_VOICE_MODEL,
       sceneDurations: scenePcm.map(value => value.length / (SAMPLE_RATE * 2)) };
@@ -509,7 +513,7 @@ export async function generateDialogueVoiceover(
 
 /** Keep the narrator and preceding delivery in one voice-locked session per chapter. */
 export async function generateYouTubeNarration(lines: string[], deps: VoiceDependencies) {
-  if (!isValidScript(lines.join(' ')) || lines.some(line => !line.trim()) || !deps.voice) throw INVALID_SCRIPT_ERROR;
+  if (!isValidScript(lines.join(' '), deps.story) || lines.some(line => !line.trim()) || !deps.voice) throw INVALID_SCRIPT_ERROR;
   const instructions = [
     deps.language === 'en-US' ? spokenDirection(deps.language) : 'Berceritalah dalam bahasa Indonesia kepada satu pendengar yang duduk di sampingmu. Ikuti makna: rasa ingin tahu sungguhan saat bertanya, beri waktu bagi jawabannya, dan lembutkan akhir pikiran. Sambungkan frasa pendek dalam satu napas. Variasikan tempo dan tekanan seperlunya. Hindari nada membaca daftar atau membuka ulang presentasi di setiap gambar.',
     'Seluruh bagian ini dibawakan oleh narator yang sama, termasuk saat mengutip. Acuan audio bila ada berasal dari narator sintetis yang sama. Ikuti warna suara itu. Ucapkan persis pesan teks terakhir pengguna, tanpa kata tambahan.',
@@ -663,7 +667,7 @@ async function requestVoice(script: string | string[], instructions: string, dep
       connection.on('response.output_audio.delta', (event) => {
         if (settled || !isRecord(event)) return;
         const chunk = safeBase64Buffer(event.delta);
-        if (!chunk || chunk.length === 0 || audioBytes + chunk.length + completedBytes > MAX_AUDIO_BYTES) {
+        if (!chunk || chunk.length === 0 || audioBytes + chunk.length + completedBytes > takeLimit(deps)) {
           fail();
           return;
         }

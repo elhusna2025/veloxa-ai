@@ -543,3 +543,38 @@ test('documentary approval checks the active channel and starts audio with no pa
   assert.equal(result.audioIndex, 0);
   assert.equal((await f.action(action)).status, 409);
 });
+
+test('a private film becomes a separate ordered story with adjacent context and original motion', async () => {
+  const f = fixture();
+  await f.create({ kind: 'video', minutes: 2 });
+  const parent = f.jobRef();
+  const id = randomUUID();
+  const create = (sourceId: string) => youtubeProductionApi(f.request({ id, sourceId, settings: { kind: 'short',
+    topic: 'This must be ignored', minutes: 2, story: true, voice: 'echo' } }), undefined, f.deps);
+  assert.equal((await create(randomUUID())).status, 404);
+  assert.equal((await create(f.id)).status, 404);
+  const film = { ...f.store.rows.get(parent.path), state: 'ready', animation3d: true, documentary3d: true,
+    sceneFrames: Array(8).fill(375), sceneCounts: [4, 4], outline: { title: 'Cabai', description: '', chapters: ['Budi', 'Ibu'] } };
+  f.store.rows.set(parent.path, film);
+  for (const index of [0, 1]) f.store.rows.set(parent.path + '/blocks/00' + index, { ...block(index), chapter: film.outline.chapters[index] });
+  const result = await create(f.id);
+  assert.equal(result.status, 200);
+  const { production } = await result.json();
+  assert.equal(production.settings.voice, 'marin');
+  assert.equal(production.reusedMotion, true);
+  assert.equal(production.settings.story, true);
+  const child = f.store.collection('private_youtube_productions').doc(parent.id.replace(f.id, id)) as unknown as FirebaseFirestore.DocumentReference;
+  const reserve = async () => ({ mode: 'standard' as const, day: '2026-11-22', used: 1, dailyLimit: 3 });
+  await runYouTubeProductionStep(child, { reserve });
+  for (const i of [0, 1]) await runYouTubeProductionStep(child, { script: async (_s, _b, _o, index, prev, _m, context) => {
+    assert.equal(index, i);
+    assert.equal(context?.source?.length, 4);
+    assert.equal(context?.nextSource?.length, i ? undefined : 4);
+    assert.equal(prev?.index, i ? 0 : undefined);
+    return block(index);
+  } });
+  const data = (await child.get()).data()!;
+  assert.equal(data.state, 'script_review');
+  assert.equal(data.audioIndex, 0);
+  assert.deepEqual(f.store.rows.get(parent.path), film);
+});

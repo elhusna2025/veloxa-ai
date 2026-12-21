@@ -182,3 +182,18 @@ test('3D clips follow the narration frame count through both title fade and capt
     assert.equal((await sharp(part.last).metadata()).width,1280);
   }
 });
+
+test('vertical episode keeps motion, part badge and captions, with no teaser on the last part', async () => {
+  const binary = (await import('@ffmpeg-installer/ffmpeg')).default.path;
+  const animation = execFileSync(binary, ['-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=15:duration=1','-c:v','libx264','-threads','2','-f','mpegts','pipe:1']);
+  const part = { number: 1, total: 2, lastScene: true, english: false };
+  const caption = 'Berapa kali Budi memetik cabai?';
+  const output = await renderYouTubeScene({ animation, sourceFrames: 15, kind: 'short', part, caption,
+    index: 0, startFrame: 0, frames: 25, pcm: Buffer.alloc(25 * 1920) });
+  const meta = await sharp(output.last).metadata();
+  assert.deepEqual([meta.width, meta.height, output.audio.length], [720, 1280, 48000]);
+  const sub = (n: number) => sceneSubtitles(caption, 100, 720, 1280, undefined, undefined, { ...part, number: n });
+  assert.match(sub(1), /PART 01 .*2/);
+  assert.match(sub(1), /Lanjut ke PART 02/);
+  assert.doesNotMatch(sub(2), /Lanjut ke PART/);
+});

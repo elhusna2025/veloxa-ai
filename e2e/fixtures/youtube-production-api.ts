@@ -58,6 +58,10 @@ export async function veloxaApi(path: string, init?: RequestInit) {
       item.revision++;
       return { production: structuredClone(item) };
     }
+    if (body.settings?.story && body.sourceId === item.id && body.settings.minutes === 2) {
+      return { production: { ...item, id: body.id, settings: body.settings, state: 'ready', episodeSeconds: [81, 84],
+        blocks: [item.blocks[0], { ...item.blocks[0], index: 1, chapter: 'Panen pertama' }] } };
+    }
     if (body.scriptText) {
       const blocks = parseYouTubeScript(body.scriptText, body.settings.characters);
       imported = { id: body.id, settings: body.settings, state: 'script_review', scriptSource: 'imported', revision: 1, blocks,

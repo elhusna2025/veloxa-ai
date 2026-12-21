@@ -2,15 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { YouTubeProduction } from '@/lib/youtube-production';
-import { chapterShorts } from '@/lib/youtube-chapter-shorts';
+import { chapterShorts, storySources } from '@/lib/youtube-chapter-shorts';
 import { exportChapter } from '@/lib/youtube-chapter-export';
 
 const secondary = 'veloxa-button-secondary min-h-11 text-base disabled:opacity-50';
 const clock = (seconds: number) => [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(n => String(n).padStart(2, '0')).join(':');
 
-type Props = { production: YouTubeProduction; src: string; onBusy: (value: boolean) => void };
+type Props = { maxMinutes: number; locked: boolean; onSeries: (parts: number) => void; production: YouTubeProduction; src: string; onBusy: (value: boolean) => void };
 
-export function VeloxaYouTubeChapterShorts({ production, src, onBusy }: Props) {
+export function VeloxaYouTubeChapterShorts({ production, src, onBusy, maxMinutes, locked, onSeries }: Props) {
   const clips = useMemo(() => chapterShorts(production), [production]);
   const task = useRef<AbortController | null>(null);
   const urls = useRef(new Map<number, string>());
@@ -32,6 +32,7 @@ export function VeloxaYouTubeChapterShorts({ production, src, onBusy }: Props) {
   }, [onBusy]);
 
   if (!clips.length) return null;
+  const parts = storySources(clips, maxMinutes, production.animation3d).length;
   const todo = clips.map((_, i) => i).filter(i => !results.has(i));
   async function generate(indices: number[]) {
     if (task.current || !indices.length) return;
@@ -66,12 +67,22 @@ export function VeloxaYouTubeChapterShorts({ production, src, onBusy }: Props) {
   return <details className="min-w-0 border-t pt-4">
     <summary className="min-h-11 cursor-pointer py-2 font-semibold text-[#682943]">Shorts per bab · {clips.length} klip</summary>
     <div className="mt-3 space-y-4" role="region" aria-label="Shorts per bab">
+      {parts > 0 && <div className="space-y-3 rounded-lg border p-4">
+        <h4 className="font-semibold">Narasi baru · {parts} Part · 75–90 detik per Part</h4>
+        <p>{parts > 1 ? 'Narator menghubungkan setiap Part lewat pertanyaan dan jawaban. Video terakhir menuntaskan cerita.' : 'Narator membawakan satu cerita utuh dari pembuka sampai penyelesaian.'}</p>
+        {parts < clips.length && <p>Veloxa menggabungkan bab berurutan sesuai jumlah adegan dan batas durasi paket.</p>}
+        <p className="text-sm text-neutral-600">Penyusunan dengan AI memakai kuota. Tinjau naskah sebelum produksi suara dan {production.animation3d ? 'penggunaan ulang klip 3D' : 'gambar baru'}. Hasil disimpan di Studio.</p>
+        <button type="button" className="veloxa-button-primary min-h-11 text-base disabled:opacity-50" disabled={locked || running}
+          onClick={() => onSeries(parts)}>Susun seri Shorts dengan AI</button>
+        {results.size > 0 && <p className="text-sm">Unduh potongan yang ingin disimpan sebelum menyusun seri baru. Potongan lokal hilang saat berpindah produksi.</p>}
+      </div>}
+      <h4 className="font-semibold">Potongan asli tanpa AI</h4>
       <p>Veloxa memotong video dan suara asli menjadi MP4 vertikal 9:16. Bab panjang dibagi di batas adegan. Periksa waktu subtitle dan konteks tiap klip sebelum mengunggah.</p>
       <p className="text-sm text-neutral-600">Hasil hanya tersedia di tab ini. Unduh sebelum berpindah produksi. Tidak ada unggahan otomatis.</p>
       <div className="flex flex-wrap items-center gap-3">
         {running ? <button type="button" className={secondary} onClick={() => task.current?.abort()}>Hentikan</button>
-          : todo.length > 0 && <button type="button" className="veloxa-button-primary min-h-11 text-base" onClick={() => generate(todo)}>
-            {results.size ? 'Lanjutkan sisa klip' : 'Buat semua Shorts'}
+          : todo.length > 0 && <button type="button" className={secondary} onClick={() => generate(todo)}>
+            {results.size ? 'Lanjutkan sisa klip' : 'Potong semua bab'}
           </button>}
         <span role="status" className="text-sm font-medium">{results.size} dari {clips.length} siap{running && ' · Memproses klip ' + (active + 1)}</span>
       </div>
@@ -97,4 +108,21 @@ export function VeloxaYouTubeChapterShorts({ production, src, onBusy }: Props) {
       </ol>
     </div>
   </details>;
+}
+
+
+export function ShortSeriesPlayer({ production, media }: { production: YouTubeProduction; media: (name: string) => string }) {
+  const [selected, setSelected] = useState(0);
+  const file = (index: number) => media('part-' + (index + 1) + '.mp4');
+  return <section className="space-y-4" aria-label="Seri Shorts">
+    <video key={selected} controls playsInline preload="metadata" className="mx-auto aspect-[9/16] w-full max-w-xs rounded-lg bg-neutral-950"
+      aria-label={'Pratinjau Part ' + (selected + 1)} src={file(selected)} />
+    <ol className="divide-y">
+      {production.episodeSeconds?.map((duration, i) => <li key={i} className="flex flex-wrap items-center gap-3 py-2">
+        <button type="button" className={secondary + ' min-w-0 flex-1 text-left [overflow-wrap:anywhere] aria-pressed:bg-[#faf2f5]'}
+          aria-pressed={i === selected} onClick={() => setSelected(i)}>Part {i + 1} · {production.blocks[i].chapter} · {clock(duration)}</button>
+        <a className={secondary} href={file(i) + '&download=1'}>Unduh Part {i + 1}</a>
+      </li>)}
+    </ol>
+  </section>;
 }

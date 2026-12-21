@@ -4,8 +4,8 @@ Studio utama membuat video dari topik, profil bisnis tersimpan, dan DNA Visual. 
 
 ## Alur
 
-1. Pilih Shorts satu menit (9:16) atau video panjang (16:9), durasi 15/30/60 atau khusus 1–120 menit. Pilih suara narator dan hingga lima pemeran fiksi dengan nama, ciri tetap, suara, serta gaya bicara.
-2. Simpan satu operasi produksi. AI menyusun alur, kemudian menulis setiap blok satu menit: empat adegan, total 105–125 kata. Prompt per blok hanya memuat bab terdekat dan blok sebelumnya untuk membatasi konteks yang dikirim berulang.
+1. Pilih Shorts bercerita (9:16, 75–90 detik per Part bila paket mendukung) atau video panjang (16:9), durasi 15/30/60 atau khusus 1–120 menit. Pilih suara narator dan hingga lima pemeran fiksi dengan nama, ciri tetap, suara, serta gaya bicara.
+2. Simpan satu operasi produksi. AI menyusun alur, kemudian menulis setiap blok. Untuk video panjang satu blok mewakili satu menit dengan 105–125 kata. Untuk Shorts cerita satu blok mewakili satu Part.
 3. Tinjau dan edit naskah tersimpan. Persetujuan naskah mengizinkan produksi media. Bila ada pemeran, buat satu portrait kanonis per pemeran, lalu minta tinjauan sebelum seluruh gambar adegan dibuat.
 4. Foto tiap adegan menerima portrait pemeran yang tampak di adegan itu; dialog memakai ID pemeran dan suara yang sama. Narator dipisahkan. Saat ini suara menggunakan preset Realtime dan arahan pembawaan, belum cloning rekaman pribadi. Konsistensi wajah tetap memerlukan pemeriksaan hasil akhir.
 5. Ukur teks dengan Inter bundel, periksa kontras pada ruang alami, lalu simpan foto dan overlay tetap. Buat dialog, ukur durasi per adegan, dan render zoom/pan serta crossfade 0,32 detik. Adegan gagal memakai pemulihan dengan jeda, tanpa menggandakan operasi atau mengulang seluruh produksi.
@@ -47,9 +47,17 @@ Studio menandai nomor bidikan yang masih mirip. Metode ini menguji komposisi di 
 
 Untuk memperbarui geometri wajah, ikuti `scripts/dawnwritten-3d/portraits/README.md`. Untuk membangun ulang modul raster CPU, jalankan `sh scripts/dawnwritten-3d/raster/build.sh` dari akar proyek. Simpan kedua aset bersama kode sumber di Git supaya pekerja tidak perlu mengunduh model atau memasang kompiler saat produksi. Uji pemilihan bidikan dan hasil video H.264 dengan `node --import tsx --test src/lib/server/documentary-direction.test.ts`.
 
-### Shorts per bab
+### Shorts bercerita
 
-Buka produksi video panjang yang selesai di YouTube Studio. Di **Tinjau video akhir**, buka **Shorts per bab**, lalu pilih satu klip atau **Buat semua Shorts**. Jika proses dihentikan, **Lanjutkan sisa klip** melewati hasil yang sudah siap selama tab dan produksi yang sama tetap terbuka. Tinjau dan unduh setiap MP4 sebelum berpindah. Klip tetap lokal dan tidak masuk antrean publikasi.
+Pada **YouTube Shorts**, pilih jumlah Part. Satu Part menghasilkan cerita mandiri. Untuk film tersimpan, buka **Tinjau video akhir → Shorts per bab → Susun seri Shorts dengan AI**. Server membaca bab milik pengguna dan bisnis aktif, lalu menyimpan produksi baru. Jika perlu, bab yang berdekatan digabung sesuai batas paket. Penghitungan batas durasi menggunakan 90 detik per Part, dibulatkan ke atas untuk keseluruhan seri. Naskah impor, film pendek tanpa dialog, produksi yang sudah tersimpan dan paket satu menit mempertahankan aturan sebelumnya.
+
+Setiap Part memakai 170–195 kata dengan sedikitnya 80% kata narator. Pertanyaan penutup dan jawabannya dirancang bersamaan dengan konteks bab berikutnya. Jawaban disimpan untuk membuka Part berikutnya. Part terakhir menutup konflik. Bandingkan pasangan penutup dan pembuka di tinjauan naskah, terutama setelah menyunting sendiri. Periksa fakta dan hubungan sebab akibat sebelum menyetujui media.
+
+Klip 3D dari film yang memiliki paket animasi lengkap dipilih berurutan dan dipasang pada latar buram vertikal. Produksi dari topik atau film biasa membuat visual AI dengan gerak kamera. Server mengukur durasi ucapan, meminta rekaman ulang bila perlu penyesuaian tempo lebih dari 8%, dan merender teks serta penanda Part pada video. Setiap MP4 seri memakai waktu mulai nol. Tahap penggabungan dapat dilanjutkan per file. Tinjau dan unduh hasil seri secara terpisah di Studio. Persetujuan produksi tidak mengirim seri ke YouTube.
+
+### Potongan asli per bab
+
+Buka produksi video panjang yang selesai di YouTube Studio. Di **Tinjau video akhir**, buka **Shorts per bab**, lalu pilih satu klip atau **Potong semua bab**. Jika proses dihentikan, **Lanjutkan sisa klip** melewati hasil yang sudah siap selama tab dan produksi yang sama tetap terbuka. Tinjau dan unduh setiap MP4 sebelum berpindah. Klip tetap lokal dan tidak masuk antrean publikasi.
 
 Ekspor menggunakan MP4 privat dari bisnis aktif. Batas klip mengikuti rekaman 25 fps, melewati kartu pembuka dan penutup. Judul bab yang berurutan dan sama digabung. Bab lebih dari 179 detik dibagi di batas adegan. Fitur memerlukan durasi lengkap tiap adegan dan peramban dengan dukungan enkode H.264 dan AAC. Gunakan Chrome desktop untuk pemrosesan banyak klip.
 

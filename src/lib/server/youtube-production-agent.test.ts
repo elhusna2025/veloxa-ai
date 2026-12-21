@@ -127,3 +127,37 @@ test('3D documentary covers keep both title phrases, concept and editor instruct
   assert.match(other, /short, legible/);
   assert.doesNotMatch(other, /stylized 3D animation/);
 });
+
+test('serial Shorts repair generic teasers and speak the agreed answer exactly once before the finale', async t => {
+  const old = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = 'test-key';
+  t.after(() => { if (old === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = old; });
+  const settings = youtubeProductionSettings.parse({ kind: 'short', story: true, minutes: 2, topic: 'Budi menerima pesanan cabai', voice: 'achird' });
+  const brand = { ...BRAND_PRESETS.cafe_fnb, businessName: 'Studio', city: '', offerings: [] };
+  const outline = { title: 'Budi', description: 'Empat Kamis', chapters: ['Nota pertama', 'Pesanan tetap'] };
+  const answer = 'Budi mengumpulkan seratus kilo dari empat kali petik.';
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    const req = JSON.parse(String(init.body));
+    assert.equal(req.text.format.name, 'youtube_short_episode');
+    const brief = JSON.parse(req.input);
+    const final = brief.part === 2;
+    if (final) assert.equal(brief.opening, answer);
+    else assert.deepEqual(brief.nextSource, ['Empat kali petik']);
+    const closing = final ? 'Budi akhirnya memilih pesanan yang sanggup dipenuhi.' :
+      calls === 0 ? 'Apa selanjutnya?' : 'Berapa kali Budi harus memetik seratus kilo?';
+    calls++;
+    const scenes = Array.from({ length: 9 }, (_, i) => ({ title: 'Nota', supporting: 'Pesanan',
+      visual: 'Budi menghitung jumlah cabai di meja.', characterIds: [],
+      lines: [{ speakerId: 'narrator', text: 'kata '.repeat(19).trim() + (i === 8 ? ' ' + closing : '.') }] }));
+    const output = { scenes, nextOpening: final ? '' : answer };
+    return Response.json({ object: 'response', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(output) }] }] });
+  });
+  const a = await writeYouTubeBlock(settings, brand, outline, 0, null, 'test', { nextSource: ['Empat kali petik'] });
+  const b = await writeYouTubeBlock(settings, brand, outline, 1, a, 'test');
+  assert.equal(calls, 3);
+  assert.ok(a.scenes.at(-1)?.narration.endsWith('kilo?'));
+  assert.ok(b.scenes[0].narration.startsWith(answer));
+  assert.equal(b.scenes.map(s => s.narration).join(' ').split(answer).length, 2);
+  assert.equal(b.nextOpening, undefined);
+});

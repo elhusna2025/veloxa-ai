@@ -22,7 +22,7 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
   ]);
   server = http.createServer((req, res) => {
     if (req.url.startsWith('/fixture.js')) { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); return res.end(fs.readFileSync(output)); }
-    if (req.url.includes('name=final.mp4')) {
+    if (req.url.includes('name=final.mp4') || req.url.includes('name=part-')) {
       res.setHeader('Content-Type', 'video/mp4');
       return res.end(clip);
     }
@@ -41,7 +41,19 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
     const shorts = page.getByRole('region', { name: 'Shorts per bab' });
     await page.locator('summary').filter({ hasText: 'Shorts per bab' }).press('Enter');
     await shorts.getByText('0 dari 2 siap').waitFor();
-    const start = shorts.getByRole('button', { name: 'Buat semua Shorts' });
+    await shorts.getByRole('button', { name: 'Susun seri Shorts dengan AI' }).press('Enter');
+    const series = page.getByRole('region', { name: 'Seri Shorts' });
+    await series.getByRole('button', { name: /Part 2 · Panen pertama/ }).press('Enter');
+    assert.match(await series.locator('video').getAttribute('src'), /part-2\.mp4/);
+    assert.match(await series.getByText('Unduh Part 1').getAttribute('href'), /part-1\.mp4&download=1/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.getByTestId('youtube-new-video-preview').press('Enter');
+    await page.getByRole('spinbutton', { name: 'Jumlah Part' }).fill('3');
+    await page.getByText(/Pertanyaan di akhir setiap Part/).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.goto('http://127.0.0.1:8793/?state=clips');
+    await page.locator('summary').filter({ hasText: 'Shorts per bab' }).press('Enter');
+    const start = shorts.getByRole('button', { name: 'Potong semua bab' });
     await start.press('Enter');
     await shorts.getByRole('button', { name: 'Hentikan' }).press('Enter');
     await shorts.getByText(/Proses dihentikan/).waitFor();

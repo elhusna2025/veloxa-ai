@@ -41,7 +41,7 @@ function spokenContext(settings: YouTubeProductionSettings, brand: BrandProfile)
   const requestedBusiness = Boolean(brand.businessName?.trim() && settings.topic.toLowerCase().includes(brand.businessName.trim().toLowerCase()))
     || /\b(?:bisnis|usaha|produk|layanan|brand|perusahaan)\s+(?:kami|saya|kita)\b|\b(?:bisnis aktif|profil bisnis aktif)\b/iu.test(settings.topic);
   return {
-    topic: settings.topic, storyDirection: storyDirection(settings), kind: settings.kind, minutes: settings.minutes, delivery: settings.delivery,
+    topic: settings.topic, storyDirection: storyDirection(settings), kind: settings.kind, ...(settings.story ? { parts: settings.minutes } : { minutes: settings.minutes }), delivery: settings.delivery,
     cast: settings.characters.map(({ id, name, delivery }) => ({ id, name, delivery })),
     business: requestedBusiness ? { name: brand.businessName, description: brand.businessDescription, audience: brand.targetAudience, offerings: brand.offerings, tone: brand.brandTone, forbidden: brand.forbiddenWords } : undefined,
   };
@@ -70,7 +70,9 @@ async function structured<T>(name: string, schema: z.ZodType<T>, prompt: string,
 export async function planYouTubeVideo(settings: YouTubeProductionSettings, brand: BrandProfile, model = String(DEFAULT_CONTENT_MODELS.scriptModel)): Promise<YouTubeOutline> {
   const schema = z.object({ title: z.string().min(1).max(90), description: z.string().max(3000),
     chapters: z.array(z.string().min(8).max(180)).length(settings.minutes) }).strict();
-  return structured('youtube_outline', schema, JSON.stringify({ task: `Rancang video ${settings.minutes} menit. chapters berisi tepat ${settings.minutes} bagian satu menit yang membentuk satu alur sampai akhir. Untuk biografi dan sejarah usaha, tulis sinopsis alur utuh di description seperti deskripsi untuk penonton. Tulis judul bab singkat dan spesifik dalam bahasa naskah, cocok sebagai penanda waktu untuk penonton YouTube. Setiap bab mengubah keadaan tokoh dan menyiapkan bab berikutnya. Untuk fiksi pilih judul cerita, isi chapters dengan kejadian konkret, dan rancang akhir cerita sejak awal. Untuk edukasi atau tutorial pilih judul yang menjelaskan topik dan susun perkembangan pembahasan yang konkret.`, ...spokenContext(settings, brand) }), model, Math.max(1600, settings.minutes * 100), settings.language);
+  return structured('youtube_outline', schema, JSON.stringify({ task: settings.story
+    ? 'Rancang seri Shorts 75–90 detik per Part. Isi chapters dengan tepat satu judul spesifik per Part sesuai jumlah parts. Urutkan krisis, keputusan dan akibatnya secara kronologis. Setiap akibat membuka persoalan konkret berikutnya. Rencanakan penyelesaian di akhir. Ringkas alur lengkap di description.'
+    : `Rancang video ${settings.minutes} menit. chapters berisi tepat ${settings.minutes} bagian satu menit yang membentuk satu alur sampai akhir. Untuk biografi dan sejarah usaha, tulis sinopsis alur utuh di description seperti deskripsi untuk penonton. Tulis judul bab singkat dan spesifik dalam bahasa naskah, cocok sebagai penanda waktu untuk penonton YouTube. Setiap bab mengubah keadaan tokoh dan menyiapkan bab berikutnya. Untuk fiksi pilih judul cerita, isi chapters dengan kejadian konkret, dan rancang akhir cerita sejak awal. Untuk edukasi atau tutorial pilih judul yang menjelaskan topik dan susun perkembangan pembahasan yang konkret.`, ...spokenContext(settings, brand) }), model, Math.max(1600, settings.minutes * 100), settings.language);
 }
 // Keep the opening and payoff when repairing a chapter that missed its speaking budget.
 async function repairSpokenLength(lines: YouTubeScene['lines'], brief: object, model: string, language?: string) {
@@ -98,7 +100,59 @@ async function repairSpokenLength(lines: YouTubeScene['lines'], brief: object, m
   }), model, 2200, language);
   return [...passages.slice(0, start), ...fix.lines, ...passages.slice(end)];
 }
-export async function writeYouTubeBlock(settings: YouTubeProductionSettings, brand: BrandProfile, outline: YouTubeOutline, index: number, previous: YouTubeScriptBlock | null, model = String(DEFAULT_CONTENT_MODELS.scriptModel)): Promise<YouTubeScriptBlock> {
+
+export type EpisodeContext = { source?: string[]; nextSource?: string[]; motion?: boolean; firstOpening?: string };
+const episodeRules = [
+  'Tulis satu Short 75–90 detik dengan tempo normal, target 182 kata lisan (170–195). Narator membuka, menutup dan membawakan minimal 80% kata. Dialog singkat hanya pada momen emosional, gunakan narrator jika tidak ada pemeran.',
+  'Mulai langsung dengan tokoh, situasi dan taruhan yang jelas untuk penonton baru. Satu konflik, keputusan, konsekuensi dan satu pelajaran konkret yang terlihat dari tindakan. Untuk bisnis jelaskan mekanisme atau hitungannya. Hubungkan waktu dan tempat. Jaga angka, pelaku dan kronologi sumber.',
+  'Gunakan variasi aksi, ekspresi dan sudut kamera sesuai emosi narator. Adegan terakhir mengantar adegan pertama berikutnya lewat objek atau aksi yang sama. Jangan bacakan nomor Part, judul atau ajakan menonton.',
+].join(' ');
+
+async function writeEpisode(settings: YouTubeProductionSettings, brand: BrandProfile, outline: YouTubeOutline, index: number,
+  previous: YouTubeScriptBlock | null, model: string, context: EpisodeContext) {
+  const final = index + 1 === settings.minutes;
+  const opening = previous?.nextOpening;
+  if (index && !opening) throw new Error('Jawaban untuk Part sebelumnya belum tersedia.');
+  const scene = youtubeSceneSchema.omit({ narration: true });
+  const schema = z.object({
+    scenes: context.motion ? z.array(scene).length(context.source!.length) : z.array(scene).min(7).max(13),
+    nextOpening: z.string().trim().max(230),
+  }).strict();
+  const brief = {
+    ...spokenContext(settings, brand), outline, part: index + 1, direction: settings.direction,
+    previous: previous?.scenes.map(s => s.narration), previousVisual: previous?.scenes.at(-1)?.visual, ...context,
+    task: [episodeRules, 'Tulis ucapan di lines. Gunakan 8–11 adegan kecuali jika motion aktif, maka tulis tepat satu adegan per unsur source dalam urutan yang sama sesuai aksi film. Gunakan source sebagai sumber fakta utama.',
+      opening ? 'Kalimat jawaban opening sudah dikunci. Lanjutkan setelahnya tanpa mengulangnya. Anggarkan ' + (182 - opening.split(/\s+/u).length) + ' kata baru karena opening ditambahkan otomatis.' : 'Buka dengan pemantik spesifik.',
+      final ? 'Selesaikan konflik dan jawab janji pembuka dengan akibat yang nyata. Akhiri pernyataan tuntas. nextOpening kosong.'
+        : 'Akhiri lines dengan pertanyaan spesifik bertanda tanya yang terjawab oleh bab berikutnya. Isi nextOpening dengan jawaban langsung 1–2 kalimat lengkap yang menyebut tokoh dan mengingatkan situasi, berdasarkan nextSource atau bab berikutnya. Jawaban hanya untuk Part berikutnya.',
+    ].join(' '), opening,
+  };
+  let correction: object | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const draft = await structured('youtube_short_episode', schema, JSON.stringify({ ...brief, correction }), model, 7000, settings.language);
+    const first = draft.scenes[0].lines;
+    if (opening) {
+      if (first[0].speakerId !== 'narrator') first.unshift({ speakerId: 'narrator', text: opening });
+      else if (!first[0].text.startsWith(opening)) first[0].text = opening + ' ' + first[0].text;
+    }
+    const scenes = draft.scenes.map(s => ({ ...s, narration: s.lines.map(l => l.text).join(' ') }));
+    try {
+      if (!final && (draft.nextOpening.length < 25 || !/[.!…]$/u.test(draft.nextOpening) || scenes.at(-1)!.narration.includes(draft.nextOpening)))
+        throw new Error('Pisahkan pertanyaan dan jawaban lengkap untuk Part berikutnya.');
+      const block = { ...validateScriptBlock({ scenes }, false, { index, total: settings.minutes }), index,
+        chapter: outline.chapters[index], ...(!final ? { nextOpening: draft.nextOpening } : {}) };
+      validateCast(block, settings);
+      return block;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      correction = { previousDraft: draft, repair: (error as Error).message };
+    }
+  }
+  throw new Error('Naskah seri belum lengkap.');
+}
+
+export async function writeYouTubeBlock(settings: YouTubeProductionSettings, brand: BrandProfile, outline: YouTubeOutline, index: number, previous: YouTubeScriptBlock | null, model = String(DEFAULT_CONTENT_MODELS.scriptModel), context: EpisodeContext = {}): Promise<YouTubeScriptBlock> {
+  if (settings.story) return writeEpisode(settings, brand, outline, index, previous, model, context);
   const brief = {
     task: 'Tulis narasi dan dialog final yang dapat dipahami sebagai cerita audio. Target 115 kata lisan dalam bab ini (105–125). Untuk biografi, ikuti keadaan tokoh, kendala nyata, keputusan dan akibatnya sampai pertanyaan awal terjawab. Jembatani pergantian waktu dan lokasi. Tiap kalimat harus menambah pemahaman. Hindari menerangkan gerakan sepele, benda di layar atau aktivitas latar untuk mengisi waktu. Untuk tutorial pertahankan tindakan yang memang perlu dilakukan penonton. Untuk fiksi jaga alur peristiwa, dialog dan akhir sesuai genre. Setiap baris memuat ucapan satu pembicara, tanpa arahan panggung. Gunakan narrator atau ID pemeran yang diberikan. Hanya tulis kata yang perlu didengar.',
     ...spokenContext(settings, brand),
@@ -144,7 +198,7 @@ export async function suggestYouTubeScriptRevision(settings: YouTubeProductionSe
   scenes: YouTubeScene[], note: string, model: string) {
   const schema = z.object({ scenes: z.array(youtubeSceneSchema.omit({ narration: true })).min(1) });
   const brief = {
-    task: 'Kembalikan SEMUA adegan dari menit ini, termasuk adegan yang tidak berubah. Untuk permintaan memperbaiki pembuka, sunting hanya bagian pembuka lalu salin bagian selanjutnya dengan utuh. Bila tidak ada pemeran terdaftar, semua lines memakai narrator dan semua characterIds kosong. Sunting hanya menit terpilih sesuai catatan. Gunakan naskah editor sebagai dasar, pertahankan fakta, gaya bicara, kesinambungan bab dan pemeran. Ubah arahan visual bila isi baru memerlukannya. Targetkan 115 kata lisan dalam lines untuk seluruh menit (105–125).',
+    task: settings.story ? episodeRules + ' Sunting Part terpilih sesuai catatan, pertahankan jawaban pembuka, pertanyaan penghubung atau penutup final dan jumlah adegan.' : 'Kembalikan SEMUA adegan dari menit ini, termasuk adegan yang tidak berubah. Untuk permintaan memperbaiki pembuka, sunting hanya bagian pembuka lalu salin bagian selanjutnya dengan utuh. Bila tidak ada pemeran terdaftar, semua lines memakai narrator dan semua characterIds kosong. Sunting hanya menit terpilih sesuai catatan. Gunakan naskah editor sebagai dasar, pertahankan fakta, gaya bicara, kesinambungan bab dan pemeran. Ubah arahan visual bila isi baru memerlukannya. Targetkan 115 kata lisan dalam lines untuk seluruh menit (105–125).',
     topic: settings.topic, storyDirection: storyDirection(settings), delivery: settings.delivery, cast: settings.characters.map(({ id, name }) => ({ id, name })),
     outline, minute: index + 1, scenes, note,
   };
@@ -153,12 +207,12 @@ export async function suggestYouTubeScriptRevision(settings: YouTubeProductionSe
     const result = await structured('youtube_script_revision', schema, JSON.stringify({ ...brief, correction }), model, 6000, settings.language);
     const revised = result.scenes.map(scene => ({ ...scene, narration: scene.lines.map(line => line.text).join(' ') }));
     try {
-      const block = { ...validateScriptBlock({ scenes: revised }), index, chapter: outline.chapters[index] };
+      const block = { ...validateScriptBlock({ scenes: revised }, false, settings.story ? { index, total: settings.minutes } : undefined), index, chapter: outline.chapters[index] };
       validateCast(block, settings);
       return block;
     } catch (failure) {
       const words = revised.map(scene => scene.narration).join(' ').trim().split(/\s+/u).length;
-      correction = { previous: revised, instruction: `Perbaiki usulan sebelumnya. ${(failure as Error).message}. Jumlah saat ini ${words} kata. Target 115. Pertahankan adegan dan pembicara dari naskah editor.` };
+      correction = { previous: revised, instruction: `Perbaiki usulan sebelumnya. ${(failure as Error).message}. Jumlah saat ini ${words} kata. Target ${settings.story ? 182 : 115}. Pertahankan adegan dan pembicara dari naskah editor.` };
     }
   }
   throw new ApiError(422, 'Usulan AI belum sesuai durasi atau pemeran. Perjelas catatan lalu coba kembali.');

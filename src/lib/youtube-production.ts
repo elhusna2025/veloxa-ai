@@ -27,6 +27,8 @@ export const youtubeGenreLabels: Record<YouTubeStoryGenre, string> = {
 };
 export const youtubeProductionSettings = z.object({
   kind: z.enum(['short', 'video']),
+  // Block count is one per episode for story Shorts, one per minute otherwise.
+  story: z.literal(true).optional(),
   minutes: z.number().int().min(1).max(120),
   topic: z.string().trim().min(8).max(4000),
   language: z.enum(youtubeLanguages).optional(),
@@ -35,7 +37,7 @@ export const youtubeProductionSettings = z.object({
   voice: youtubeVoiceSchema,
   delivery: z.string().trim().max(800).default(''),
   characters: z.array(youtubeCharacterSchema).max(5).default([]),
-}).strict().refine(value => value.kind !== 'short' || value.minutes === 1, 'Shorts memakai durasi satu menit.');
+}).strict().refine(value => value.story ? value.kind === 'short' && value.minutes <= 80 : value.kind !== 'short' || value.minutes === 1, 'Jumlah bagian Shorts tidak valid.');
 
 export type YouTubeProductionSettings = z.infer<typeof youtubeProductionSettings>;
 /** At 25 fps. Only an explicit factual genre may introduce a film as a true story. */
@@ -57,13 +59,15 @@ export const youtubeSceneSchema = z.object({
 }).strict();
 export const youtubeBlockSchema = z.object({ scenes: z.array(youtubeSceneSchema).min(1) }).strict();
 export type YouTubeScene = z.infer<typeof youtubeSceneSchema>;
-export type YouTubeScriptBlock = z.infer<typeof youtubeBlockSchema> & { index: number; chapter: string };
+export type YouTubeScriptBlock = z.infer<typeof youtubeBlockSchema> & { index: number; chapter: string; nextOpening?: string };
 export type YouTubeOutline = { title: string; description: string; chapters: string[] };
 export type YouTubeProductionState = 'planning' | 'scripting' | 'script_review' | 'characters' | 'character_review' | 'producing' | 'ready' | 'cancelled' | 'attention';
 export type YouTubeUsageSummary = { partial: boolean; stages: Partial<Record<'script' | 'images' | 'voice', {
   calls: number; usd: number; unpriced: number; input: number; output: number; characters: number;
 }>> };
 export type YouTubeProduction = {
+  episodeSeconds?: number[];
+  reusedMotion?: boolean;
   filmStyle?: import('./dawnwritten-story').FilmStyle;
   filmPlan?: import('./dawnwritten-story').FilmPlan;
   shortFilm?: {
@@ -92,7 +96,7 @@ export function productionSummary(job: Pick<YouTubeProduction, 'id' | 'state' | 
   return {
     id: job.id, state: job.state, createdAt: job.createdAt,
     title: job.outline?.title || job.settings.topic, minutes: job.settings.minutes,
-    seconds: job.shortFilm?.seconds,
+    seconds: job.shortFilm?.seconds, ...(job.settings.story ? { parts: job.settings.minutes } : {}),
   };
 }
 export type ProductionSummary = ReturnType<typeof productionSummary>;
@@ -104,7 +108,7 @@ export function supportsDawnwrittenClips(settings: YouTubeProductionSettings, ch
 }
 export function visualMode(job: YouTubeProduction, channelId?: string | null) {
   if (job.documentary3d) return 'documentary';
-  if (job.animation3d) return 'animation';
+  if (job.animation3d || job.reusedMotion) return 'animation';
   if (job.state === 'script_review' && !job.shortFilm && !job.filmStyle) {
     if (job.animationAvailable) return 'attached';
     if (supportsDawnwrittenClips(job.settings, channelId)) return 'planned';
@@ -118,7 +122,7 @@ export function productionProgress(value: YouTubeProduction, channelId?: string 
   const scripts = bounded(value.blocks.length, value.settings.minutes);
   const procedural = mode === 'planned' || mode === 'documentary';
   const images = { id: 'images', label: mode === 'images' ? 'Gambar adegan' : procedural ? 'Bidikan 3D' : 'Klip animasi 3D',
-    done: mode === 'attached' ? count : bounded(p?.images, count), total: count };
+    done: mode === 'attached' || value.reusedMotion ? count : bounded(p?.images, count), total: count };
   if (procedural) {
     images.done = images.total = 0;
     let offset = 0;
@@ -132,27 +136,28 @@ export function productionProgress(value: YouTubeProduction, channelId?: string 
     }
   }
   const audio = { id: 'audio', label: 'Narasi & dialog', done: bounded(p?.audio, value.settings.minutes), total: value.settings.minutes };
+  const files = value.settings.story ? value.settings.minutes : 1;
   const rows = [
     { id: 'script', label: 'Naskah', done: scripts + (value.outline ? 1 : 0), total: value.settings.minutes + 1 },
     ...(value.settings.characters.length ? [{ id: 'characters', label: 'Karakter & contoh suara', done: bounded(p?.characters ?? value.portraits?.length, value.settings.characters.length), total: value.settings.characters.length }] : []),
     ...(value.timedLongForm || procedural ? [audio, images] : [images, audio]),
-    { id: 'render', label: 'Video akhir', done: bounded(p?.rendered ?? value.completedScenes, count) + (value.state === 'ready' ? 1 : 0), total: count + 1 },
+    { id: 'render', label: 'Video akhir', done: bounded(p?.rendered ?? value.completedScenes, count) + (value.state === 'ready' ? files : value.episodeSeconds?.length ?? 0), total: count + files },
   ];
   // A completed production confirms all stages, including records predating detailed counters.
   if (value.state === 'ready') rows.forEach(row => { row.done = row.total; });
   const first = rows.findIndex(row => row.done < row.total);
   const steps: ProductionProgressStep[] = rows.map((row, index) => ({ ...row, status: row.total > 0 && row.done === row.total ? 'complete' : index === first ? 'current' : 'waiting' }));
   const phase = first < 0 ? 'complete' : rows[first].id;
-  let detail = phase === 'script' ? value.outline ? `Menulis naskah menit ${Math.min(scripts + 1, value.settings.minutes)} dari ${value.settings.minutes}` : 'Menyusun alur dan kerangka video'
+  let detail = phase === 'script' ? value.outline ? `Menulis naskah ${value.settings.story ? 'Part' : 'menit'} ${Math.min(scripts + 1, value.settings.minutes)} dari ${value.settings.minutes}` : 'Menyusun alur dan kerangka video'
     : phase === 'characters' ? `Membuat acuan karakter dan contoh suara ${Math.min((p?.characters ?? 0) + 1, value.settings.characters.length)} dari ${value.settings.characters.length}`
     : phase === 'images' && procedural && value.shotReview && (!value.shotReview.total || value.shotReview.checked < value.shotReview.total)
       ? `Memeriksa kemiripan visual · ${value.shotReview.checked} dari ${images.total} bidikan`
     : phase === 'images' && procedural ? `Merender bidikan 3D · ${images.done} dari ${images.total} selesai`
     : phase === 'images' && mode !== 'images' ? 'Menunggu kelengkapan klip animasi 3D.'
     : phase === 'images' ? p ? `Membuat gambar adegan ${Math.min(p.images + 1, count)} dari ${count}` : 'Menyiapkan gambar dan suara'
-    : phase === 'audio' ? `Membuat suara untuk menit ${Math.min((p?.audio ?? 0) + 1, value.settings.minutes)} dari ${value.settings.minutes}`
-    : phase === 'render' ? (p?.rendered ?? value.completedScenes) >= count ? 'Menggabungkan adegan menjadi video akhir' : `Merender adegan ${Math.min((p?.rendered ?? value.completedScenes) + 1, count)} dari ${count}` : 'Video selesai dan siap diputar';
-  if (value.state === 'script_review') detail = mode === 'planned'
+    : phase === 'audio' ? `Membuat suara untuk ${value.settings.story ? 'Part' : 'menit'} ${Math.min((p?.audio ?? 0) + 1, value.settings.minutes)} dari ${value.settings.minutes}`
+    : phase === 'render' ? (p?.rendered ?? value.completedScenes) >= count ? files > 1 ? 'Menggabungkan Part ' + ((value.episodeSeconds?.length ?? 0) + 1) + ' dari ' + files : 'Menggabungkan adegan menjadi video akhir' : `Merender adegan ${Math.min((p?.rendered ?? value.completedScenes) + 1, count)} dari ${count}` : 'Video selesai dan siap diputar';
+  if (value.state === 'script_review') detail = value.settings.story ? 'Tinjau narasi, urutan, dan akhir setiap Part sebelum membuat media.' : mode === 'planned'
     ? 'Tinjau rencana visual 3D. Jumlah bidikan akan disesuaikan dengan durasi narasi.'
     : mode === 'attached' ? 'Klip 3D sudah terpasang. Tinjau klip sebelum memulai produksi dengan narasi.'
     : 'Naskah selesai. Menunggu tinjauan Anda sebelum membuat media.';
@@ -161,8 +166,8 @@ export function productionProgress(value: YouTubeProduction, channelId?: string 
   return { mode, steps, phase, detail, done: rows.reduce((sum, row) => sum + row.done, 0), total: rows.reduce((sum, row) => sum + row.total, 0) };
 }
 export function productionResources(settings: YouTubeProductionSettings) {
-  return { minutes: settings.minutes, blocks: settings.minutes,
-    minWords: settings.minutes * 105, maxWords: settings.minutes * 125,
+  return { minutes: settings.story ? Math.ceil(settings.minutes * 1.5) : settings.minutes, blocks: settings.minutes,
+    minWords: settings.minutes * (settings.story ? 170 : 105), maxWords: settings.minutes * (settings.story ? 195 : 125),
     width: settings.kind === 'short' ? 720 : 1280, height: settings.kind === 'short' ? 1280 : 720 };
 }
 /** Resolve a global scene across minute blocks with different scene counts. */
@@ -233,10 +238,20 @@ export function segmentYouTubeNarration(block: YouTubeScriptBlock): YouTubeScrip
     });
   }) };
 }
-export function validateScriptBlock(value: unknown, imported = false): z.infer<typeof youtubeBlockSchema> {
+export function validateScriptBlock(value: unknown, imported = false, story?: { index: number; total: number }): z.infer<typeof youtubeBlockSchema> {
   const block = youtubeBlockSchema.parse(value);
   const words = scriptWords(block.scenes);
-  if (!imported && (words < 105 || words > 125)) throw new Error('Setiap menit membutuhkan 105–125 kata narasi.');
+  if (story) {
+    if (words < 170 || words > 195) throw new Error('Part ini berisi ' + words + ' kata. Gunakan 170–195 kata.');
+    const lines = block.scenes.flatMap(scene => scene.lines);
+    const spoken = lines.filter(line => line.speakerId === 'narrator').reduce((n, l) => n + l.text.split(/\s+/u).length, 0);
+    if (spoken < words * .8 || lines[0].speakerId !== 'narrator' || lines.at(-1)?.speakerId !== 'narrator')
+      throw new Error('Narator harus membuka, menutup, dan membawakan minimal 80% kata.');
+    const end = lines.at(-1)!.text;
+    if (story.index + 1 < story.total ? !end.endsWith('?') || /(?:part|bagian|episode)\s*(?:berikut|selanjut|\d)|what happens next|apa (?:yang terjadi )?selanjutnya/iu.test(end)
+      : !/[.!…]$/u.test(end))
+      throw new Error('Akhiri dengan pertanyaan spesifik tentang kejadian berikutnya. Part terakhir harus tuntas.');
+  } else if (!imported && (words < 105 || words > 125)) throw new Error('Setiap menit membutuhkan 105–125 kata narasi.');
   for (const scene of block.scenes) {
     if (!imported && scene.narration.length < 20) throw new Error('Narasi adegan terlalu singkat.');
     if (scene.lines.map(line => line.text).join(' ').replace(/\s+/gu, ' ').trim() !== scene.narration.replace(/\s+/gu, ' ').trim()) throw new Error('Dialog dan narasi adegan harus sama.');
