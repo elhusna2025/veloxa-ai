@@ -115,3 +115,11 @@ Untuk mengecek gambar saja tambahkan `--preview` saat render. Gunakan direktori 
 - `acting.py` menghitung siku dari bahu dan pergelangan. Saat bungkusan bergeser, kedua tangan dan kotak mengikuti kurva waktu yang sama.
 - `underscore.py` memakai waktu emosi yang sama untuk mengatur dinamika, melodi cello sintetis, napas, dan denyut. Dengarkan transisi dari kursi kosong ke foto serta saat kenangan berakhir.
 - Untuk film baru, buat pemeran, gerakan dan komposisi musik sesuai alur cerita baru. Waktu akting dan nada di contoh ini khusus untuk cerita 59 detik tersebut. Pemeriksaan otomatis belum menilai kewajaran ekspresi atau kontak tangan dengan benda.
+
+### Gerak jalan pada storyboard 3D
+
+Gunakan `locomotion.walk(waktu_detik * siklus_per_detik, leg_length=panjang_kaki, stride=jarak_satu_siklus)` untuk memperoleh posisi panggul, pinggul, lutut, dan pergelangan kaki dalam satuan adegan. Satu siklus mencakup dua langkah. Nilai `stride` adalah jarak antara dua pijakan kaki yang sama dan maksimal 1,3 kali panjang kaki.
+
+Sumbu Y mengarah ke atas, sumbu Z mengarah ke depan, dan Y nol berada pada tinggi pergelangan kaki saat menapak. Tambahkan tinggi sepatu ketika menempatkan karakter. Posisi hasil sudah memuat perpindahan ke depan. Jika jalur karakter sudah menentukan posisi panggul, kurangi `pose.pelvis[2]` dari koordinat Z semua sendi sebelum menerapkan rotasi dan translasi jalur. Gunakan `leg.planted` untuk mendeteksi kontak dan perubahan dari melayang ke menapak untuk memicu suara langkah.
+
+Jalankan `python3 -m unittest discover -s scripts/dawnwritten-3d -p 'test_locomotion.py'` untuk memeriksa panjang tulang, pijakan, serta sambungan siklus.
