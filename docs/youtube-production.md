@@ -46,3 +46,11 @@ Studio menandai nomor bidikan yang masih mirip. Metode ini menguji komposisi di 
 ### Aset pemeran dan kamera dokumenter
 
 Untuk memperbarui geometri wajah, ikuti `scripts/dawnwritten-3d/portraits/README.md`. Untuk membangun ulang modul raster CPU, jalankan `sh scripts/dawnwritten-3d/raster/build.sh` dari akar proyek. Simpan kedua aset bersama kode sumber di Git supaya pekerja tidak perlu mengunduh model atau memasang kompiler saat produksi. Uji pemilihan bidikan dan hasil video H.264 dengan `node --import tsx --test src/lib/server/documentary-direction.test.ts`.
+
+### Shorts per bab
+
+Buka produksi video panjang yang selesai di YouTube Studio. Di **Tinjau video akhir**, buka **Shorts per bab**, lalu pilih satu klip atau **Buat semua Shorts**. Jika proses dihentikan, **Lanjutkan sisa klip** melewati hasil yang sudah siap selama tab dan produksi yang sama tetap terbuka. Tinjau dan unduh setiap MP4 sebelum berpindah. Klip tetap lokal dan tidak masuk antrean publikasi.
+
+Ekspor menggunakan MP4 privat dari bisnis aktif. Batas klip mengikuti rekaman 25 fps, melewati kartu pembuka dan penutup. Judul bab yang berurutan dan sama digabung. Bab lebih dari 179 detik dibagi di batas adegan. Fitur memerlukan durasi lengkap tiap adegan dan peramban dengan dukungan enkode H.264 dan AAC. Gunakan Chrome desktop untuk pemrosesan banyak klip.
+
+Gambar asli dipertahankan utuh dalam bingkai vertikal 720 × 1280 dengan judul dan teks narasi. Waktu teks diperkirakan dari panjang frasa di setiap adegan. Tinjau bila gambar sumber sudah berisi teks. Ekspor mempertahankan suara asli. Untuk cuplikan yang perlu pengantar sendiri, naskah, rekaman, dan kamera perlu disiapkan terpisah.

@@ -16,8 +16,16 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
   const css = (await require('postcss')([require('tailwindcss')]).process(
     fs.readFileSync('src/app/globals.css', 'utf8'), { from: 'src/app/globals.css' },
   )).css;
+  const clip = require('node:child_process').execFileSync(require('@ffmpeg-installer/ffmpeg').path, [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=5', '-f', 'lavfi', '-i', 'sine=duration=5',
+    '-c:v', 'libx264', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1',
+  ]);
   server = http.createServer((req, res) => {
     if (req.url.startsWith('/fixture.js')) { res.setHeader('Content-Type', 'text/javascript; charset=utf-8'); return res.end(fs.readFileSync(output)); }
+    if (req.url.includes('name=final.mp4')) {
+      res.setHeader('Content-Type', 'video/mp4');
+      return res.end(clip);
+    }
     if (req.url.startsWith('/api/')) { res.setHeader('Content-Type', 'image/svg+xml'); return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#eae4ef"/><circle cx="200" cy="160" r="70" fill="#ad87a2"/><text x="100" y="310" font-size="28">Acuan simulasi</text></svg>'); }
     res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`);
   });
@@ -29,6 +37,33 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
     page = await browser.newPage({ viewport: { width, height: 1000 } });
     page.setDefaultTimeout(10000);
     page.on('pageerror', error => errors.push(error.message));
+    await page.goto('http://127.0.0.1:8793/?state=clips');
+    const shorts = page.getByRole('region', { name: 'Shorts per bab' });
+    await page.locator('summary').filter({ hasText: 'Shorts per bab' }).press('Enter');
+    await shorts.getByText('0 dari 2 siap').waitFor();
+    const start = shorts.getByRole('button', { name: 'Buat semua Shorts' });
+    await start.press('Enter');
+    await shorts.getByRole('button', { name: 'Hentikan' }).press('Enter');
+    await shorts.getByText(/Proses dihentikan/).waitFor();
+    await shorts.getByRole('button', { name: 'Buat klip 1' }).press('Enter');
+    await shorts.getByText('1 dari 2 siap').waitFor({ timeout: 30000 });
+    await shorts.getByRole('button', { name: 'Lanjutkan sisa klip' }).click();
+    await shorts.getByText('2 dari 2 siap').waitFor({ timeout: 30000 });
+    await shorts.getByRole('button', { name: 'Tinjau 2' }).press('Enter');
+    await page.waitForFunction(() => document.querySelector('video[aria-label="Pratinjau klip 2"]')?.readyState >= 1);
+    const info = await shorts.locator('video').evaluate(v => [v.videoWidth, v.videoHeight, v.duration]);
+    assert.deepEqual(info.slice(0, 2), [720, 1280]);
+    assert.ok(Math.abs(info[2] - 2) < 0.15);
+    assert.equal(await shorts.locator('a[download]').count(), 2);
+    const [download] = await Promise.all([page.waitForEvent('download'), shorts.getByText('Unduh 2').click()]);
+    assert.equal(download.suggestedFilename(), '02 - Panen pertama.mp4');
+    const tracks = require('node:child_process').execFileSync(require('@ffmpeg-installer/ffmpeg').path, [
+      '-v', 'error', '-i', await download.path(), '-map', '0:a:0', '-map', '0:v:0', '-f', 'null', '-',
+    ]);
+    assert.equal(tracks.length, 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await shorts.screenshot({ path: `${artifacts}/shorts-${width}.png` });
+
     await page.goto('http://127.0.0.1:8793/?state=documentary');
     const progress3d = page.getByRole('region', { name: 'Progres produksi video' });
     await progress3d.getByText('0 / 8 bidikan').waitFor();
@@ -187,5 +222,5 @@ const watchdog = setTimeout(() => process.exit(124), 180_000);
   }
   assert.deepEqual(errors, []);
   fs.writeFileSync(`${artifacts}/results.json`, JSON.stringify({ passed: true, widths: [1440, 390], states: ['documentary', 'history', 'empty-five-characters', 'script_review', 'character_review', 'producing', 'retry', 'audio', 'merge', 'attention', 'cancelled', 'ready'], keyboard: 'Voice dropdown Down/Enter; five character maximum', externalWrites: false }, null, 2));
-  console.log('Production Studio: desktop, 390px, keyboard and final chapter copy passed.');
+  console.log('Production Studio: desktop, 390px, keyboard, vertical MP4 exports and final chapter copy passed.');
 })().catch(error => { console.error(error.stack); process.exitCode = 1; }).finally(async () => { await browser?.close(); server?.close(); clearTimeout(watchdog); });

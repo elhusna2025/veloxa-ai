@@ -84,6 +84,12 @@ export async function veloxaApi(path: string, init?: RequestInit) {
     return { production: item };
   }
   if (path.includes(item.id)) return { production: item };
+  if (state === 'clips') {
+    const names = ['Modal awal', 'Panen pertama'];
+    return { productions: [{ ...item, state: 'ready', settings: { ...item.settings, minutes: 2 },
+      openingFrames: 25, durationSeconds: 5, sceneFrames: [50, 50],
+      blocks: names.map((chapter, index) => ({ index, chapter, scenes: [{ ...item.blocks[0].scenes[0], narration: chapter }] })) }] };
+  }
   if (state === 'ready') {
     const headings = ['Bengkel keluarga', 'Kebakaran di pabrik', 'Membangun kembali'];
     return { productions: [{ ...item, settings: { ...item.settings, minutes: 3, genre: 'true_story' }, openingFrames: 150, durationSeconds: 148,
