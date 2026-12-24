@@ -5,6 +5,7 @@ import { buildVisualBusinessContext } from '../content-business-context';
 import { animatedReelsStyles, reelsMusicOptions, resolveReelsMusic } from '../reels-style';
 import { directReelsScene, planReelsObjects } from './reels-style';
 import { profileFingerprint } from '../profile-fingerprint';
+import { composeCarouselPhoto, prepareCarouselLayout } from './carousel-layout';
 import { carouselPlanSchema, validateCarouselPlan } from '../carousel-plan';
 import { resolveContentSource } from '../content-source';
 import sharp from 'sharp';
@@ -372,7 +373,16 @@ export async function createSocialContent(request: Request, dependencies: {
       } : {}),
     });
   }
-  if (!scheduledEditorial && input.format !== 'short_video') {
+  const studioCarousel = carousel && !scheduledEditorial;
+  let carouselLayouts: Awaited<ReturnType<typeof prepareCarouselLayout>>[] = [];
+  if (studioCarousel) {
+    try {
+      // Preserve the existing copy limits and reject overflow before an image request.
+      for (const params of visualPlan) await preflightSocialVisualText({ ...params, websiteUrl: brand.websiteUrl, originalAssets });
+      carouselLayouts = await Promise.all(visualPlan.map((params, index) => prepareCarouselLayout(params, index, originalAssets)));
+    } catch (error) { throw new GenerationStageError(error, 'compositing'); }
+  }
+  if (!scheduledEditorial && input.format === 'single_post') {
     try{for(const params of visualPlan)await preflightSocialVisualText({...params,websiteUrl:brand.websiteUrl,originalAssets});}catch(error){throw new GenerationStageError(error,'compositing');}
   }
   const scheduledImageParams = (params: typeof visualPlan[number]) => ({
@@ -526,7 +536,38 @@ export async function createSocialContent(request: Request, dependencies: {
       }
     }
 
-    const useEditorialArtwork = carousel || params.editorialSinglePost === true;
+    const carouselLayout = carouselLayouts[sceneIndex];
+    if (carouselLayout) {
+      const attempt = async (repair: boolean) => {
+        const remaining = 205_000 - (Date.now() - startedAt);
+        if (remaining < 20_000) throw new GenerationStageError(new ApiError(503,
+          'Pembuatan foto carousel belum selesai. Proses yang sama akan dilanjutkan.', 'carousel_photo_review_unavailable'), 'images');
+        const imageParams: SocialPostImageParams = {
+          ...params, sceneOnly: true, carouselPhotoLayout: carouselLayout.plan,
+          ...(repair ? { artworkRepairFeedback: { kind: 'layout', description: 'Simplify the reserved surfaces and keep the objects outside them.' } } : {}),
+        };
+        let photo: Buffer;
+        try { photo = await render(imageParams, { timeoutMs: Math.min(120_000, remaining) }); }
+        catch (error) {
+          throw new GenerationStageError(error instanceof ApiError ? error : new ApiError(502,
+            'Gambar carousel belum dapat dibuat. Silakan coba lagi.', 'carousel_image_unavailable'), 'images');
+        }
+        if (stage !== 'compositing') progress('compositing');
+        const frame = await composeCarouselPhoto(photo, carouselLayout);
+        await verify(frame.image, imageParams, frame.photo);
+        return frame.image;
+      };
+      try {
+        return await attempt(false);
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'carousel_photo_layout_unreadable' && Date.now() - startedAt < 155_000) {
+          try { return await attempt(true); }
+          catch (retryError) { throw retryError instanceof GenerationStageError ? retryError : new GenerationStageError(retryError, 'compositing'); }
+        }
+        throw error instanceof GenerationStageError ? error : new GenerationStageError(error, 'compositing');
+      }
+    }
+    const useEditorialArtwork = params.editorialSinglePost === true;
     const scene = await render({ ...params, sceneOnly: !useEditorialArtwork });
     if (stage !== 'compositing') progress('compositing');
     try {

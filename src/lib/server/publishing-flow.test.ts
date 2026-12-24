@@ -108,7 +108,7 @@ function fixture() {
     renderImage?: (params: SocialPostImageParams) => Promise<Buffer>;
     verifyArtwork?: NonNullable<Parameters<typeof createSocialContent>[1]>['verifyArtwork'];
   } = {}) => createSocialContent(new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ workspaceId: ref.id, businessId:options.businessId, selectedConnectionIds:options.selectedConnectionIds, referenceRoles:options.referenceRoles, expectedProfileFingerprint: await profileFingerprint(options.businessId&&options.businessId!=='primary'?database.values.get(`${ref.path}/business_contexts/${options.businessId}`)?.brand||JSON.parse(database.values.get(ref.path)!.snapshotJson).brand:JSON.parse(database.values.get(ref.path)!.snapshotJson).brand), topic: options.topic ?? 'Promo akhir pekan',sourceMode:options.sourceMode,offeringIds:options.offeringIds,contentIntent:options.contentIntent, format: options.format || 'single_post', ...(options.sourceAssetId ? { sourceAssetId: options.sourceAssetId } : {}), referenceAssetIds: options.referenceAssetIds, referenceInstruction: options.referenceInstruction, carouselPlan: options.carouselPlan }) }), {
-    authorize: authorize as never, storage: storage as never, onProgress: options.onProgress, source:options.source, verifyArtwork:options.verifyArtwork, verifyScript: async () => {},
+    authorize: authorize as never, storage: storage as never, onProgress: options.onProgress, source:options.source, verifyArtwork: options.verifyArtwork ?? (async () => {}), verifyScript: async () => {},
     generate: async input => {
       generateCalls++;
       if (options.generate) return options.generate(input);
@@ -1194,7 +1194,8 @@ test('reviewed carousel plan drives final copy and actual image attachments for 
  assert.deepEqual(draft.slides?.map(({headline,body,visualDirection})=>({headline,body,visualDirection})), reviewedSlides);
  assert.equal(seen.length, 5);
  for (const [index, input] of seen.entries()) {
-  assert.equal(input.sceneOnly, false);
+  assert.equal(input.sceneOnly, true);
+  assert.ok(input.carouselPhotoLayout);
   assert.equal(input.hasOriginalLogo, true);
   assert.equal(input.title, reviewedSlides[index].headline);
   assert.equal(input.hook, reviewedSlides[index].body);
@@ -1212,7 +1213,7 @@ test('protected originals stay out of AI scene requests and are composited into 
  for(const format of ['single_post','carousel'] as const){
   const f=fixture();const ids=await seedReferences(f,3);let calls=0;
   const roles={[ids[0]]:'visual',[ids[1]]:'screenshot',[ids[2]]:'logo'} as const;
-  const {draft}=await f.create({format,referenceAssetIds:ids,referenceRoles:roles,renderImage:async(input:any)=>{calls++;assert.equal(input.sceneOnly,false);assert.equal(input.hasOriginalLogo,true);assert.equal(input.hasOriginalScreenshot,true);assert.deepEqual(input.referenceImages,[f.blobs.get(`workspaces/${f.ref.id}/vault/${ids[0]}.jpg`)]);assert.deepEqual(input.sceneReferenceLabels,['Ref 1: Reference 1']);return sharp({create:{width:1080,height:1350,channels:3,background:'#102030'}}).jpeg().toBuffer();}});
+  const {draft}=await f.create({format,referenceAssetIds:ids,referenceRoles:roles,renderImage:async(input:any)=>{calls++;assert.equal(input.sceneOnly,format==='carousel');assert.equal(input.hasOriginalLogo,true);assert.equal(input.hasOriginalScreenshot,true);assert.deepEqual(input.referenceImages,[f.blobs.get(`workspaces/${f.ref.id}/vault/${ids[0]}.jpg`)]);assert.deepEqual(input.sceneReferenceLabels,['Ref 1: Reference 1']);return sharp({create:{width:1080,height:1350,channels:3,background:'#102030'}}).jpeg().toBuffer();}});
   assert.deepEqual(draft.referenceRoles,roles);assert.equal(calls,format==='carousel'?5:1);assert.deepEqual(draft.usedRealAssetIds,ids);
   const record=f.database.values.get(`${f.ref.path}/social_drafts/${draft.id}`)!;const paths=record.storagePaths||[record.storagePath];for(const path of paths){const meta=await sharp(f.blobs.get(path)!).metadata();assert.equal(meta.width,1080);assert.equal(meta.height,1350);}
  }
@@ -1399,10 +1400,16 @@ test('carousel generation renders and stores five ordered slides while consuming
   assert.deepEqual(rendered.map(item => item.title), Array.from({ length: 5 }, (_, index) => `Headline ${index + 1}`));
   assert.deepEqual(rendered.map(item => item.hook), Array.from({ length: 5 }, (_, index) => `Body ${index + 1}`));
   assert.deepEqual(rendered.slice(0, 4).map(item => item.cta), ['', '', '', '']);
-  assert.ok(rendered.every(item => item.sceneOnly === false));
+  assert.ok(rendered.every(item => item.sceneOnly));
+  assert.deepEqual(rendered.map(item => item.carouselPhotoLayout?.style), ['cover', 'detail', 'closeup', 'context', 'closing']);
   assert.ok(rendered.slice(0,4).every(item => item.website === undefined));
-  const expected = await sharp(providerArtwork).jpeg({quality:94}).toBuffer();
-  for(const path of record.storagePaths) assert.deepEqual(f.blobs.get(path),expected);
+  const saved = (record.storagePaths as string[]).map(path => f.blobs.get(path)!);
+  assert.equal(new Set(saved.map(bytes => bytes.toString('base64'))).size, 5);
+  for (const image of saved) {
+    const { width, height } = await sharp(image).metadata();
+    assert.deepEqual([width, height], [1080, 1350]);
+    assert.notDeepEqual(image, providerArtwork);
+  }
   assert.ok(result.draft.visualText?.every(text => !text.includes('Geser untuk lanjut')));
   assert.equal(rendered[4].cta, 'Simpan');
   assert.equal(result.draft.renderedSlides?.length, 5);
@@ -1500,6 +1507,32 @@ test('carousel image failure waits for every render and creates no authoritative
   assert.equal(rendered.length, 5);
   assert.equal(f.blobs.size, 0);
   assert.equal([...f.database.values.keys()].some(key => key.startsWith(`${f.ref.path}/social_drafts/`)), false);
+  assert.equal(f.generationCount(), 1);
+});
+
+test('Studio carousel repairs only the slide whose text covers the subject before saving', async () => {
+  const f = fixture();
+  const image = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#f1e7d7' } }).jpeg().toBuffer();
+  const repaired: string[] = [];
+  const checked: string[] = [];
+  const { draft } = await f.create({
+    format: 'carousel',
+    renderImage: async params => {
+      if (params.artworkRepairFeedback) repaired.push(params.title);
+      return image;
+    },
+    verifyArtwork: async (artwork, params, photo) => {
+      assert.equal(f.blobs.size, 0);
+      assert.ok(photo);
+      assert.notDeepEqual(artwork, photo);
+      if (params.title === 'Headline 3' && !params.artworkRepairFeedback)
+        throw new ApiError(422, 'Teks menutupi objek.', 'carousel_photo_layout_unreadable');
+      checked.push(params.title);
+    },
+  });
+  assert.deepEqual(repaired, ['Headline 3']);
+  assert.equal(new Set(checked).size, 5);
+  assert.equal(draft.renderedSlides?.length, 5);
   assert.equal(f.generationCount(), 1);
 });
 

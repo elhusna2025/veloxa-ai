@@ -124,6 +124,7 @@ Bisnis aktif ditampilkan dengan nama, identitas singkat, dan akun yang terkait. 
 
 ## Pratinjau dan status proses
 
+- Carousel Studio memakai lima komposisi editorial sesuai peran slide. Veloxa mengukur ruang teks pada foto, memeriksa kontras dan objek setelah perakitan, lalu memperbaiki foto slide yang gagal. Foto tetap memenuhi tiap slide.
 - Post tunggal menggunakan pratinjau besar dengan rasio utuh. Carousel dapat digeser dan memiliki panah, nomor slide, serta thumbnail. Reels memiliki video/audio controls.
 - Pratinjau Reels memutar MP4 akhir agar pengguna dapat menilai judul, kesesuaian teks pendukung dengan narasi, foto, gerak, dan penerapan palet DNA Visual. Gunakan [panduan desain konten](CONTENT_DESIGN_SYSTEM.md) untuk komposisi serta narasi. Di dialog **Tinjau sebelum terbit**, pengguna dapat menambah atau menyesuaikan centang akun sosial terhubung milik bisnis yang sama sebelum menerbitkan, sementara akun yang sudah terbit tetap terkunci.
 - Sediakan tindakan buka/unduh; jangan menampilkan thumbnail kecil sebagai satu-satunya cara meninjau hasil.

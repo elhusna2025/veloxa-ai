@@ -16,7 +16,7 @@ export interface VisualCompositionParams {
  carouselSlide?: boolean;
  originalAssets?: OriginalVisualAsset[];
 }
-interface Rect { left: number; top: number; width: number; height: number }
+export interface Rect { left: number; top: number; width: number; height: number }
 export const CAROUSEL_ARTWORK = {
  logo: {left: 64, top: 56, width: 168, height: 90},
  screenshot: {left: 500, top: 866, width: 520, height: 224},
@@ -32,7 +32,7 @@ export const scheduledReelsCopyAreas = (hasLogo: boolean) => ({
   website: { left: 70, top: 1472, width: 810, height: 116 },
 }) satisfies Record<string, Rect>;
 
-async function placeOriginalAsset(asset: OriginalVisualAsset, box: Rect, deviceFrame: boolean): Promise<OverlayOptions[]> {
+export async function placeOriginalAsset(asset: OriginalVisualAsset, box: Rect, deviceFrame: boolean): Promise<OverlayOptions[]> {
  const fitted = await sharp(asset.bytes,{limitInputPixels:30_000_000}).rotate().resize(box.width,box.height,{fit:'inside',withoutEnlargement:true}).png().toBuffer({resolveWithObject:true});
  const left = box.left + Math.floor((box.width - fitted.info.width) / 2);
  const top = box.top + Math.floor((box.height - fitted.info.height) / 2);
@@ -61,14 +61,14 @@ export function compositionLayout(vertical: boolean, screenshot: boolean) {
 function escapeMarkup(value: string) { return value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;'); }
 function invalid(): never {throw new ApiError(422,'Teks atau aset visual belum dapat ditata dengan jelas. Ringkas judul atau penjelasan, lalu coba lagi.','visual_composition_invalid');}
 async function fitText(text: string, width: number, height: number, max: number, min: number, color: string, style: {
-  font: string; file: string; wrap: 'word' | 'word-char'; gapRatio: number;
+  font: string; file: string; wrap: 'word' | 'word-char'; gapRatio: number; align?: 'left' | 'right' | 'center';
 }) {
   if (!text.trim()) return null;
   for (let size = max; size >= min; size -= 2) {
     const rendered = await sharp({ text: {
       text: `<span foreground="${color}">${escapeMarkup(text)}</span>`,
       font: `${style.font} ${size}`, fontfile: style.file, width, rgba: true,
-      wrap: style.wrap, spacing: Math.round(size * style.gapRatio),
+      wrap: style.wrap, align: style.align, spacing: Math.round(size * style.gapRatio),
     } }).png().toBuffer({ resolveWithObject: true });
     if (rendered.info.height <= height && rendered.info.width <= width) {
       return { data: rendered.data, fontSize: size, width: rendered.info.width, height: rendered.info.height };
@@ -77,10 +77,10 @@ async function fitText(text: string, width: number, height: number, max: number,
   throw new ApiError(422, 'Teks yang dibuat AI belum muat dengan ukuran yang nyaman dibaca. Coba buat ulang dengan pesan yang lebih singkat.', 'visual_composition_invalid');
 }
 
-export function fitCompositionText(text: string, width: number, height: number, max: number, min: number, color: string, bold = false) {
+export function fitCompositionText(text: string, width: number, height: number, max: number, min: number, color: string, bold = false, align?: 'left' | 'right' | 'center') {
   return fitText(text, width, height, max, min, color, {
     font: bold ? 'Noto Sans Bold' : 'Noto Sans', file: visualFontFile,
-    wrap: 'word-char', gapRatio: CONTENT_TYPOGRAPHY.lineGapRatio,
+    wrap: 'word-char', gapRatio: CONTENT_TYPOGRAPHY.lineGapRatio, align,
   });
 }
 
@@ -198,12 +198,12 @@ export async function prepareReelsCopyBatch(copies: ReelsCopy[], hasLogo: boolea
   }));
 }
 
-type Ink = readonly [number, number, number];
+export type Ink = readonly [number, number, number];
 const EDITORIAL_INK: Ink = [16, 36, 59];
 const WHITE: Ink = [255, 255, 255];
 const BLACK: Ink = [0, 0, 0];
 const DEFAULT_ACCENT: Ink = [32, 103, 164];
-const luminance = (r: number, g: number, b: number) =>
+export const luminance = (r: number, g: number, b: number) =>
   0.2126 * linearColor[r] + 0.7152 * linearColor[g] + 0.0722 * linearColor[b];
 
 function reelsPalette(colors: string[]) {
@@ -217,7 +217,7 @@ function darkBrandInk(palette: Ink[]) {
   return [...palette].sort((a, b) => luminance(...a) - luminance(...b))[0] ?? EDITORIAL_INK;
 }
 
-function glyphLayer(alpha: Buffer, width: number, height: number, left: number, top: number, ink: Ink): OverlayOptions {
+export function glyphLayer(alpha: Buffer, width: number, height: number, left: number, top: number, ink: Ink): OverlayOptions {
   const input = Buffer.allocUnsafe(alpha.length * 4);
   for (let index = 0; index < alpha.length; index++) {
     const offset = index * 4;
@@ -339,7 +339,7 @@ function photoRegion(pixels: Buffer, { left, top, width, height }: Rect) {
   return { darkest, brightest, texture: texture / Math.max(1, samples) };
 }
 
-function minimumContrast(ink: Ink, { darkest, brightest }: LuminanceRange) {
+export function minimumContrast(ink: Ink, { darkest, brightest }: LuminanceRange) {
   const value = luminance(...ink);
   if (value <= darkest) return (darkest + 0.05) / (value + 0.05);
   if (value >= brightest) return (value + 0.05) / (brightest + 0.05);

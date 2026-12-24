@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { DocumentReference } from 'firebase-admin/firestore';
 import { generateContentWithSavedAgent } from './content-agent';
 import { generateSocialPostImage } from './content-image';
+import { verifyScheduledArtwork } from './scheduled-artwork-review';
 import { adminBucket } from './firebase';
 import { ApiError } from './http';
 import type { SocialPostImageParams } from './content-image';
@@ -17,6 +18,16 @@ export function studioGenerationCheckpoint(
   providers: { generate?: typeof generateContentWithSavedAgent; renderImage?: typeof generateSocialPostImage } = {},
 ) {
   return {
+    verifyArtwork: (async (image, params, comparison, client) => {
+      const style = params.carouselPhotoLayout?.style;
+      if (!style) return verifyScheduledArtwork(image, params, comparison, client);
+      const field = 'verifiedCarousel_' + style;
+      const key = digest(image);
+      if ((await job.get()).data()?.[field] === key) return;
+      await assertLease();
+      await verifyScheduledArtwork(image, params, comparison, client);
+      await updateJob({ [field]: key });
+    }) as typeof verifyScheduledArtwork,
     studioArtworkRepair: {
       async load(index: number): Promise<SocialPostImageParams['artworkRepairFeedback']> {
         if (!Number.isInteger(index) || index < 0 || index > 3) throw new RangeError('Indeks adegan tidak valid.');
