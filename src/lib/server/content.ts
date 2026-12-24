@@ -559,7 +559,8 @@ export async function createSocialContent(request: Request, dependencies: {
         const frame = await composeCarouselPhoto(photo, carouselLayout);
         const verifyFrame = (candidate: typeof frame) => verify(candidate.image, {
           ...imageParams,
-          carouselPhotoLayout: { ...imageParams.carouselPhotoLayout!, copyBounds: candidate.copyBounds, logo: candidate.logoBounds },
+          carouselPhotoLayout: { ...imageParams.carouselPhotoLayout!, copyBounds: candidate.copyBounds,
+            brand: candidate.brandBounds, logo: candidate.logoBounds },
         }, candidate.photo);
         try {
           await verifyFrame(frame);
