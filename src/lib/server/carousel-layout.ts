@@ -214,8 +214,13 @@ function intersects(a: Rect, b: Rect) {
     && a.top < b.top + b.height && b.top < a.top + a.height;
 }
 
-export async function composeCarouselPhoto(source: Buffer, prepared: Awaited<ReturnType<typeof prepareCarouselLayout>>) {
+export async function composeCarouselPhoto(
+  source: Buffer,
+  prepared: Awaited<ReturnType<typeof prepareCarouselLayout>>,
+  moreClearance = false,
+) {
   const { candidates, logo, screen, masks, palette, plan } = prepared;
+  const clearance = moreClearance ? 64 : plan.copyClearance;
   const photo = await sharp(source, { limitInputPixels: 30_000_000 }).rotate().resize(width, height, { fit: 'cover' }).jpeg({ quality: 94 }).toBuffer();
   const pixels = await sharp(photo).resize(columns, rows, { fit: 'fill' }).toColourspace('srgb').removeAlpha().raw().toBuffer();
   const branded = palette.find(color => /^#[a-f\d]{6}$/i.test(color));
@@ -228,7 +233,7 @@ export async function composeCarouselPhoto(source: Buffer, prepared: Awaited<Ret
   const { brand, brandBoxes } = prepared;
   const inksAt = (box: Rect) => {
     const region = samples(pixels, box);
-    const surround = samples(pixels, padded(box), .10);
+    const surround = samples(pixels, padded(box, clearance), moreClearance ? .03 : .10);
     const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5 && minimumContrast(ink, surround) >= 3);
     return { ink, region, surround };
   };
@@ -244,7 +249,7 @@ export async function composeCarouselPhoto(source: Buffer, prepared: Awaited<Ret
   let best: { layers: ReturnType<typeof glyphLayer>[]; logo?: Rect; score: number; copyBounds: Rect[] } | undefined;
   for (const candidate of candidates) {
     const boxes = candidate.copy.map(boxOf);
-    if (boxes.some(box => device && intersects(padded(box), device))) continue;
+    if (boxes.some(box => device && intersects(padded(box, clearance), device))) continue;
     const identity = brands.find(({ box }) => boxes.every(other => !intersects(box, padded(other, 12))));
     if (!identity) continue;
     const layers: ReturnType<typeof glyphLayer>[] = [];

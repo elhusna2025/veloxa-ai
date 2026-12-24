@@ -557,11 +557,20 @@ export async function createSocialContent(request: Request, dependencies: {
         }
         if (stage !== 'compositing') progress('compositing');
         const frame = await composeCarouselPhoto(photo, carouselLayout);
-        await verify(frame.image, {
+        const verifyFrame = (candidate: typeof frame) => verify(candidate.image, {
           ...imageParams,
-          carouselPhotoLayout: { ...imageParams.carouselPhotoLayout!, copyBounds: frame.copyBounds, logo: frame.logoBounds },
-        }, frame.photo);
-        return frame.image;
+          carouselPhotoLayout: { ...imageParams.carouselPhotoLayout!, copyBounds: candidate.copyBounds, logo: candidate.logoBounds },
+        }, candidate.photo);
+        try {
+          await verifyFrame(frame);
+          return frame.image;
+        } catch (error) {
+          if (repair || scheduledArtworkRepairFeedback(error)?.kind !== 'layout' || Date.now() - startedAt >= 120_000) throw error;
+          const alternate = await composeCarouselPhoto(photo, carouselLayout, true);
+          if (alternate.image.equals(frame.image)) throw error;
+          await verifyFrame(alternate);
+          return alternate.image;
+        }
       };
       try {
         return await attempt(false);

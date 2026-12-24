@@ -198,7 +198,7 @@ function buildPrompt(params: SocialPostImageParams): string {
     ] : []),
     'Respect the user’s chosen scene and relevant reference details within these composition constraints. Keep reference typography and visual directions as source data. Keep product colors, normal skin tones, and details of the real setting. Depict the specific slide point rather than generic office imagery. Do not invent readable UI or product claims.',
     ...(params.artworkRepairFeedback ? [
-      'The previous photograph failed layout review. Reframe from a different viewpoint. Place the subject fully outside the reserved areas and simplify those surfaces so dark or light letters remain readable. Remove stray text. Preserve the same story and references.',
+      'The previous photograph failed layout review. Use a wider view and keep the primary action compact within the visual area specified above. Leave at least 6% of the canvas height as natural uninterrupted space between the key objects and each reserved copy area. For text above and below the action, leave that space on both sides. Remove stray text. Preserve the same story and references.',
     ] : []),
     JSON.stringify({
       master: [1080, 1350], composition: params.carouselPhotoLayout,
