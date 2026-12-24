@@ -60,3 +60,15 @@ test('moves a brand label out of an occupied corner without sacrificing a usable
   assert.ok(after.every((byte, index) => Math.abs(byte - before[index]) < 20));
   assert.notDeepEqual(image, photo);
 });
+
+test('sets a short question in one line and assesses space around the final lettering', async () => {
+  const cover = await prepareCarouselLayout({ ...copy, title: 'Stok Sering Selisih?' }, 0, []);
+  const headline = cover.candidates[0].copy[0].text;
+  assert.ok(headline.height <= Math.ceil(headline.fontSize * 1.12));
+  assert.equal(cover.plan.copyClearance, 28);
+  const bareWall = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  const result = await composeCarouselPhoto(bareWall, cover);
+  assert.ok(result.copyBounds.every(box => box.left >= 72 && box.top >= 72));
+  assert.deepEqual(result.copyBounds.map(({ width, height }) => [width, height]).slice(0, 2),
+    cover.candidates[0].copy.map(block => [block.text.width, block.text.height]));
+});

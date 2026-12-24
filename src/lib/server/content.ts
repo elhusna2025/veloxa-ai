@@ -270,6 +270,7 @@ export async function createSocialContent(request: Request, dependencies: {
     }));
   }
   if (carouselPlan) {
+    draft.title = carouselPlan[0].headline;
     draft.slides = carouselPlan.map(({headline, body, visualDirection}, index) => ({
       headline, body, visualDirection, slideNumber: index + 1, badgeText: `${index + 1}/5`,
     }));
@@ -538,12 +539,14 @@ export async function createSocialContent(request: Request, dependencies: {
 
     const carouselLayout = carouselLayouts[sceneIndex];
     if (carouselLayout) {
+      const adjacentDirection = sceneIndex === 3 ? visualPlan[4].visualDirection
+        : sceneIndex === 4 ? visualPlan[3].visualDirection : undefined;
       const attempt = async (repair: boolean) => {
         const remaining = 205_000 - (Date.now() - startedAt);
         if (remaining < 20_000) throw new GenerationStageError(new ApiError(503,
           'Pembuatan foto carousel belum selesai. Proses yang sama akan dilanjutkan.', 'carousel_photo_review_unavailable'), 'images');
         const imageParams: SocialPostImageParams = {
-          ...params, sceneOnly: true, carouselPhotoLayout: carouselLayout.plan,
+          ...params, sceneOnly: true, carouselPhotoLayout: { ...carouselLayout.plan, adjacentDirection },
           ...(repair ? { artworkRepairFeedback: { kind: 'layout', description: 'Simplify the reserved surfaces and keep the objects outside them.' } } : {}),
         };
         let photo: Buffer;
@@ -554,7 +557,10 @@ export async function createSocialContent(request: Request, dependencies: {
         }
         if (stage !== 'compositing') progress('compositing');
         const frame = await composeCarouselPhoto(photo, carouselLayout);
-        await verify(frame.image, imageParams, frame.photo);
+        await verify(frame.image, {
+          ...imageParams,
+          carouselPhotoLayout: { ...imageParams.carouselPhotoLayout!, copyBounds: frame.copyBounds, logo: frame.logoBounds },
+        }, frame.photo);
         return frame.image;
       };
       try {

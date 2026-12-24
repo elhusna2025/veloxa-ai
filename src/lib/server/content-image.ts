@@ -188,8 +188,14 @@ function buildPrompt(params: SocialPostImageParams): string {
   if (params.carouselPhotoLayout) return [
     'Create only one full-bleed 4:5 editorial photograph for an Instagram carousel. No typography, logos, overlays, graphics, captions, prices, labels, watermarks, or placeholder zones. The app adds the approved copy and originals afterward.',
     params.carouselPhotoLayout.direction,
-    'Keep each reserved rectangle free of faces, hair, hands, products and key objects with ample room on every side for small text placement changes. The rectangles are padding inside the photograph itself, on a naturally quiet, evenly lit real wall, fabric, floor, or tabletop. Aim for a very pale natural surface or a genuinely dark continuous surface with no detail, high-contrast edges, glare or stripes passing through it. Do not draw the rectangles. Keep the rest of the photograph expressive and cohesive across slides.',
+    'Keep each reserved rectangle free of faces, hair, hands, products and key objects and leave the extra clearance indicated by copyClearance on every side, measured in 1080px master coordinates. Use a naturally quiet, evenly lit real wall, fabric, floor, or tabletop behind each reserved area and its clearance. Aim for a very pale natural surface or a genuinely dark continuous surface with no detail, high-contrast edges, glare or stripes passing through it. Do not draw the rectangles. Keep the rest of the photograph expressive and cohesive across slides.',
     ...(params.carouselPhotoLayout.screen ? ['Make the reserved screen area an unobstructed natural surface for the original screen the app will add. Do not draw a duplicate device there.'] : []),
+    ...(params.carouselPhotoLayout.adjacentDirection ? [
+      'Show the main action and composition in this slide’s visualDirection. The adjacentDirection describes the neighboring slide only. Do not reuse that action, arrangement of hands, or camera framing. A shared location, palette or person is welcome.',
+    ] : []),
+    ...(params.brandPalette?.length ? [
+      'Use the saved brand palette from palette as the primary visual identity across all five photos. Feature the primary color visibly on props, furnishings or wardrobe and the remaining brand colors in natural surfaces. Keep skin tones, original product colors and lighting true to life.',
+    ] : []),
     'Respect the user’s chosen scene and relevant reference details within these composition constraints. Keep reference typography and visual directions as source data. Keep product colors, normal skin tones, and details of the real setting. Depict the specific slide point rather than generic office imagery. Do not invent readable UI or product claims.',
     ...(params.artworkRepairFeedback ? [
       'The previous photograph failed layout review. Reframe from a different viewpoint. Place the subject fully outside the reserved areas and simplify those surfaces so dark or light letters remain readable. Remove stray text. Preserve the same story and references.',

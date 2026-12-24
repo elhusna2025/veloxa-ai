@@ -9,6 +9,7 @@ import { ApiError } from './http';
 const width = 1080;
 const height = 1350;
 const margin = 72;
+const copyClearance = 28;
 const sampleScale = 4;
 const columns = width / sampleScale;
 const rows = Math.ceil(height / sampleScale);
@@ -35,6 +36,8 @@ export type CarouselPhotoLayout = {
   style: typeof layouts[number]['name'];
   direction: string;
   copyBounds: Rect[];
+  copyClearance: number;
+  adjacentDirection?: string;
   logo?: Rect;
   screen?: Rect;
 };
@@ -57,6 +60,41 @@ function xPosition(align: Align, w: number, inset = margin) {
 
 function boxOf(block: Block): Rect {
   return { left: block.left, top: block.top, width: block.text.width, height: block.text.height };
+}
+
+/** Prefer one line on the cover, then two balanced lines at a readable size. */
+async function fitCarouselCover(title: string, lineWidth: number) {
+  const { min, max } = CONTENT_TYPOGRAPHY.feedTitle;
+  const words = title.trim().split(/\s+/u);
+  const fitLine = (text: string, size: number) =>
+    fitCompositionText(text, lineWidth, Math.ceil(size * 1.12), size, size, '#ffffff', true).catch(error => {
+      if (!(error instanceof ApiError) || error.code !== 'visual_composition_invalid') throw error;
+      return null;
+    });
+  for (let size = max; size >= min; size -= 4) {
+    const single = await fitLine(words.join(' '), size);
+    if (single) return single;
+  }
+  if (words.length >= 4) {
+    for (let size = max; size >= min; size -= 4) {
+      const splits = await Promise.all(Array.from({ length: words.length - 3 }, async (_, index) => {
+        const at = index + 2;
+        const lines = [words.slice(0, at).join(' '), words.slice(at).join(' ')];
+        const [left, right] = await Promise.all(lines.map(line => fitLine(line, size)));
+        return left && right ? { lines, imbalance: Math.abs(left.width - right.width) } : null;
+      }));
+      const best = splits.flatMap(split => split ? [split] : []).sort((a, b) => a.imbalance - b.imbalance)[0];
+      if (best) return fitCompositionText(best.lines.join('\n'), lineWidth, 285, size, size, '#ffffff', true);
+    }
+  }
+  return fitCompositionText(title, lineWidth, 285, max, min, '#ffffff', true);
+}
+
+function padded(box: Rect, padding = copyClearance): Rect {
+  const left = Math.max(0, box.left - padding);
+  const top = Math.max(0, box.top - padding);
+  return { left, top, width: Math.min(width, box.left + box.width + padding) - left,
+    height: Math.min(height, box.top + box.height + padding) - top };
 }
 
 export async function prepareCarouselLayout(copy: Copy, index: number, assets: OriginalVisualAsset[]) {
@@ -90,7 +128,7 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
   for (const [widthRank, factor] of [1, .87, .75].entries()) {
     const lineWidth = Math.round(maxWidth * factor);
     const fitCopy = () => Promise.all([
-      fit(copy.title, lineWidth, 285, type.feedTitle, true),
+      style.name === 'cover' ? fitCarouselCover(copy.title, lineWidth) : fit(copy.title, lineWidth, 285, type.feedTitle, true),
       fit(copy.hook, lineWidth, 218, type.body),
       fit(copy.cta, lineWidth, 100, type.cta, true),
       fit(copy.cta ? copy.website || '' : '', lineWidth, 64, type.website),
@@ -132,7 +170,7 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
   const sizes = candidates[0].copy.map(boxOf);
   const textBounds = style.position === 'split' ? sizes : [union(sizes)];
   const plan: CarouselPhotoLayout = {
-    style: style.name, direction: style.scene, copyBounds: textBounds, logo: logo ? brandBoxes[0] : undefined, screen: screenBox,
+    style: style.name, direction: style.scene, copyBounds: textBounds, copyClearance, logo: logo ? brandBoxes[0] : undefined, screen: screenBox,
   };
   const masks = new Map(await Promise.all(fitted.map(async block => [
     block, await sharp(block.data).extractChannel('alpha').raw().toBuffer(),
@@ -140,7 +178,7 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
   return { candidates, plan, logo, screen, masks, brand, brandBoxes, palette: copy.brandPalette ?? [] };
 }
 
-function samples(pixels: Buffer, box: Rect) {
+function samples(pixels: Buffer, box: Rect, tail = .02) {
   // Lightly filter at phone scale. A 2% tolerance avoids single-pixel JPEG artifacts.
   const histogram = new Uint32Array(101);
   let texture = 0;
@@ -168,7 +206,7 @@ function samples(pixels: Buffer, box: Rect) {
     }
     return 1;
   };
-  return { darkest: percentile(.02), brightest: percentile(.98), texture: texture / Math.max(1, count * 2) };
+  return { darkest: percentile(tail), brightest: percentile(1 - tail), texture: texture / Math.max(1, count * 2) };
 }
 
 function intersects(a: Rect, b: Rect) {
@@ -190,42 +228,43 @@ export async function composeCarouselPhoto(source: Buffer, prepared: Awaited<Ret
   const { brand, brandBoxes } = prepared;
   const inksAt = (box: Rect) => {
     const region = samples(pixels, box);
-    const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5);
-    return { ink, region };
+    const surround = samples(pixels, padded(box), .10);
+    const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5 && minimumContrast(ink, surround) >= 3);
+    return { ink, region, surround };
   };
   // The brand must be assessed independently. For example, the corner across
   // from a clean headline might contain products, even on a good photograph.
   const brands = brandBoxes.flatMap((box, index) => {
     if (device && intersects(box, device)) return [];
-    const { ink, region } = inksAt(box);
-    if (!ink || region.texture > .08) return [];
+    const { ink, region, surround } = inksAt(box);
+    if (!ink || region.texture > .08 || surround.texture > .09) return [];
     const score = Math.min(8, minimumContrast(ink, region)) * .08 - index * .14;
     return [{ box, ink, score }];
   });
-  let best: { layers: ReturnType<typeof glyphLayer>[]; logo?: Rect; score: number } | undefined;
+  let best: { layers: ReturnType<typeof glyphLayer>[]; logo?: Rect; score: number; copyBounds: Rect[] } | undefined;
   for (const candidate of candidates) {
     const boxes = candidate.copy.map(boxOf);
-    if (boxes.some(box => device && intersects(box, device))) continue;
-    const identity = brands.find(({ box }) => boxes.every(other => !intersects(box, other)));
+    if (boxes.some(box => device && intersects(padded(box), device))) continue;
+    const identity = brands.find(({ box }) => boxes.every(other => !intersects(box, padded(other, 12))));
     if (!identity) continue;
     const layers: ReturnType<typeof glyphLayer>[] = [];
     let score = identity.score - candidate.rank;
     for (const block of candidate.copy) {
-      const { ink, region } = inksAt(boxOf(block));
-      if (!ink || region.texture > .08) break;
-      score += Math.min(9, minimumContrast(ink, region)) / candidate.copy.length - region.texture * 6;
+      const { ink, region, surround } = inksAt(boxOf(block));
+      if (!ink || region.texture > .08 || surround.texture > .09) break;
+      score += Math.min(9, minimumContrast(ink, region)) / candidate.copy.length - (region.texture + surround.texture) * 4;
       layers.push(glyphLayer(masks.get(block.text)!, block.text.width, block.text.height, block.left, block.top, ink));
     }
     if (layers.length !== candidate.copy.length || best && score <= best.score) continue;
     if (brand) {
       layers.push(glyphLayer(masks.get(brand)!, brand.width, brand.height, identity.box.left, identity.box.top, identity.ink));
     }
-    best = { layers, logo: logo ? identity.box : undefined, score };
+    best = { layers, logo: logo ? identity.box : undefined, score, copyBounds: [...boxes, ...(brand ? [identity.box] : [])] };
   }
   if (!best) throw carouselLayoutRetryError();
   const assetLayers = [
     ...(logo && best.logo ? await placeOriginalAsset(logo, best.logo, false) : []),
     ...(screen && plan.screen ? await placeOriginalAsset(screen, plan.screen, true) : []),
   ];
-  return { image: await sharp(photo).composite([...best.layers, ...assetLayers]).jpeg({ quality: 94 }).toBuffer(), photo };
+  return { image: await sharp(photo).composite([...best.layers, ...assetLayers]).jpeg({ quality: 94 }).toBuffer(), photo, copyBounds: best.copyBounds, logoBounds: best.logo };
 }

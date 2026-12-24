@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import {REELS_SPEC,reelsWordCount,estimateReelsDuration} from '../reels-spec';
 import {createManagedAgentTransport,type ContentAgentCheckpoint} from './content-agent-transport';
-import type { CarouselPlan } from '../carousel-plan';
+import { CAROUSEL_EDITORIAL_INSTRUCTION, type CarouselPlan } from '../carousel-plan';
 import { CONTENT_COPY_INSTRUCTION } from '../content-typography';
 import { forbiddenContentMatches } from '../content-policy';
 import { cleanGeneratedSocialCopy, cleanReelsSceneVisualDirection, stripProfileAuditMetaNotes } from '../meta-copy-guard';
@@ -117,7 +117,7 @@ export function createContentAgentGenerator(client: AgentsClient, agentId: strin
         customTopic: params.customTopic,
         ...(params.carouselPlan ? { approvedSlides: params.carouselPlan.map(({ headline, body }) => ({ headline, body })) } : {}),
         extraInstructions: params.format === 'carousel'
-          ? 'Untuk format carousel, hasilkan tepat 5 slide dengan headline, body, dan visualDirection masing-masing.'
+          ? 'Untuk format carousel, hasilkan tepat 5 slide dengan headline, body, dan visualDirection masing-masing. ' + CAROUSEL_EDITORIAL_INSTRUCTION
           : params.format === 'short_video'
             ? `Untuk short_video Reels Instagram dan Facebook berdurasi ${REELS_SPEC.minDurationSeconds}–${REELS_SPEC.maxDurationSeconds} detik, hasilkan tepat ${REELS_SPEC.sceneCount} adegan. Total seluruh voiceover harus ${REELS_SPEC.minVoiceWords}–${REELS_SPEC.maxVoiceWords} kata Bahasa Indonesia; durasi mengikuti banyaknya pesan dan panjang naskah, tidak harus selalu 60 detik.  voiceover keempat adegan harus sudah memuat opening dan closing, tanpa narasi terpisah. Gunakan kalimat pendek yang nyaman diucapkan, ritme bervariasi, pembuka mengundang rasa ingin tahu dan penutup menenangkan. Tulis sebagai percakapan lisan yang luwes sesuai brandTone, bukan bahasa presentasi; pilih sapaan dan penghubung sehari-hari secukupnya, tanpa kalimat kaku atau nada iklan. Gaya bercerita hangat seperti berbagi tips kepada teman, bukan membaca pengumuman. Sertakan opening yang sama persis dengan voiceover adegan pertama dan closing yang sama persis dengan voiceover adegan terakhir; scenes berisi time, visual, voiceover, textOverlay.`
             : undefined,

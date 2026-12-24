@@ -1192,6 +1192,7 @@ test('reviewed carousel plan drives final copy and actual image attachments for 
   },
  });
  assert.deepEqual(draft.slides?.map(({headline,body,visualDirection})=>({headline,body,visualDirection})), reviewedSlides);
+ assert.equal(draft.title, reviewedSlides[0].headline);
  assert.equal(seen.length, 5);
  for (const [index, input] of seen.entries()) {
   assert.equal(input.sceneOnly, true);
@@ -1402,6 +1403,8 @@ test('carousel generation renders and stores five ordered slides while consuming
   assert.deepEqual(rendered.slice(0, 4).map(item => item.cta), ['', '', '', '']);
   assert.ok(rendered.every(item => item.sceneOnly));
   assert.deepEqual(rendered.map(item => item.carouselPhotoLayout?.style), ['cover', 'detail', 'closeup', 'context', 'closing']);
+  assert.equal(rendered[3].carouselPhotoLayout?.adjacentDirection, rendered[4].visualDirection);
+  assert.equal(rendered[4].carouselPhotoLayout?.adjacentDirection, rendered[3].visualDirection);
   assert.ok(rendered.slice(0,4).every(item => item.website === undefined));
   const saved = (record.storagePaths as string[]).map(path => f.blobs.get(path)!);
   assert.equal(new Set(saved.map(bytes => bytes.toString('base64'))).size, 5);

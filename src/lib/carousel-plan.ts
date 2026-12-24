@@ -2,6 +2,13 @@ import { z } from 'zod';
 import { MAX_CONTENT_REFERENCES } from './content-reference-options';
 import type { ContentReferenceRoles } from './content-reference-roles';
 
+export const CAROUSEL_EDITORIAL_INSTRUCTION = [
+  'Jika pengguna menentukan judul atau isi slide secara eksplisit, pertahankan teks itu persis.',
+  'Kalau judul sampul belum diberikan, buka dengan persoalan konkret yang dikenali pembaca atau manfaat spesifik. Usahakan 3–5 kata. Hindari judul umum seperti Kenali Layanan Kami dan pertanyaan sensasional yang tidak terjawab.',
+  'Setiap slide memperlihatkan tindakan atau bukti yang berbeda. Slide 4 memperlihatkan cara mengecek, membandingkan, atau membuktikan hasil. Slide 5 memperlihatkan langkah pertama yang bisa dilakukan berikutnya, lewat aksi dan objek fokus yang berbeda dari slide 4.',
+  'Isi penutup memberi tindakan konkret dan menambahkan detail yang belum disebut judul. Jaga warna DNA, identitas pelaku, dan nuansa seri sambil mengubah aksi dan framing.',
+].join(' ');
+
 export const CAROUSEL_SLIDE_COUNT = 5;
 export const carouselSlideLimits = { headline: 64, body: 125, visualDirection: 350 } as const;
 const slideCopy = z.object({
