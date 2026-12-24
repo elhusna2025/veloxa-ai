@@ -84,11 +84,11 @@ export function fitCompositionText(text: string, width: number, height: number, 
   });
 }
 
-/** The video studios share the same bundled Inter faces and measured typography. */
-export function fitVideoText(text: string, width: number, height: number, max: number, min: number, color: string, bold = false) {
+/** Editorial photo and video layouts share the bundled Inter faces. */
+export function fitVideoText(text: string, width: number, height: number, max: number, min: number, color: string, bold = false, align?: 'left' | 'right' | 'center') {
   return fitText(text, width, height, max, min, color, {
     font: bold ? 'Inter ExtraBold' : 'Inter Medium', file: bold ? reelsHeadlineFont : reelsLabelFont,
-    wrap: 'word', gapRatio: bold ? .09 : .24,
+    wrap: 'word', gapRatio: bold ? .09 : .24, align,
   });
 }
 

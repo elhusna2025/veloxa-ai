@@ -72,3 +72,21 @@ test('sets a short question in one line and assesses space around the final lett
   assert.deepEqual(result.copyBounds.map(({ width, height }) => [width, height]).slice(0, 2),
     cover.candidates[0].copy.map(block => [block.text.width, block.text.height]));
 });
+
+test('uses the rupiah result as the display headline above its unit and explanation', async () => {
+  const layout = await prepareCarouselLayout({
+    ...copy, title: 'Rp6.000 per potong', hook: 'Rp300.000 ÷ 50 potong siap jual.',
+    brandPalette: ['#0061AD', '#FFFFFF'],
+  }, 3, []);
+  const { copy: blocks, accent } = layout.candidates[0];
+  const [amount, unit, explanation] = blocks;
+  assert.ok(amount.text.fontSize >= unit.text.fontSize * 1.8);
+  assert.equal(amount.tone, 'display');
+  assert.equal(explanation.tone, 'support');
+  assert.ok(accent.top >= unit.top + unit.text.height);
+  assert.ok(accent.top + accent.height <= explanation.top);
+  const surface = await sharp({ create: { width: 1080, height: 1350, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  const frame = await composeCarouselPhoto(surface, layout);
+  assert.equal(frame.accentBounds.height, 7);
+  assert.equal(frame.copyBounds.length, 4);
+});

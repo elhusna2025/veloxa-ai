@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import { CONTENT_TYPOGRAPHY } from '../content-typography';
 import {
-  fitCompositionText, glyphLayer, luminance, minimumContrast, placeOriginalAsset,
+  fitVideoText, glyphLayer, luminance, minimumContrast, placeOriginalAsset,
   type Ink, type OriginalVisualAsset, type Rect, type VisualCompositionParams,
 } from './content-compositor';
 import { ApiError } from './http';
@@ -14,29 +14,30 @@ const sampleScale = 4;
 const columns = width / sampleScale;
 const rows = Math.ceil(height / sampleScale);
 type Align = 'left' | 'right' | 'center';
-type Text = NonNullable<Awaited<ReturnType<typeof fitCompositionText>>>;
+type Text = NonNullable<Awaited<ReturnType<typeof fitVideoText>>>;
 
 const layouts = [
-  { name: 'cover', align: 'left', position: 'upper', brand: 'bottom right',
+  { name: 'cover', align: 'left', position: 'upper', brand: 'bottom right', headlineMax: 104,
     scene: 'Lead with a strong subject in the lower-right. Leave the upper-left naturally quiet for an oversized cover headline.' },
-  { name: 'detail', align: 'right', position: 'middle', brand: 'top left',
+  { name: 'detail', align: 'right', position: 'middle', brand: 'top left', headlineMax: 90,
     scene: 'Move the main action, close-up or object to the far left. Leave a naturally quiet, uninterrupted wall or surface on the right.' },
-  { name: 'closeup', align: 'center', position: 'split', brand: 'top center',
+  { name: 'closeup', align: 'center', position: 'split', brand: 'top center', headlineMax: 96,
     scene: 'Frame the key object or action tightly in the central horizontal band, between 35% and 70% of image height. Keep natural quiet surfaces above and below. Any hands must stay in the middle band.' },
-  { name: 'context', align: 'left', position: 'lower', brand: 'bottom left',
+  { name: 'context', align: 'left', position: 'lower', brand: 'bottom left', headlineMax: 94,
     scene: 'Use a wider scene and place the subject and action toward the upper-right. Keep the lower-left as a naturally quiet continuous foreground for the headline and support.' },
-  { name: 'closing', align: 'center', position: 'lower', brand: 'bottom center',
+  { name: 'closing', align: 'center', position: 'lower', brand: 'bottom center', headlineMax: 88,
     scene: 'Place the subject high in the frame with a generous continuous foreground in the lower half. The foreground must fit a centered headline, supporting text, and the closing line.' },
 ] as const;
 
 type Copy = Pick<VisualCompositionParams, 'businessName' | 'title' | 'hook' | 'cta' | 'brandPalette'> & { website?: string };
-type Block = { text: Text; left: number; top: number };
-type Candidate = { copy: Block[]; rank: number };
+type Block = { text: Text; left: number; top: number; tone: 'display' | 'support' };
+type Candidate = { copy: Block[]; accent: Rect; rank: number };
 export type CarouselPhotoLayout = {
   style: typeof layouts[number]['name'];
   direction: string;
   copyBounds: Rect[];
   copyClearance: number;
+  accent?: Rect;
   adjacentDirection?: string;
   brand?: Rect;
   logo?: Rect;
@@ -64,11 +65,11 @@ function boxOf(block: Block): Rect {
 }
 
 /** Prefer one readable line, then two lines without a lone word at the end. */
-async function fitCarouselHeadline(title: string, lineWidth: number, align: Align) {
-  const { min, max } = CONTENT_TYPOGRAPHY.feedTitle;
+async function fitCarouselHeadline(title: string, lineWidth: number, align: Align, max: number) {
+  const { min } = CONTENT_TYPOGRAPHY.feedTitle;
   const words = title.trim().split(/\s+/u);
   const fitLine = (text: string, size: number) =>
-    fitCompositionText(text, lineWidth, Math.ceil(size * 1.12), size, size, '#ffffff', true).catch(error => {
+    fitVideoText(text, lineWidth, Math.ceil(size * 1.12), size, size, '#ffffff', true).catch(error => {
       if (!(error instanceof ApiError) || error.code !== 'visual_composition_invalid') throw error;
       return null;
     });
@@ -86,10 +87,10 @@ async function fitCarouselHeadline(title: string, lineWidth: number, align: Alig
         return left && right ? { lines, imbalance: Math.abs(left.width - right.width) } : null;
       }));
       const best = splits.flatMap(split => split ? [split] : []).sort((a, b) => a.imbalance - b.imbalance)[0];
-      if (best) return fitCompositionText(best.lines.join('\n'), lineWidth, 285, size, size, '#ffffff', true, align);
+      if (best) return fitVideoText(best.lines.join('\n'), lineWidth, 285, size, size, '#ffffff', true, align);
     }
   }
-  return fitCompositionText(title, lineWidth, 285, max, min, '#ffffff', true, align);
+  return fitVideoText(title, lineWidth, 285, max, min, '#ffffff', true, align);
 }
 
 function padded(box: Rect, padding = copyClearance): Rect {
@@ -113,9 +114,9 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
     closing: { left: 314, top: 258, width: 452, height: 245 },
   })[style.name];
   const type = CONTENT_TYPOGRAPHY;
-  const maxWidth = style.align === 'right' ? 570 : style.align === 'left' ? 780 : 928;
+  const maxWidth = style.align === 'right' ? 580 : style.align === 'left' ? 810 : 928;
   const fit = (text: string, maxWidth: number, maxHeight: number, size: { max: number; min: number }, bold = false) =>
-    fitCompositionText(text, maxWidth, maxHeight, size.max, size.min, '#ffffff', bold, style.align);
+    fitVideoText(text, maxWidth, maxHeight, size.max, size.min, '#ffffff', bold, style.align);
   const brand = logo ? null : await fit(copy.businessName, 580, 82, type.brand, true);
   const brandW = brand?.width ?? 180;
   const brandH = brand?.height ?? 78;
@@ -127,11 +128,15 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
 
   const candidates: Candidate[] = [];
   const fitted: Text[] = brand ? [brand] : [];
+  const resultTitle = style.name === 'context' ? /^(Rp\s?\d[\d.,]*)\s+(.+)$/iu.exec(copy.title.trim()) : null;
   for (const [widthRank, factor] of [1, .87, .75].entries()) {
     const lineWidth = Math.round(maxWidth * factor);
     const fitCopy = () => Promise.all([
-      fitCarouselHeadline(copy.title, lineWidth, style.align),
-      fit(copy.hook, lineWidth, 218, type.body),
+      resultTitle
+        ? fit(resultTitle[1], lineWidth, 176, { max: 164, min: 96 }, true)
+        : fitCarouselHeadline(copy.title, lineWidth, style.align, style.headlineMax),
+      fit(resultTitle?.[2] ?? '', lineWidth, 104, { max: 62, min: 46 }, true),
+      fit(copy.hook, lineWidth, 218, { ...type.body, max: 48 }),
       fit(copy.cta, lineWidth, 100, type.cta, true),
       fit(copy.cta ? copy.website || '' : '', lineWidth, 64, type.website),
     ]);
@@ -140,16 +145,19 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
       return null;
     });
     if (!parts) continue;
-    const [headline, body, cta, site] = parts;
+    const [headline, qualifier, body, cta, site] = parts;
     if (!headline || !body) throw carouselLayoutRetryError();
     fitted.push(headline, body);
+    if (qualifier) fitted.push(qualifier);
     if (cta) fitted.push(cta);
     if (site) fitted.push(site);
 
-    const gap = 21;
-    const blockHeight = headline.height + gap + body.height + (cta ? gap + cta.height + (site ? 12 + site.height : 0) : 0);
+    const gap = 34;
+    const headlineHeight = headline.height + (qualifier ? 8 + qualifier.height : 0);
+    const blockHeight = headlineHeight + gap + body.height + (cta ? 26 + cta.height + (site ? 10 + site.height : 0) : 0);
     for (const [shiftRank, shift] of [0, -44, 44, -92, 92, -154, 154, -210, 210].entries()) {
-      const placement = (text: Text, top: number): Block => ({ text, top, left: xPosition(style.align, text.width) });
+      const placement = (text: Text, top: number, tone: Block['tone'] = 'support'): Block =>
+        ({ text, top, tone, left: xPosition(style.align, text.width) });
       let headlineTop: number;
       let bodyTop: number;
       if (style.position === 'split') {
@@ -158,19 +166,25 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
       } else {
         const top = style.position === 'upper' ? 165 : style.position === 'middle' ? 700 - blockHeight / 2 : 1150 - blockHeight;
         headlineTop = Math.round(Math.max(margin, Math.min(top + shift, height - margin - blockHeight)));
-        bodyTop = headlineTop + headline.height + gap;
+        bodyTop = headlineTop + headlineHeight + gap;
       }
-      const blocks = [placement(headline, headlineTop), placement(body, bodyTop)];
-      if (cta) blocks.push(placement(cta, bodyTop + body.height + gap));
-      if (site && cta) blocks.push(placement(site, bodyTop + body.height + gap + cta.height + 12));
+      const blocks = [placement(headline, headlineTop, 'display')];
+      if (qualifier) blocks.push(placement(qualifier, headlineTop + headline.height + 8));
+      blocks.push(placement(body, bodyTop));
+      if (cta) blocks.push(placement(cta, bodyTop + body.height + 26, 'display'));
+      if (site && cta) blocks.push(placement(site, bodyTop + body.height + 26 + cta.height + 10));
       if (blocks.some(block => block.top < margin || block.top + block.text.height > height - margin)) continue;
-      candidates.push({ copy: blocks, rank: widthRank * .22 + shiftRank * .12 });
+      const ruleWidth = style.name === 'cover' || resultTitle ? 128 : 76;
+      const accent = { left: xPosition(style.align, ruleWidth), top: headlineTop + headlineHeight + 11, width: ruleWidth, height: 7 };
+      if (blocks.some(block => intersects(boxOf(block), accent))) continue;
+      candidates.push({ copy: blocks, accent, rank: widthRank * .22 + shiftRank * .12 });
     }
   }
   if (!candidates.length) throw carouselLayoutRetryError();
 
-  const sizes = candidates[0].copy.map(boxOf);
-  const textBounds = style.position === 'split' ? sizes : [union(sizes)];
+  const { copy: primary, accent } = candidates[0];
+  const sizes = primary.map(boxOf);
+  const textBounds = style.position === 'split' ? [union([sizes[0], accent]), sizes[1]] : [union([...sizes, accent])];
   const plan: CarouselPhotoLayout = {
     style: style.name, direction: style.scene, copyBounds: textBounds, copyClearance, logo: logo ? brandBoxes[0] : undefined, screen: screenBox,
   };
@@ -229,11 +243,11 @@ export async function composeCarouselPhoto(
   const accent: Ink | undefined = branded ? [
     parseInt(branded.slice(1, 3), 16), parseInt(branded.slice(3, 5), 16), parseInt(branded.slice(5, 7), 16),
   ] : undefined;
-  const inks: Ink[] = [[18, 22, 27], [255, 255, 255], [0, 0, 0]];
-  if (accent) inks.unshift(accent);
+  const supportInks: Ink[] = [[18, 32, 50], [255, 255, 255], [0, 0, 0]];
+  const displayInks = accent ? [accent, ...supportInks] : supportInks;
   const device = plan.screen && { left: plan.screen.left - 24, top: plan.screen.top - 12, width: plan.screen.width + 48, height: plan.screen.height + 42 };
   const { brand, brandBoxes } = prepared;
-  const inksAt = (box: Rect, gap = clearance) => {
+  const inksAt = (box: Rect, gap = clearance, inks = displayInks) => {
     const region = samples(pixels, box);
     const surround = samples(pixels, padded(box, gap), gap >= 42 ? .03 : .10);
     const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5 && minimumContrast(ink, surround) >= 3);
@@ -248,25 +262,30 @@ export async function composeCarouselPhoto(
     const score = Math.min(8, minimumContrast(ink, region)) * .08 - index * .14;
     return [{ box, ink, score }];
   });
-  let best: { layers: ReturnType<typeof glyphLayer>[]; identity: Rect; score: number; copyBounds: Rect[] } | undefined;
+  let best: { layers: ReturnType<typeof glyphLayer>[]; identity: Rect; accent: Rect; score: number; copyBounds: Rect[] } | undefined;
   for (const candidate of candidates) {
     const boxes = candidate.copy.map(boxOf);
-    if (boxes.some(box => device && intersects(padded(box, clearance), device))) continue;
-    const identity = brands.find(({ box }) => boxes.every(other => !intersects(box, padded(other, 12))));
+    const reserved = [...boxes, candidate.accent];
+    if (reserved.some(box => device && intersects(padded(box, clearance), device))) continue;
+    const identity = brands.find(({ box }) => reserved.every(other => !intersects(box, padded(other, 12))));
     if (!identity) continue;
+    const mark = inksAt(candidate.accent);
+    if (!mark.ink || mark.region.texture > .08 || mark.surround.texture > .09) continue;
     const layers: ReturnType<typeof glyphLayer>[] = [];
     let score = identity.score - candidate.rank;
     for (const block of candidate.copy) {
-      const { ink, region, surround } = inksAt(boxOf(block));
+      const { ink, region, surround } = inksAt(boxOf(block), clearance, block.tone === 'display' ? displayInks : supportInks);
       if (!ink || region.texture > .08 || surround.texture > .09) break;
       score += Math.min(9, minimumContrast(ink, region)) / candidate.copy.length - (region.texture + surround.texture) * 4;
       layers.push(glyphLayer(masks.get(block.text)!, block.text.width, block.text.height, block.left, block.top, ink));
     }
     if (layers.length !== candidate.copy.length || best && score <= best.score) continue;
+    const { left, top, width, height } = candidate.accent;
+    layers.push(glyphLayer(Buffer.alloc(width * height, 255), width, height, left, top, mark.ink));
     if (brand) {
       layers.push(glyphLayer(masks.get(brand)!, brand.width, brand.height, identity.box.left, identity.box.top, identity.ink));
     }
-    best = { layers, identity: identity.box, score, copyBounds: [...boxes, ...(brand ? [identity.box] : [])] };
+    best = { layers, identity: identity.box, accent: candidate.accent, score, copyBounds: [...boxes, ...(brand ? [identity.box] : [])] };
   }
   if (!best) throw carouselLayoutRetryError();
   const assetLayers = [
@@ -275,6 +294,6 @@ export async function composeCarouselPhoto(
   ];
   return {
     image: await sharp(photo).composite([...best.layers, ...assetLayers]).jpeg({ quality: 94 }).toBuffer(),
-    photo, copyBounds: best.copyBounds, logoBounds: logo ? best.identity : undefined, brandBounds: best.identity,
+    photo, copyBounds: best.copyBounds, accentBounds: best.accent, logoBounds: logo ? best.identity : undefined, brandBounds: best.identity,
   };
 }

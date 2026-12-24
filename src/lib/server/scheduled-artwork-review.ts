@@ -79,6 +79,7 @@ const typesetCarouselInstructions = [
   'Set layoutPasses if the text is legible at phone size and neither copy nor assets cover faces, active hands, a screen that is central to the scene, or the key objects. Inspect the second photograph to identify these objects accurately. A background, shadow, tabletop or fabric can be covered. Reject text outside the artwork or over a busy subject. Natural dark or light surfaces are allowed.',
   'There must be visible breathing room between the text and edges of primary objects, faces and hands even if the glyphs technically do not overlap. Use carouselPlacement.copyBounds and copyClearance in 1080×1350 canvas coordinates to locate the text. A faint, noncompeting background detail is acceptable.',
   'Inspect the brand name or logo at carouselPlacement.brand independently. It is part of the added typography. Reject it if it sits on the person, including their hair or clothing, or on the main product or action.',
+  'The narrow typography rule in carouselPlacement.accent is intentional and may appear beneath the headline. Check that it sits in quiet space close to the copy and leaves the main objects visible.',
   'If an adjacentDirection is supplied, check that the photographed primary action depicts this slide’s own direction rather than the neighboring action. A shared location, palette or person is welcome.',
   'If the layout fails, state the visual reason briefly. Otherwise return an empty string for layoutReason.',
 ].join(' ');
