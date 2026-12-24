@@ -16,7 +16,7 @@ test('a batch has distinct copy and brand positions with safe phone-sized type',
     index, [],
   )));
   assert.deepEqual(results.map(item => item.plan.style), ['cover', 'detail', 'closeup', 'context', 'closing']);
-  assert.equal(new Set(results.map(item => JSON.stringify(item.plan.copyBounds.at(-1)))).size, 5);
+  assert.equal(new Set(results.map(item => JSON.stringify(item.brandBoxes[0]))).size, 5);
   for (const layout of results) {
     for (const choice of layout.candidates) {
       assert.ok(choice.copy[0].text.fontSize >= 64);
@@ -48,4 +48,15 @@ test('rejects a photo with no safe contrasting region', async () => {
   const layout = await prepareCarouselLayout(copy, 1, []);
   const photo = Buffer.from('<svg width="1080" height="1350"><defs><pattern id="p" width="20" height="16" patternUnits="userSpaceOnUse"><rect width="10" height="16" fill="#000"/></pattern></defs><rect width="1080" height="1350" fill="#fff"/><rect width="1080" height="1350" fill="url(#p)"/></svg>');
   await assert.rejects(composeCarouselPhoto(photo, layout), { code: 'carousel_photo_layout_unreadable' });
+});
+
+test('moves a brand label out of an occupied corner without sacrificing a usable cover photo', async () => {
+  const layout = await prepareCarouselLayout(copy, 0, []);
+  const source = Buffer.from('<svg width="1080" height="1350"><defs><pattern id="p" width="24" height="16" patternUnits="userSpaceOnUse"><rect width="12" height="16" fill="#fff"/></pattern></defs><rect width="1080" height="1350" fill="#191919"/><rect x="590" y="1050" width="490" height="300" fill="url(#p)"/></svg>');
+  const { image, photo } = await composeCarouselPhoto(source, layout);
+  const preferred = layout.brandBoxes[0];
+  const tolerance = async (bytes: Buffer) => sharp(bytes).extract(preferred).raw().toBuffer();
+  const [after, before] = await Promise.all([tolerance(image), tolerance(photo)]);
+  assert.ok(after.every((byte, index) => Math.abs(byte - before[index]) < 20));
+  assert.notDeepEqual(image, photo);
 });

@@ -30,7 +30,7 @@ const layouts = [
 
 type Copy = Pick<VisualCompositionParams, 'businessName' | 'title' | 'hook' | 'cta' | 'brandPalette'> & { website?: string };
 type Block = { text: Text; left: number; top: number };
-type Candidate = { copy: Block[]; logo?: Rect };
+type Candidate = { copy: Block[]; rank: number };
 export type CarouselPhotoLayout = {
   style: typeof layouts[number]['name'];
   direction: string;
@@ -76,65 +76,68 @@ export async function prepareCarouselLayout(copy: Copy, index: number, assets: O
   const maxWidth = style.align === 'right' ? 570 : style.align === 'left' ? 780 : 928;
   const fit = (text: string, maxWidth: number, maxHeight: number, size: { max: number; min: number }, bold = false) =>
     fitCompositionText(text, maxWidth, maxHeight, size.max, size.min, '#ffffff', bold, style.align);
-  const [headline, body, cta, site, brand] = await Promise.all([
-    fit(copy.title, maxWidth, 285, type.feedTitle, true),
-    fit(copy.hook, maxWidth, 218, type.body),
-    fit(copy.cta, maxWidth, 100, type.cta, true),
-    fit(copy.cta ? copy.website || '' : '', maxWidth, 64, type.website),
-    logo ? null : fit(copy.businessName, 580, 82, type.brand, true),
-  ]);
-  if (!headline || !body) throw carouselLayoutRetryError();
-  const logoWidth = 180;
-  const brandW = brand?.width ?? logoWidth;
+  const brand = logo ? null : await fit(copy.businessName, 580, 82, type.brand, true);
+  const brandW = brand?.width ?? 180;
   const brandH = brand?.height ?? 78;
-  const [brandSide, brandAlign] = style.brand.split(' ') as ['top' | 'bottom', Align];
+  const anchors = [style.brand, 'top left', 'top center', 'top right', 'bottom left', 'bottom center', 'bottom right'];
+  const brandBoxes = [...new Set(anchors)].map(anchor => {
+    const [side, align] = anchor.split(' ') as ['top' | 'bottom', Align];
+    return { left: xPosition(align, brandW), top: side === 'top' ? margin : height - margin - brandH, width: brandW, height: brandH };
+  });
 
   const candidates: Candidate[] = [];
-  // Try different real regions of the same photo within each composition family.
-  for (const shift of [0, -44, 44, -84, 84]) {
-    const brandTop = brandSide === 'top' ? margin : height - margin - brandH;
-    const placement = (text: Text, top: number): Block => ({
-      text, top, left: xPosition(style.align, text.width, Math.abs(shift) > 44 ? margin + 20 : margin),
+  const fitted: Text[] = brand ? [brand] : [];
+  for (const [widthRank, factor] of [1, .87, .75].entries()) {
+    const lineWidth = Math.round(maxWidth * factor);
+    const fitCopy = () => Promise.all([
+      fit(copy.title, lineWidth, 285, type.feedTitle, true),
+      fit(copy.hook, lineWidth, 218, type.body),
+      fit(copy.cta, lineWidth, 100, type.cta, true),
+      fit(copy.cta ? copy.website || '' : '', lineWidth, 64, type.website),
+    ]);
+    const parts = widthRank === 0 ? await fitCopy() : await fitCopy().catch(error => {
+      if (!(error instanceof ApiError) || error.code !== 'visual_composition_invalid') throw error;
+      return null;
     });
+    if (!parts) continue;
+    const [headline, body, cta, site] = parts;
+    if (!headline || !body) throw carouselLayoutRetryError();
+    fitted.push(headline, body);
+    if (cta) fitted.push(cta);
+    if (site) fitted.push(site);
+
     const gap = 21;
-    const headlineAndBody = headline.height + gap + body.height;
-    const closingHeight = cta ? gap + cta.height + (site ? 12 + site.height : 0) : 0;
-    const blockHeight = headlineAndBody + closingHeight;
-    const brandBottom = brandTop + brandH;
-    let headlineTop: number;
-    let bodyTop: number;
-    if (style.position === 'split') {
-      headlineTop = brandBottom + 32 + shift;
-      bodyTop = height - margin - body.height - 54 + Math.round(shift / 2);
-    } else {
-      const top = style.position === 'upper' ? 165 : style.position === 'middle' ? 700 - blockHeight / 2 : 1150 - blockHeight;
-      const lowerBound = brandSide === 'bottom' && brandAlign === style.align ? brandTop - 30 : height - margin;
-      headlineTop = Math.round(Math.max(brandSide === 'top' ? brandBottom + 36 : margin,
-        Math.min(top + shift, lowerBound - blockHeight)));
-      bodyTop = headlineTop + headline.height + gap;
+    const blockHeight = headline.height + gap + body.height + (cta ? gap + cta.height + (site ? 12 + site.height : 0) : 0);
+    for (const [shiftRank, shift] of [0, -44, 44, -92, 92, -154, 154, -210, 210].entries()) {
+      const placement = (text: Text, top: number): Block => ({ text, top, left: xPosition(style.align, text.width) });
+      let headlineTop: number;
+      let bodyTop: number;
+      if (style.position === 'split') {
+        headlineTop = Math.max(margin, margin + brandH + 32 + Math.round(shift / 2));
+        bodyTop = Math.min(height - margin - body.height, height - margin - body.height - 54 + Math.round(shift / 2));
+      } else {
+        const top = style.position === 'upper' ? 165 : style.position === 'middle' ? 700 - blockHeight / 2 : 1150 - blockHeight;
+        headlineTop = Math.round(Math.max(margin, Math.min(top + shift, height - margin - blockHeight)));
+        bodyTop = headlineTop + headline.height + gap;
+      }
+      const blocks = [placement(headline, headlineTop), placement(body, bodyTop)];
+      if (cta) blocks.push(placement(cta, bodyTop + body.height + gap));
+      if (site && cta) blocks.push(placement(site, bodyTop + body.height + gap + cta.height + 12));
+      if (blocks.some(block => block.top < margin || block.top + block.text.height > height - margin)) continue;
+      candidates.push({ copy: blocks, rank: widthRank * .22 + shiftRank * .12 });
     }
-    const content = [placement(headline, headlineTop), placement(body, bodyTop)];
-    if (cta) content.push(placement(cta, bodyTop + body.height + gap));
-    if (site) content.push(placement(site, bodyTop + body.height + gap + cta!.height + 12));
-    if (content.some(block => block.top < margin || block.top + block.text.height > height - margin)) continue;
-    const brandLeft = xPosition(brandAlign, brandW);
-    if (brand) content.push({ text: brand, top: brandTop, left: brandLeft });
-    const logoBox = logo ? { left: brandLeft, top: brandTop, width: brandW, height: brandH } : undefined;
-    candidates.push({ copy: content, logo: logoBox });
   }
   if (!candidates.length) throw carouselLayoutRetryError();
 
-  const first = candidates[0];
-  const sizes = first.copy.map(boxOf);
-  const textBounds = style.position === 'split' ? sizes : [union(sizes.slice(0, cta ? site ? 4 : 3 : 2)), ...(brand ? sizes.slice(-1) : [])];
+  const sizes = candidates[0].copy.map(boxOf);
+  const textBounds = style.position === 'split' ? sizes : [union(sizes)];
   const plan: CarouselPhotoLayout = {
-    style: style.name, direction: style.scene, copyBounds: textBounds, logo: first.logo, screen: screenBox,
+    style: style.name, direction: style.scene, copyBounds: textBounds, logo: logo ? brandBoxes[0] : undefined, screen: screenBox,
   };
-  const fitted = [headline, body, cta, site, brand].filter((block): block is Text => !!block);
   const masks = new Map(await Promise.all(fitted.map(async block => [
     block, await sharp(block.data).extractChannel('alpha').raw().toBuffer(),
   ] as const)));
-  return { candidates, plan, logo, screen, masks, palette: copy.brandPalette ?? [] };
+  return { candidates, plan, logo, screen, masks, brand, brandBoxes, palette: copy.brandPalette ?? [] };
 }
 
 function samples(pixels: Buffer, box: Rect) {
@@ -184,21 +187,40 @@ export async function composeCarouselPhoto(source: Buffer, prepared: Awaited<Ret
   const inks: Ink[] = [[18, 22, 27], [255, 255, 255], [0, 0, 0]];
   if (accent) inks.unshift(accent);
   const device = plan.screen && { left: plan.screen.left - 24, top: plan.screen.top - 12, width: plan.screen.width + 48, height: plan.screen.height + 42 };
+  const { brand, brandBoxes } = prepared;
+  const inksAt = (box: Rect) => {
+    const region = samples(pixels, box);
+    const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5);
+    return { ink, region };
+  };
+  // The brand must be assessed independently. For example, the corner across
+  // from a clean headline might contain products, even on a good photograph.
+  const brands = brandBoxes.flatMap((box, index) => {
+    if (device && intersects(box, device)) return [];
+    const { ink, region } = inksAt(box);
+    if (!ink || region.texture > .08) return [];
+    const score = Math.min(8, minimumContrast(ink, region)) * .08 - index * .14;
+    return [{ box, ink, score }];
+  });
   let best: { layers: ReturnType<typeof glyphLayer>[]; logo?: Rect; score: number } | undefined;
-  for (const [index, candidate] of candidates.entries()) {
+  for (const candidate of candidates) {
     const boxes = candidate.copy.map(boxOf);
-    const regions = candidate.logo ? [...boxes, candidate.logo] : boxes;
-    if (regions.some((box, i) => (device && intersects(box, device) || regions.slice(0, i).some(other => intersects(box, other))))) continue;
+    if (boxes.some(box => device && intersects(box, device))) continue;
+    const identity = brands.find(({ box }) => boxes.every(other => !intersects(box, other)));
+    if (!identity) continue;
     const layers: ReturnType<typeof glyphLayer>[] = [];
-    let score = -index * .09;
+    let score = identity.score - candidate.rank;
     for (const block of candidate.copy) {
-      const region = samples(pixels, boxOf(block));
-      const ink = inks.find(ink => minimumContrast(ink, region) >= 4.5);
+      const { ink, region } = inksAt(boxOf(block));
       if (!ink || region.texture > .08) break;
       score += Math.min(9, minimumContrast(ink, region)) / candidate.copy.length - region.texture * 6;
       layers.push(glyphLayer(masks.get(block.text)!, block.text.width, block.text.height, block.left, block.top, ink));
     }
-    if (layers.length === candidate.copy.length && (!best || score > best.score)) best = { layers, logo: candidate.logo, score };
+    if (layers.length !== candidate.copy.length || best && score <= best.score) continue;
+    if (brand) {
+      layers.push(glyphLayer(masks.get(brand)!, brand.width, brand.height, identity.box.left, identity.box.top, identity.ink));
+    }
+    best = { layers, logo: logo ? identity.box : undefined, score };
   }
   if (!best) throw carouselLayoutRetryError();
   const assetLayers = [
