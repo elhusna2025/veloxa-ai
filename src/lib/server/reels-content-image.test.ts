@@ -130,6 +130,10 @@ test('animated Reels request complete scene artwork in the selected style', asyn
     assert.match(prompt, /Timbangan bahan brownies/);
     assert.match(prompt, /scene narration and direction as the primary source/);
     assert.match(prompt, /Do not replace it with a stock icon/);
-    assert.match(prompt, style === 'pop' ? /premium, fully rendered 3D/ : style === 'city' ? /handcrafted miniature 3D/ : /cinematic editorial scene/);
+    assert.match(prompt, style === 'pop' ? /stylized 3D animated feature render/ : style === 'city' ? /handcrafted miniature 3D/ : /cinematic editorial scene/);
+    if (style === 'pop') {
+      assert.match(prompt, /never a photograph or a flat illustration/);
+      assert.match(prompt, /visualStyle.*pop/);
+    }
   }
 });

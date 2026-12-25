@@ -6,14 +6,14 @@ import type { AnimatedReelsStyle } from '../reels-style';
 const directions: Record<AnimatedReelsStyle, string> = {
   city: 'Render the actual business activity as a handcrafted miniature 3D scene. Use isometric depth, tactile materials and realistic contact shadows.',
   dawn: 'Cinematic storytelling. Warm dawn side light, atmospheric depth, subtle gentle movement and a filmic palette.',
-  pop: 'Render a complete premium 3D scene with the featured subject, tactile materials, dimensional geometry, soft shadows and bold restrained color. Preserve actual product geometry from references.',
+  pop: 'Render a visibly stylized 3D animated scene with sculpted geometry, rounded forms, tactile materials, cinematic lighting and restrained bold color. Avoid photographic realism. Preserve the actual product shape from references.',
 };
 export function directReelsScene(style: AnimatedReelsStyle, index: number, direction: string) {
   const shots = [
-    'Establish the setting',
-    'Show the action',
-    'Emphasize a relevant detail',
-    'Resolve with a calm hero shot',
+    'Establish the setting with a wider three-quarter view',
+    'Show the action from a closer side angle',
+    'Emphasize a relevant detail from above',
+    'Resolve with a clean close hero shot of the outcome',
   ];
   const cue = [
     directions[style],

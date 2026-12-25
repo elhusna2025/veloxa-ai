@@ -953,7 +953,7 @@ test('Reels style reaches all four scenes without requesting motion credits and 
     assert.equal(videoMotionQuota, undefined);
     assert.equal(draft.videoScenes?.length, 4);
     draft.videoScenes?.forEach((scene, i) => {
-      assert.match(scene.visualDirection, style === 'dawn' ? /Warm dawn/ : /premium 3D scene/);
+      assert.match(scene.visualDirection, style === 'dawn' ? /Warm dawn/ : style === 'pop' ? /stylized 3D animated scene/ : /handcrafted miniature 3D/);
       assert.ok(scene.visualDirection.endsWith('Adegan pelajar ' + (i + 1)));
     });
   }

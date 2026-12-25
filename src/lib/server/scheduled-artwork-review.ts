@@ -164,7 +164,7 @@ export async function verifyScheduledArtwork(
       instructions: studioCarousel ? typesetCarouselInstructions : typesetReels ? [
         typesetReelsInstructions,
         ...(params.reelsVisualStyle ? [
-          'Also verify that the artwork itself depicts the specific action and relevant objects in the scene direction. For Pop 3D and Mini City, require dimensional materials, lighting and contact shadows. Reject unrelated stock icons, repeated decorative stages and generic scenes. For Cinematic Sunrise, require coherent lighting and a clear focal action.',
+          'Also verify the selected visual style in the clean artwork. For Pop 3D, require a visibly stylized, sculpted 3D animation render with designed rounded forms, tactile materials, depth and cinematic lighting. Reject ordinary photographs, photorealistic stock imagery, flat graphics, unrelated icons and generic scenes. For Mini City require recognizable miniature geometry and isometric depth. For Cinematic Sunrise require coherent directional light and a clear focal action. Check that the artwork depicts the specific action and camera framing in the scene direction. If the style or action fails, set layoutPasses to false and explain what to correct in layoutReason.',
         ] : []),
       ].join(' ') : editorialInstructions,
       input: [{ role: 'user', content: [

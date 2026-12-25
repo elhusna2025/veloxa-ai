@@ -83,7 +83,7 @@ Gunakan Pop Ceria sebagai musik awal iklan baru. Sediakan juga Funk Santai, Elek
 
 ### Animasi dan musik Reels
 
-- Untuk gaya animasi, hasilkan satu adegan utuh sesuai narasi, objek, dan DNA bisnis pada tiap gambar. Pop 3D memakai bahan, bayangan, dan kedalaman pada objek utama. Kota Mini memakai aktivitas bisnis dalam lingkungan mini. Fajar Sinematik memakai cahaya dan kedalaman sinematik. Hindari ikon stok dan panggung berulang yang menutupi adegan.
+- Untuk gaya animasi, hasilkan satu adegan utuh sesuai narasi, objek, dan DNA bisnis pada tiap gambar. Pop 3D memakai bentuk pahatan bergaya animasi, bahan, bayangan, dan kedalaman yang jelas. Tolak foto biasa pada pemeriksaan gaya Pop 3D. Kota Mini memakai aktivitas bisnis dalam lingkungan mini. Fajar Sinematik memakai cahaya dan kedalaman sinematik. Variasikan sudut kamera dan aksi tiap adegan. Hindari ikon stok dan panggung berulang yang menutupi adegan.
 - Pada mode standar, gerak kamera mengikuti gambar adegan. Gerak objek dalam adegan memerlukan klip Motion AI sesuai pilihan dan kuota. Periksa hasil akhir sebelum menyatakan kualitasnya terpenuhi.
 
 Pilihan Langsung mempertahankan visual bisnis tanpa gaya tambahan. Untuk gaya lain, sesuaikan objek, lingkungan dan aksi dengan teks, suara, topik serta profil bisnis. Beri ruang untuk teks dan aset asli. Pertahankan poster utama, durasi narasi, dan hitungan kredit klip. Persingkat ilustrasi untuk klip Motion AI agar produk tetap terlihat.
