@@ -806,7 +806,7 @@ test('Hero Motion AI animates scene 0, preserves quota on provider error, and bl
     renderVideo: async params => {
       assert.equal(params.style, 'city');
       assert.equal(params.music, 'pop');
-      assert.equal(params.objects?.length, 4);
+      assert.equal(params.objects, undefined);
       heroLayerCount = params.motionLayers?.filter(layer => Boolean(layer.video)).length ?? 0;
       assert.deepEqual(params.motionLayers?.[0]?.video, fakeHeroMp4);
       return {
@@ -953,8 +953,25 @@ test('Reels style reaches all four scenes without requesting motion credits and 
     assert.equal(videoMotionQuota, undefined);
     assert.equal(draft.videoScenes?.length, 4);
     draft.videoScenes?.forEach((scene, i) => {
-      assert.match(scene.visualDirection, style === 'dawn' ? /Warm dawn/ : /Bright commercial/);
+      assert.match(scene.visualDirection, style === 'dawn' ? /Warm dawn/ : /premium 3D scene/);
       assert.ok(scene.visualDirection.endsWith('Adegan pelajar ' + (i + 1)));
     });
   }
+});
+
+test('Studio forwards the selected visual style to every scene and the renderer', async () => {
+  const f = fixture();
+  let scenes = 0;
+  let rendered = false;
+  await f.create({ reelsStyle: 'pop', renderImage: async params => {
+    scenes++;
+    assert.equal(params.reelsVisualStyle, 'pop');
+    return sharp({ create: { width: 10, height: 10, channels: 3, background: 'white' } }).jpeg().toBuffer();
+  }, renderVideo: async params => {
+    rendered = true;
+    assert.equal(params.style, 'pop');
+    return { mp4: Buffer.from('video'), poster: params.images[0], width: 720, height: 1280, durationSeconds: 25, mimeType: 'video/mp4' };
+  } });
+  assert.equal(scenes, 4);
+  assert.equal(rendered, true);
 });

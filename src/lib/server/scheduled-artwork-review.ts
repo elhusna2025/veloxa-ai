@@ -161,7 +161,12 @@ export async function verifyScheduledArtwork(
       store: false,
       reasoning: { effort: 'low' },
       max_output_tokens: reviewMaxOutputTokens,
-      instructions: studioCarousel ? typesetCarouselInstructions : typesetReels ? typesetReelsInstructions : editorialInstructions,
+      instructions: studioCarousel ? typesetCarouselInstructions : typesetReels ? [
+        typesetReelsInstructions,
+        ...(params.reelsVisualStyle ? [
+          'Also verify that the artwork itself depicts the specific action and relevant objects in the scene direction. For Pop 3D and Mini City, require dimensional materials, lighting and contact shadows. Reject unrelated stock icons, repeated decorative stages and generic scenes. For Cinematic Sunrise, require coherent lighting and a clear focal action.',
+        ] : []),
+      ].join(' ') : editorialInstructions,
       input: [{ role: 'user', content: [
         { type: 'input_text', text: JSON.stringify({
           master: vertical ? '1080 × 1920' : '1080 × 1350',
@@ -173,6 +178,7 @@ export async function verifyScheduledArtwork(
           scene: {
             topic: params.title,
             direction: params.visualDirection,
+            ...(params.reelsVisualStyle ? { visualStyle: params.reelsVisualStyle, narration: params.hook } : {}),
             ...(typesetReels ? {} : {
               supportingContext: params.hook,
               referenceBrief: params.referenceInstruction,

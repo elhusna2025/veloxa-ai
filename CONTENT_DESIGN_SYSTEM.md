@@ -83,6 +83,9 @@ Gunakan Pop Ceria sebagai musik awal iklan baru. Sediakan juga Funk Santai, Elek
 
 ### Animasi dan musik Reels
 
-Pilihan awal Langsung mempertahankan empat adegan asli. Untuk Kota Mini, Fajar Sinematik, dan Pop 3D, selingi visual bisnis dengan animasi vertikal di keempat adegan. Sesuaikan objek dari pustaka lokal dengan teks dan suara tiap adegan, lalu topik dan profil bisnis. Beri ruang untuk teks dan aset asli. Pertahankan poster utama, durasi narasi, dan hitungan kredit klip. Persingkat ilustrasi untuk klip Motion AI agar produk tetap terlihat.
+- Untuk gaya animasi, hasilkan satu adegan utuh sesuai narasi, objek, dan DNA bisnis pada tiap gambar. Pop 3D memakai bahan, bayangan, dan kedalaman pada objek utama. Kota Mini memakai aktivitas bisnis dalam lingkungan mini. Fajar Sinematik memakai cahaya dan kedalaman sinematik. Hindari ikon stok dan panggung berulang yang menutupi adegan.
+- Pada mode standar, gerak kamera mengikuti gambar adegan. Gerak objek dalam adegan memerlukan klip Motion AI sesuai pilihan dan kuota. Periksa hasil akhir sebelum menyatakan kualitasnya terpenuhi.
+
+Pilihan Langsung mempertahankan visual bisnis tanpa gaya tambahan. Untuk gaya lain, sesuaikan objek, lingkungan dan aksi dengan teks, suara, topik serta profil bisnis. Beri ruang untuk teks dan aset asli. Pertahankan poster utama, durasi narasi, dan hitungan kredit klip. Persingkat ilustrasi untuk klip Motion AI agar produk tetap terlihat.
 
 Ikuti gaya memakai Pop Ceria untuk Kota Mini, Funk Santai untuk Fajar Sinematik, Elektro Semangat untuk Pop 3D, dan tanpa musik untuk Langsung. Pilihan manual berlaku untuk seluruh video. Rendahkan musik saat narator berbicara. Simpan pilihan yang dipakai bersama draf.

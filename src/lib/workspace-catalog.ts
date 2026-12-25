@@ -2,6 +2,9 @@ import type { WorkspaceCatalog } from './veloxa-workspace-copy';
 
 // Indonesian source labels; translations ordered EN, ES, AR, JA, KO.
 export const workspaceCatalog: WorkspaceCatalog = {
+  "Adegan miniatur 3D mengikuti aktivitas bisnis di setiap adegan.": ["Miniature 3D scenes follow the business activity in each scene.", "Escenas en miniatura 3D muestran la actividad del negocio.", "تُظهر المشاهد المصغرة ثلاثية الأبعاد نشاط العمل في كل مشهد.", "各シーンでビジネスの活動を3Dミニチュアで表現します。", "각 장면에서 비즈니스 활동을 3D 미니어처로 보여줍니다."],
+  "Cahaya sinematik dan gerak kamera lembut mengiringi setiap adegan.": ["Cinematic lighting and gentle camera movement in every scene.", "Iluminación cinematográfica y movimiento suave de cámara en cada escena.", "إضاءة سينمائية وحركة كاميرا هادئة في كل مشهد.", "各シーンに映画的な光と滑らかなカメラ移動を加えます。", "모든 장면에 시네마틱 조명과 부드러운 카메라 움직임을 적용합니다."],
+  "Adegan 3D sesuai topik dengan detail bahan dan pencahayaan.": ["Topic-specific 3D scenes with detailed materials and lighting.", "Escenas 3D del tema con materiales e iluminación detallados.", "مشاهد ثلاثية الأبعاد حسب الموضوع مع تفاصيل الخامات والإضاءة.", "テーマに沿った3Dシーンを素材と照明の細部まで表現します。", "주제에 맞는 3D 장면에 재질과 조명 디테일을 더합니다."],
   "Gaya visual Reels": ["Reels visual style","Estilo visual de Reels","النمط المرئي للريلز","リールの映像スタイル","릴스 비주얼 스타일"],
   "Tanpa tambahan kredit klip": ["No extra clip credits","Sin créditos de clip adicionales","بدون أرصدة إضافية للمقاطع","追加のクリップクレジット不要","추가 클립 크레딧 없음"],
   "Langsung": ["Direct","Directo","مباشر","冒頭から開始","바로 시작"],

@@ -114,3 +114,22 @@ test('Reels scene content follows the business brief for a café and an event', 
     assert.doesNotMatch(prompt, /notebook|classroom|school supplies/i);
   }
 });
+
+test('animated Reels request complete scene artwork in the selected style', async () => {
+  const photo = await sharp({ create: { width: 72, height: 128, channels: 3, background: 'white' } }).jpeg().toBuffer();
+  for (const style of ['pop', 'city', 'dawn'] as const) {
+    let prompt = '';
+    await generateSocialPostImage({
+      businessName: 'Berez', title: 'HPP brownies', hook: 'Bahan Rp180.000 dan tenaga kerja Rp80.000.',
+      cta: '', aspectRatio: '9:16', scheduledReelsPhotoOnly: true, reelsVisualStyle: style,
+      visualDirection: 'Timbangan bahan brownies di meja produksi.',
+    }, { imageClient: { images: { async generate(request) {
+      prompt = request.prompt;
+      return { data: [{ b64_json: photo.toString('base64') }] };
+    } } } });
+    assert.match(prompt, /Timbangan bahan brownies/);
+    assert.match(prompt, /scene narration and direction as the primary source/);
+    assert.match(prompt, /Do not replace it with a stock icon/);
+    assert.match(prompt, style === 'pop' ? /premium, fully rendered 3D/ : style === 'city' ? /handcrafted miniature 3D/ : /cinematic editorial scene/);
+  }
+});

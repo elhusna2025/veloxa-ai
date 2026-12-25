@@ -4,9 +4,9 @@ import type { AnimatedReelsStyle } from '../reels-style';
 // Apply art direction to both the image and the optional image-to-video shot.
 // Keep the subject, brand palette, negative space and claims from the actual brief.
 const directions: Record<AnimatedReelsStyle, string> = {
-  city: 'Photograph the actual offering in a handcrafted miniature city diorama. Isometric streets, tilt-shift focus and lively movement.',
+  city: 'Render the actual business activity as a handcrafted miniature 3D scene. Use isometric depth, tactile materials and realistic contact shadows.',
   dawn: 'Cinematic storytelling. Warm dawn side light, atmospheric depth, subtle gentle movement and a filmic palette.',
-  pop: 'Bright commercial photography. Sculpt the featured product as a tactile rounded 3D object, glossy lighting, bold color and snappy action. Preserve true product geometry and labels from references.',
+  pop: 'Render a complete premium 3D scene with the featured subject, tactile materials, dimensional geometry, soft shadows and bold restrained color. Preserve actual product geometry from references.',
 };
 export function directReelsScene(style: AnimatedReelsStyle, index: number, direction: string) {
   const shots = [

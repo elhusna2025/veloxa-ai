@@ -6,6 +6,7 @@ import { ApiError } from './http';
 import { CAROUSEL_ARTWORK, REELS_ARTWORK } from './content-compositor';
 import type { CarouselPhotoLayout } from './carousel-layout';
 import { DEFAULT_CONTENT_MODELS } from '../admin-settings';
+import { animatedReelsStyles, type AnimatedReelsStyle } from '../reels-style';
 
 type ImageBounds = { left: number; top: number; width: number; height: number };
 
@@ -32,6 +33,7 @@ export interface SocialPostImageParams {
     sceneNumber: number;
     seriesDirection?: string;
   };
+  reelsVisualStyle?: AnimatedReelsStyle;
   sceneReferenceLabels?: string[];
   carouselSlide?: boolean;
   carouselPhotoLayout?: CarouselPhotoLayout;
@@ -109,8 +111,19 @@ function reelsPhotoPrompt(params: SocialPostImageParams) {
   const groupedClosing = closing.filter(key => rectangles[key]?.top < 1050);
   const headlineRegion = reelsPhotoRegion(rectangles, ['businessName', 'logo', 'headline', 'accent', 'body', 'supporting', ...groupedClosing]);
   const footerRegion = reelsPhotoRegion(rectangles, closing.filter(key => !groupedClosing.includes(key)));
+  const style = params.reelsVisualStyle;
+  const artwork = style === 'pop'
+    ? 'Create a premium, fully rendered 3D illustration in a single physical scene. Model the actual subject with dimensional geometry, tactile surface detail, bevels, believable materials, soft contact shadows, layered depth, cinematic studio lighting and restrained brand colors. The hero objects themselves must explain this narration. Avoid flat icons, generic coins, repeated stages, floating badges, and unrelated stock illustrations. For food, show recognizable ingredients and finished food with realistic texture. For a calculation, show the objects and quantities described, with room for exact typeset figures added by the app.'
+    : style === 'city'
+      ? 'Create a premium handcrafted miniature 3D scene of the actual business activity. Use recognizable buildings, products and people only when relevant, realistic materials, contact shadows and a consistent isometric camera. Make each scene a different action and framing. Avoid generic floating icons and repeated pedestals.'
+      : style === 'dawn'
+        ? 'Create a cinematic editorial scene with warm directional light, rich material detail, atmospheric depth and a clear focal action. Vary the shot scale and camera angle across the sequence while preserving the same setting and subjects.'
+        : '';
   return [
-    'Create one full-bleed 9:16 editorial photograph composed together with the eventual type, like an editorial magazine cover. Output only the photograph. Do not draw captions, letters, numbers, watermarks, logos, readable screen text, sweeps, underlines, text panels, or placeholders. The app layers the exact copy, brand artwork, and original assets afterward.',
+    style
+      ? 'Create one full-bleed 9:16 scene. Output only the artwork. Do not draw captions, letters, numbers, watermarks, logos, readable screen text, underlines, text panels, or placeholders. The app layers the exact copy and original assets afterward.'
+      : 'Create one full-bleed 9:16 editorial photograph composed together with the eventual type, like an editorial magazine cover. Output only the photograph. Do not draw captions, letters, numbers, watermarks, logos, readable screen text, sweeps, underlines, text panels, or placeholders. The app layers the exact copy, brand artwork, and original assets afterward.',
+    ...(artwork ? [artwork, 'Use the scene narration and direction as the primary source of subjects and actions. Compose the artwork itself as the hero across the frame. Do not replace it with a stock icon or add a separate decorative stage. Keep details physically plausible and distinct from adjacent scenes.'] : []),
     'Make room for the headline before framing the subject. Compose one continuous natural surface through the entire headline region, including the business mark area. Leave its full width and height uninterrupted, including the gaps between lines. Use a softly lit pale surface such as an out-of-focus wall or tabletop for dark type in daylight, or an evenly dark natural surface for light type in an explicitly dark scene. The surface belongs to the location and blends into the photograph. Keep faces, hair, hands, products, equipment, busy patterns, window mullions, reflections, and sharp shadow edges out of all reserved regions for the full motion of the photo.',
     ...(headlineRegion ? [
       `Headline region, measured from the top-left of the final portrait as percentages of width and height: x ${headlineRegion.left}–${headlineRegion.right}%, y ${headlineRegion.top}–${headlineRegion.bottom}%. Stage every focal detail fully below y ${headlineRegion.bottom}% or beyond this region on the open side of the composition. Build this into the camera framing: use a slightly wider view and allow natural space above the focal subject. The headline space should feel like part of the photographed scene.`,
@@ -122,7 +135,7 @@ function reelsPhotoPrompt(params: SocialPostImageParams) {
     ...(layout?.sceneNumber === 1 ? [
       'This opening is the cover of the story. Show the whole topic through one recognizable focal subject and setting. Use the narration context only as context for the action; any specific example or calculation is a detail in this broader story.',
     ] : []),
-    'Keep the four photos in one visual world. Match the environment, color temperature, camera level, recognizable people and objects from the same sequence, and overall editorial finish. Vary the action and framing to illustrate this exact beat. Preserve requested night or neon light with visible subject detail, original product colors, and natural skin tones. Avoid a global tint, wash, box or band. Depict one unified single-camera scene rather than a split-screen grid, multi-panel collage, or tiled montage, and keep tent roofs, canopies, banners, trees, and heads well below the reserved upper copy region across the full width of the frame.',
+    (style ? 'Keep the four scenes in one visual world. Match' : 'Keep the four photos in one visual world. Match') + ` the environment, color temperature, recognizable people and objects from the same sequence, and overall editorial finish. Vary the action and framing to illustrate this exact beat. Preserve requested night or neon light with visible subject detail, original product colors, and natural skin tones. Avoid a global tint, wash, box or band. Depict one unified single-camera scene rather than a split-screen grid, multi-panel collage, or tiled montage, and keep tent roofs, canopies, banners, trees, and heads well below the reserved upper copy region across the full width of the frame.`,
     ...(params.brandPalette?.length ? [
       'Repeat the saved brand colors visibly in physical details appropriate to this business, subject and setting. Let the selected business context, scene direction and visual references determine the people, setting, objects and materials. Use a distinctive palette color as a recurring anchor and a second shade, when available, as a supporting accent. Leave both bottom corners uncluttered for small brand sweeps added by the app and keep the central foreground available for the subject.',
     ] : []),
@@ -253,6 +266,9 @@ function buildPrompt(params: SocialPostImageParams): string {
 }
 
 function validateParams(params: SocialPostImageParams): void {
+  if (params.reelsVisualStyle !== undefined && (params.aspectRatio !== '9:16' || !animatedReelsStyles.includes(params.reelsVisualStyle))) {
+    throw new ApiError(400, 'Gaya visual Reels tidak valid.', 'invalid_social_image_input');
+  }
   if(params.businessContext!==undefined){try{validateVisualBusinessContext(params.businessContext);}catch{throw new ApiError(400,'Konteks visual bisnis tidak valid.','invalid_social_image_input');}}
   if(params.brandPalette!==undefined&&(!Array.isArray(params.brandPalette)||params.brandPalette.length>6||params.brandPalette.some(color=>typeof color!=='string'||!/^#[0-9a-f]{6}$/i.test(color))))throw new ApiError(400,'Palet warna brand tidak valid.','invalid_social_image_input');
   if(params.sceneReferenceLabels!==undefined&&(!Array.isArray(params.sceneReferenceLabels)||params.sceneReferenceLabels.length!==(params.referenceImages?.length||0)||params.sceneReferenceLabels.some(label=>typeof label!=='string'||label.length>220)))throw new ApiError(400,'Label referensi tidak valid.','invalid_social_image_input');

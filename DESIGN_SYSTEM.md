@@ -1,5 +1,7 @@
 # Veloxa Design System
 
+Untuk Reels, keterangan gaya menjelaskan hasil yang dibuat langsung oleh Veloxa. Gerak kamera standar dan gerak objek melalui Motion AI dibedakan dalam keterangan. Detail visual konten mengikuti `CONTENT_DESIGN_SYSTEM.md`.
+
 Status: acuan desain proyek, disepakati 11 November 2026 (Asia/Jakarta).
 
 Panduan ini berlaku untuk antarmuka publik dan workspace Veloxa. Tujuannya membuat layar mudah dipahami, nyaman dibaca, konsisten, dan tetap menarik. Gunakan komponen bersama; jangan membuat variasi kontrol baru untuk kebutuhan yang sama. Perubahan arah desain mengikuti permintaan pengguna, lalu panduan ini diperbarui bersama implementasinya.

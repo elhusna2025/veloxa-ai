@@ -5,15 +5,15 @@ export const reelsStyles = {
   classic: { label: 'Langsung', description: 'Gunakan visual bisnis tanpa animasi objek.' },
   city: {
     label: 'Kota Mini',
-    description: 'Jalan kota dan objek 3D bergerak mengikuti cerita di empat adegan.',
+    description: 'Adegan miniatur 3D mengikuti aktivitas bisnis di setiap adegan.',
   },
   dawn: {
     label: 'Fajar Sinematik',
-    description: 'Cahaya fajar dan gerak lembut mengiringi setiap adegan.',
+    description: 'Cahaya sinematik dan gerak kamera lembut mengiringi setiap adegan.',
   },
   pop: {
     label: 'Pop 3D',
-    description: 'Objek 3D muncul sesuai topik dengan latar warna-warni.',
+    description: 'Adegan 3D sesuai topik dengan detail bahan dan pencahayaan.',
   },
 } as const;
 

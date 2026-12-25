@@ -3,7 +3,7 @@ import { assetBusiness, assertBusinessTargets } from '../business-context';
 import { resolveBusinessContext } from './business-contexts';
 import { buildVisualBusinessContext } from '../content-business-context';
 import { animatedReelsStyles, reelsMusicOptions, resolveReelsMusic } from '../reels-style';
-import { directReelsScene, planReelsObjects } from './reels-style';
+import { directReelsScene } from './reels-style';
 import { profileFingerprint } from '../profile-fingerprint';
 import { composeCarouselPhoto, prepareCarouselLayout } from './carousel-layout';
 import { carouselPlanSchema, validateCarouselPlan } from '../carousel-plan';
@@ -436,6 +436,7 @@ export async function createSocialContent(request: Request, dependencies: {
         fitted, captionLines, sceneIndex,
         params: {
           ...params, scheduledReelsPhotoOnly: true, sceneOnly: true, scheduledReelsCopyBounds,
+          ...(input.reelsStyle ? { reelsVisualStyle: input.reelsStyle } : {}),
           reelsPhotoLayout: {
             copySweeps, sceneNumber: sceneIndex + 1, seriesDirection: draft.videoScenes?.[0]?.visualDirection,
           },
@@ -664,7 +665,7 @@ export async function createSocialContent(request: Request, dependencies: {
         photo, overlay, ...(sceneVideoClips.get(index) ? { video: sceneVideoClips.get(index) } : {}),
       })),
       fixedOverlay,
-      ...(input.reelsStyle ? { style: input.reelsStyle, objects: planReelsObjects(draft.videoScenes, businessContext, input.reelsStyle) } : {}),
+      ...(input.reelsStyle ? { style: input.reelsStyle } : {}),
       ...(draft.reelsMusic ? { music: draft.reelsMusic } : {}),
       pcm: voice.pcm, sampleRate: voice.sampleRate,
       sceneWeights: voice.sceneDurations ?? sceneLines.map(line => line.split(/\s+/).length),

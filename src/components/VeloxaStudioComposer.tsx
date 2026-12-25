@@ -125,7 +125,7 @@ export function VeloxaStudioComposer(props:Props){
             className={`min-h-11 rounded-lg border p-3 text-left ${motionMode === 'standard' ? 'border-[#ad6685] bg-[var(--ws-soft,#faeff4)] text-[var(--ws-action,#682943)]' : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'}`}
           >
             <span className="block text-sm font-semibold">{t('Standar Sinematik')}</span>
-            <span className="mt-0.5 block text-xs text-neutral-500">{props.reelsStyle && props.reelsStyle !== 'classic' ? t('Animasi 4 adegan · 0 kredit klip') : t('Zoom & geser halus 4 adegan · 0 kredit motion')}</span>
+            <span className="mt-0.5 block text-xs text-neutral-500">{t('Zoom & geser halus 4 adegan · 0 kredit motion')}</span>
             <span className="mt-1.5 inline-block text-xs font-medium text-neutral-700 tabular-nums">{t('Est.')} {formatCostIdr(standardReelsCost.totalIdr)}</span>
           </button>
           <button

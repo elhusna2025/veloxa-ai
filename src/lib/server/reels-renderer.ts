@@ -6,7 +6,6 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { animateReelsScene } from './reels-animation';
 import { reelsObjects, type ReelsObject } from './reels-style';
 import { reelsSoundtrack } from './reels-soundtrack';
 import { animatedReelsStyles, reelsMusicOptions, resolveReelsMusic, type ReelsMusic, type AnimatedReelsStyle } from '../reels-style';
@@ -335,7 +334,6 @@ async function renderMotionClips(
   deadline: number,
   fixedOverlay?: string,
   style?: AnimatedReelsStyle,
-  objects?: ReelsObject[],
 ): Promise<string> {
   // Clip bodies and short transition overlaps are encoded separately. A single
   // FFmpeg concat filter would queue full-resolution frames from later scenes.
@@ -387,16 +385,13 @@ async function renderMotionClips(
     const fadeOut = after && ramp ? `,fade=t=out:s=${body - ramp}:n=${ramp}:alpha=1` : '';
     const bodySource = sceneSource(index, 0, before, body, 'photo');
     const inputs = [bodySource.input, image.overlay];
-    const animated = style && body >= 12;
     const filters = [
       bodySource.filter,
       `[1:v]format=yuva420p,loop=loop=${body - 1}:size=1:start=0,settb=1/${FPS},setpts=N${fadeIn}${fadeOut}[title]`,
-      `[photo][title]overlay=format=yuv420[${animated ? 'product' : clipOutput}]`,
+      `[photo][title]overlay=format=yuv420[${clipOutput}]`,
     ];
-    if (animated) {
-      await animateReelsScene({style, object: objects?.[index] ?? 'check', scene:index, directory, fixed:fixedOverlay,
-        inputs, filters, output:clipOutput, body, video:!!image.video});
-    }
+    // The scene artwork already contains the subject, lighting and depth. Keep
+    // it full-frame during the camera move so stock sprites cannot obscure it.
     await encode(inputs, filters, body);
     if (after) {
       // App Hosting's bundled FFmpeg predates xfade. Animate the incoming
@@ -474,7 +469,7 @@ export async function renderReelsVideo(params: ReelsRenderParams): Promise<Reels
       const fixed = params.fixedOverlay ? await writeOverlay(workDir, 'fixed.png', params.fixedOverlay) : undefined;
       phase = 'encode';
       const frames = framesPerScene(weights, Math.ceil(targetDuration * FPS), weightTotal);
-      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed, params.style, params.objects);
+      scenesPath = await renderMotionClips(workDir, layers, frames, deadline, fixed, params.style);
       videoCodec = ['-c:v', 'copy'];
     } else {
       const concatLines = weights.map((weight, index) =>
