@@ -1,4 +1,5 @@
 import type { ContentDraft, ContentFormat, ReelsMotionMode } from './veloxa-types';
+import { DEFAULT_CONTENT_MODELS } from './admin-settings';
 
 export const AI_COST_USD_TO_IDR = 16_000;
 
@@ -78,7 +79,7 @@ export function estimateStudioCost(params: {
         ? 4
         : 1;
   if (imageCount > 0) {
-    const imageModel = params.imageModel || 'gpt-image-2.6-sunburst';
+    const imageModel = params.imageModel || DEFAULT_CONTENT_MODELS.imageModel;
     const perImageUsd = /mini/i.test(imageModel) ? 0.015 : 0.048;
     items.push(
       makeCostItem(

@@ -34,7 +34,7 @@ test('carousel sends real screenshot pixels to the image editor and leaves the h
 test('editorial carousel requests integrated exact copy, actual Ref bytes and no slide badges', async () => {
  const jpeg = await createJpegFixture();
  const edit = async (request: any) => {
-  assert.equal(request.model,'gpt-image-2.6-sunburst');
+  assert.equal(request.model,'gpt-image-2.5-sunburst');
   assert.match(request.prompt,/single editorial composition/);
   assert.match(request.prompt,/Do not put a black or white wash/);
   assert.match(request.prompt,/No slide numbers, swipe cues/);
@@ -117,7 +117,7 @@ test('explicit saved palette overrides reference decoration colors while protect
  await assert.rejects(generateSocialPostImage({...params,brandPalette:['not-a-color']},{imageClient}),error=>error instanceof ApiError&&error.status===400);assert.equal(requests.length,3);
 });
 
-test('multi-reference memakai images.edit Sunburst2.6 dengan file asli berurutan dan arahan komposisi', async () => {
+test('multi-reference memakai images.edit Sunburst2.5 dengan file asli berurutan dan arahan komposisi', async () => {
  const formats = ['jpeg', 'png', 'webp'] as const;
  const colors = ['#cc3344', '#2277aa', '#aabbcc'];
  const references = await Promise.all(formats.map((format, index) =>
@@ -129,7 +129,7 @@ test('multi-reference memakai images.edit Sunburst2.6 dengan file asli berurutan
    generate: async () => { generateCalls++; throw new Error('wrong route'); },
    edit: async request => {
      editCalls++;
-     assert.equal(request.model, 'gpt-image-2.6-sunburst');
+     assert.equal(request.model, 'gpt-image-2.5-sunburst');
      assert.equal(request.image.length, 3);
      assert.match(request.prompt, /mempresentasikan aplikasi/);
      for (const [index, format] of formats.entries()) {
@@ -144,9 +144,9 @@ test('multi-reference memakai images.edit Sunburst2.6 dengan file asli berurutan
  } } });
  assert.equal(editCalls,1);assert.equal(generateCalls,0);assert.equal((await sharp(image).metadata()).width,1080);
 });
-test('Sunburst2.6 edit accepts 4,5 and6 chosen image files in one request',async()=>{
+test('Sunburst2.5 edit accepts 4,5 and6 chosen image files in one request',async()=>{
  const image=await createJpegFixture();
- for(const count of [4,5,6]){let edits=0;await generateSocialPostImage({...params,referenceImages:Array.from({length:count},()=>image)},{imageClient:{images:{generate:async()=>{throw Error('References must use edit');},edit:async request=>{edits++;assert.equal(request.image.length,count);assert.equal(request.model,'gpt-image-2.6-sunburst');return{data:[{b64_json:image.toString('base64')}]};}}}});assert.equal(edits,1);}
+ for(const count of [4,5,6]){let edits=0;await generateSocialPostImage({...params,referenceImages:Array.from({length:count},()=>image)},{imageClient:{images:{generate:async()=>{throw Error('References must use edit');},edit:async request=>{edits++;assert.equal(request.image.length,count);assert.equal(request.model,'gpt-image-2.5-sunburst');return{data:[{b64_json:image.toString('base64')}]};}}}});assert.equal(edits,1);}
 });
 
 test('failed reference editing never silently drops photos or switches to text-only generation', async () => {
@@ -173,7 +173,7 @@ test('meminta model yang ditentukan dan menghasilkan JPEG berukuran 1080x1350', 
   assert.deepEqual(
     Object.fromEntries(Object.entries(request || {}).filter(([key]) => key !== 'prompt')),
     {
-      model: 'gpt-image-2.6-sunburst',
+      model: 'gpt-image-2.5-sunburst',
       n: 1,
       size: '1024x1280',
       quality: 'medium',

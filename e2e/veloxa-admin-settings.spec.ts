@@ -28,7 +28,7 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     const now = Date.now();
     const ws = { id: 'ws_berez', name: 'Berez ERP', plan: 'Veloxa Free Trial', onboarded: true };
-    const defaults = { scriptModel: 'gpt-6-luna', imageModel: 'gpt-image-2.6-sunburst', voiceModel: 'gpt-realtime-2.1-mini', videoModel: 'veo-3.1-fast-generate-001' };
+    const defaults = { scriptModel: 'gpt-6-luna', imageModel: 'gpt-image-2.5-sunburst', voiceModel: 'gpt-realtime-2.1-mini', videoModel: 'veo-3.1-fast-generate-001' };
     const availableModels = { scriptModel: ['gpt-6-luna', 'gpt-6.1-sol'], imageModel: [defaults.imageModel], voiceModel: [defaults.voiceModel], videoModel: [defaults.videoModel, 'veo-3.1-generate-001'] };
     const initialGlobal = {
       scope: 'global' as const, revision: 1, defaultModels: defaults, effectiveModels: defaults, models: {}, availableModels,

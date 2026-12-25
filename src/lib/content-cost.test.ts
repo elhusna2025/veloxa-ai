@@ -6,6 +6,7 @@ import {
   reelsMotionClipCount,
   resolveDraftCost,
 } from './content-cost';
+import { DEFAULT_CONTENT_MODELS } from './admin-settings';
 import type { ContentDraft } from './veloxa-types';
 
 test('reelsMotionClipCount maps motion modes to clip counts', () => {
@@ -19,6 +20,7 @@ test('estimateStudioCost computes accurate USD and IDR across formats and motion
   const single = estimateStudioCost({ format: 'single_post' });
   assert.equal(single.usdToIdr, AI_COST_USD_TO_IDR);
   assert.equal(single.items.length, 2);
+  assert.equal(single.items.find(item => item.stage === 'images')?.model, DEFAULT_CONTENT_MODELS.imageModel);
   assert.equal(single.totalUsd, 0.0492);
   assert.equal(single.totalIdr, Math.round(0.0012 * 16_000) + Math.round(0.048 * 16_000));
 

@@ -2,7 +2,7 @@ import type { SubscriptionPlanId } from './veloxa-types';
 
 export const DEFAULT_CONTENT_MODELS = {
   scriptModel: 'gpt-6-luna',
-  imageModel: 'gpt-image-2.6-sunburst',
+  imageModel: 'gpt-image-2.5-sunburst',
   voiceModel: 'gpt-realtime-2.1-mini',
   videoModel: 'veo-3.1-fast-generate-001',
 } as const;

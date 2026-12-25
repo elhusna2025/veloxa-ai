@@ -6,6 +6,7 @@ import { priceYouTubeUsage, recordYouTubeUsage, withYouTubeUsage } from './youtu
 test('standard model pricing separates cached text, images, audio and Google characters', () => {
   assert.equal(priceYouTubeUsage('script', 'gpt-6-luna', {input_tokens: 100, input_tokens_details: {cached_tokens: 20}, output_tokens: 10}).usd, 13.2 / 1e6);
   assert.equal(priceYouTubeUsage('images', 'gpt-image-2.6-sunburst', {input_tokens: 30, input_tokens_details: {text_tokens: 10, image_tokens: 20}, output_tokens: 100}).usd, 3210 / 1e6);
+  assert.equal(priceYouTubeUsage('images', 'gpt-image-2.5-sunburst', {input_tokens: 30, input_tokens_details: {text_tokens: 10, image_tokens: 20}, output_tokens: 100}).usd, 3210 / 1e6);
   assert.equal(priceYouTubeUsage('voice', 'id-ID-Chirp3-HD-Achird', undefined, 1500).usd, .045);
   assert.equal(priceYouTubeUsage('images', 'unknown', {input_tokens: 40, output_tokens: 20}).usd, null);
   assert.equal(priceYouTubeUsage('voice', 'gpt-realtime-2.1-mini', {input_tokens: 100, output_tokens: 20,

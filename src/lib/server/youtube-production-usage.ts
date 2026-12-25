@@ -28,7 +28,7 @@ export function priceYouTubeUsage(stage: Stage, model: string, usage: unknown, c
   if (stage === 'script' && model === 'gpt-6-luna') {
     const cached = Math.min(input, count(details.cached_tokens));
     micro = (input - cached) * .1 + cached * .01 + output * .5;
-  } else if (stage === 'images' && model === 'gpt-image-2.6-sunburst') {
+  } else if (stage === 'images' && ['gpt-image-2.5-sunburst', 'gpt-image-2.6-sunburst'].includes(model)) {
     const image = count(details.image_tokens), text = count(details.text_tokens);
     if (image + text !== input) return units;
     micro = image * 8 + text * 5 + output * 30;
