@@ -66,6 +66,46 @@ export interface SocialPostImageDependencies {
   imageClient?: ImageClient;
   timeoutMs?: number;
   model?: string;
+  logProviderFailure?: (details: ImageProviderFailure) => void;
+}
+
+type ImageProviderFailure = {
+  provider: 'openai';
+  model: string;
+  failureKind: 'http' | 'timeout' | 'connection' | 'unknown';
+  status?: number;
+  code?: string;
+  type?: string;
+  requestId?: string;
+};
+
+function safeProviderLabel(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(value) ? value : undefined;
+}
+
+function imageProviderFailure(error: unknown, model: string): ImageProviderFailure {
+  const details = error && typeof error === 'object' ? error as Record<string, unknown> : {};
+  const status = typeof details.status === 'number' && Number.isInteger(details.status) ? details.status : undefined;
+  const name = details.name;
+  const failureKind = status !== undefined ? 'http'
+    : name === 'APIConnectionTimeoutError' ? 'timeout'
+      : name === 'APIConnectionError' ? 'connection' : 'unknown';
+  return {
+    provider: 'openai',
+    model: safeProviderLabel(model) || 'unknown',
+    failureKind,
+    ...(status !== undefined ? { status } : {}),
+    ...(safeProviderLabel(details.code) ? { code: safeProviderLabel(details.code) } : {}),
+    ...(safeProviderLabel(details.type) ? { type: safeProviderLabel(details.type) } : {}),
+    ...(safeProviderLabel(details.requestID ?? details.request_id) ? { requestId: safeProviderLabel(details.requestID ?? details.request_id) } : {}),
+  };
+}
+
+function logImageProviderFailure(details: ImageProviderFailure, logger?: (failure: ImageProviderFailure) => void) {
+  try {
+    if (logger) logger(details);
+    else console.error(JSON.stringify({ event: 'social_image_provider_failed', ...details }));
+  } catch {}
 }
 
 const maxBase64Length = 20 * 1024 * 1024;
@@ -307,6 +347,7 @@ export async function generateSocialPostImage(
   if (!client) {
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) {
+      logImageProviderFailure({ provider: 'openai', model: safeProviderLabel(dependencies.model ?? DEFAULT_CONTENT_MODELS.imageModel) || 'unknown', failureKind: 'unknown', code: 'missing_api_key' }, dependencies.logProviderFailure);
       throw new ApiError(503, 'Layanan gambar belum dikonfigurasi.', 'social_image_unavailable');
     }
     client = new OpenAI({
@@ -318,9 +359,10 @@ export async function generateSocialPostImage(
   }
 
   let response: Awaited<ReturnType<ImageClient['images']['generate']>>;
+  const requestedModel = dependencies.model ?? DEFAULT_CONTENT_MODELS.imageModel;
   try {
     const imageRequest: ImageGenerationRequest = {
-      model: dependencies.model ?? DEFAULT_CONTENT_MODELS.imageModel,
+      model: requestedModel,
       prompt: buildPrompt(params),
       n: 1,
       size: params.aspectRatio === '9:16' ? '1008x1792' : '1024x1280',
@@ -337,7 +379,8 @@ export async function generateSocialPostImage(
       }));
       response = await client.images.edit({ ...imageRequest, image });
     } else response = await client.images.generate(imageRequest);
-  } catch {
+  } catch (error) {
+    logImageProviderFailure(imageProviderFailure(error, requestedModel), dependencies.logProviderFailure);
     throw providerError();
   }
 

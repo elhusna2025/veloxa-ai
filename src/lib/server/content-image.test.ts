@@ -234,16 +234,19 @@ test('menolak payload non-gambar base64 besar dengan ApiError tersanitasi', asyn
 });
 
 test('menyamarkan kegagalan provider tanpa membocorkan detail error', async () => {
+  const diagnostics: unknown[] = [];
   const imageClient = {
     images: {
       async generate() {
-        throw new Error('Authorization: sk-secret-provider-detail');
+        throw Object.assign(new Error('Authorization: sk-secret-provider-detail and private prompt'), {
+          status: 429, code: 'insufficient_quota', type: 'rate_limit_error', requestID: 'req_safe_id_123',
+        });
       },
     },
   };
 
   await assert.rejects(
-    generateSocialPostImage(params, { imageClient }),
+    generateSocialPostImage(params, { imageClient, model: 'gpt-image-2.6-sunburst', logProviderFailure: details => diagnostics.push(details) }),
     (error: unknown) => {
       assert.ok(error instanceof ApiError);
       assert.equal(error.code, 'social_image_unavailable');
@@ -251,4 +254,10 @@ test('menyamarkan kegagalan provider tanpa membocorkan detail error', async () =
       return true;
     },
   );
+  assert.deepEqual(diagnostics, [{
+    provider: 'openai', model: 'gpt-image-2.6-sunburst', failureKind: 'http', status: 429,
+    code: 'insufficient_quota', type: 'rate_limit_error', requestId: 'req_safe_id_123',
+  }]);
+  assert.ok(!JSON.stringify(diagnostics).includes('private prompt'));
+  assert.ok(!JSON.stringify(diagnostics).includes('sk-secret-provider-detail'));
 });
