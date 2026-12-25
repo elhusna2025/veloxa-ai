@@ -11,12 +11,22 @@ export interface ContentAgentCheckpoint {
 interface Options {checkpoint?:ContentAgentCheckpoint;timeoutMs?:number;pollMs?:number;now?:()=>number;wait?:(ms:number,signal:AbortSignal)=>Promise<void>;log?:(event:Record<string,unknown>)=>void}
 function pause(ms:number,signal:AbortSignal){return new Promise<void>((resolve,reject)=>{if(signal.aborted){reject(new Error('aborted'));return;}const timer=setTimeout(done,ms);function done(){signal.removeEventListener('abort',abort);resolve();}function abort(){clearTimeout(timer);signal.removeEventListener('abort',abort);reject(new Error('aborted'));}signal.addEventListener('abort',abort,{once:true});});}
 function fault(code:string,message:string,status=503){return new ApiError(status,message,code);}
+const providerLimitFailures:Record<string,{code:string;message:string}>={
+ usage_limit_exceeded:{code:'content_agent_usage_limit_exceeded',message:'Organisasi OpenAI yang dipakai Veloxa telah mencapai batas penggunaan atau billing. Periksa paket, batas penggunaan, dan billing pada organisasi yang terhubung ke API key.'},
+ organization_usage_limit_exceeded:{code:'content_agent_usage_limit_exceeded',message:'Organisasi OpenAI yang dipakai Veloxa telah mencapai batas penggunaan. Periksa batas penggunaan pada organisasi yang terhubung ke API key.'},
+ credit_balance_exhausted:{code:'content_agent_credit_balance_exhausted',message:'Saldo API OpenAI pada organisasi yang dipakai Veloxa tidak mencukupi. Periksa billing pada organisasi yang terhubung ke API key.'},
+ api_key_spend_limit_exceeded:{code:'content_agent_spend_limit_exceeded',message:'Batas biaya API key OpenAI yang dipakai Veloxa telah tercapai. Periksa batas biaya key di OpenAI.'},
+ project_spend_limit_exceeded:{code:'content_agent_spend_limit_exceeded',message:'Batas biaya project OpenAI yang dipakai Veloxa telah tercapai. Periksa batas biaya project di OpenAI.'},
+ organization_spend_limit_exceeded:{code:'content_agent_spend_limit_exceeded',message:'Batas biaya organisasi OpenAI yang dipakai Veloxa telah tercapai. Periksa batas biaya organisasi di OpenAI.'},
+ billing_not_active:{code:'content_agent_billing_not_active',message:'Billing organisasi OpenAI yang dipakai Veloxa belum aktif. Periksa status billing pada organisasi yang terhubung ke API key.'},
+ session_budget_exceeded:{code:'content_agent_session_budget_exceeded',message:'Anggaran sesi agen OpenAI telah tercapai. Kurangi anggaran sesi agen atau periksa konfigurasi agen.'},
+};
 /** One paid input, then bounded reads of its own canonical turn. Never recreate after a lost connection. */
 export function createManagedAgentTransport(client:OpenAI,options:Options={}){
  return{beta:{agents:{retrieve:(id:string)=>client.beta.agents.retrieve(id),sessions:{create:async(input:Input)=>{
   const controller=new AbortController();let result:Promise<{output_text:string}>|undefined;
   const run=async()=>{const now=options.now||Date.now,started=now(),deadline=started+(options.timeoutMs??(options.checkpoint?45000:180000)),wait=options.wait||pause;let phase='create';
-   let sessionId:string|undefined,turnId:string|undefined,deadlineExpired=false;
+   let sessionId:string|undefined,turnId:string|undefined,deadlineExpired=false,providerFailureCode:string|undefined;
    const timer=setTimeout(()=>{deadlineExpired=true;controller.abort();},Math.max(1,deadline-now()));
    const expired=()=>{
     if(options.checkpoint&&sessionId&&(deadlineExpired||now()>=deadline))return fault('content_agent_pending','Naskah masih disusun. Proses yang sama akan dilanjutkan otomatis.',202);
@@ -56,7 +66,12 @@ export function createManagedAgentTransport(client:OpenAI,options:Options={}){
        remaining();
        return{output_text:text};
       }
-      if(turn.status==='failed')throw fault('content_agent_failed','Agen belum berhasil menyelesaikan naskah. Silakan coba lagi.');
+      if(turn.status==='failed'){
+       const rawCode=(turn as{error?:{code?:unknown}|null}).error?.code;
+       const mapped=typeof rawCode==='string'?providerLimitFailures[rawCode]:undefined;
+       if(mapped){providerFailureCode=rawCode as string;throw fault(mapped.code,mapped.message);}
+       throw fault('content_agent_failed','Agen belum berhasil menyelesaikan naskah. Silakan coba lagi.');
+      }
       if(turn.status==='cancelled')throw fault('content_agent_cancelled','Proses naskah dibatalkan sebelum selesai. Silakan coba lagi.');
       if(turn.status==='waiting')throw fault('content_agent_waiting','Agen meminta langkah yang belum didukung untuk membuat konten.');
       if(!['queued','in_progress'].includes(turn.status))throw fault('invalid_content_agent_turn','Status proses naskah tidak dikenali.',502);
@@ -64,7 +79,7 @@ export function createManagedAgentTransport(client:OpenAI,options:Options={}){
      await wait(Math.min(options.pollMs??2500,remaining()),controller.signal);
     }
    }catch(error){const e=error as{status?:number;name?:string};const safe=error instanceof ApiError?error:controller.signal.aborted||now()>=deadline?expired():fault('content_agent_unavailable','Koneksi ke agen naskah belum berhasil. Silakan coba lagi.');
-    (options.log||((event)=>console.warn(JSON.stringify(event))))({event:'content_agent_transport_failed',phase,code:safe.code,elapsedMs:Math.max(0,now()-started),...(Number.isInteger(e.status)&&e.status!>=400&&e.status!<=599?{providerStatus:e.status}:{})});throw safe;
+    (options.log||((event)=>console.warn(JSON.stringify(event))))({event:'content_agent_transport_failed',phase,code:safe.code,elapsedMs:Math.max(0,now()-started),...(providerFailureCode?{providerCode:providerFailureCode}:{}),...(Number.isInteger(e.status)&&e.status!>=400&&e.status!<=599?{providerStatus:e.status}:{})});throw safe;
    }finally{clearTimeout(timer);}
   };
   return{controller,finalResult:()=>result??(result=run())};

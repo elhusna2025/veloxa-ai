@@ -106,6 +106,7 @@ export async function prepareContentOperation(request: Request, deps: Dependenci
       const continuation = ['content_agent_pending', 'content_operation_pending'].includes(safe.code);
       const transient = error instanceof ApiError && (error.status === 429 || error.status >= 500) && !quotaRejectionCodes.has(safe.code);
       const definite = ['content_agent_creation_uncertain', 'content_agent_failed', 'content_agent_cancelled', 'content_agent_waiting', 'content_policy_violation'].includes(safe.code)
+        || ['content_agent_usage_limit_exceeded', 'content_agent_credit_balance_exhausted', 'content_agent_spend_limit_exceeded', 'content_agent_billing_not_active', 'content_agent_session_budget_exceeded'].includes(safe.code)
         || safe.code === 'content_agent_unavailable' && !current.agentSession;
       const failures = (current.failures || 0) + (continuation ? 0 : 1);
       const retry = !saved && failedStage !== 'saving' && now() - current.startedAt < recoveryLifetime
